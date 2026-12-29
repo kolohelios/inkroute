@@ -203,7 +203,8 @@ engines; a nonempty candidate is not an accuracy result.
    benchmark only. No synthetic result enables automatic routing. Further work
    needs new held-out groups, detector-sized crops, tables and measured review
    time. Keep fixtures synthetic and document their provenance.
-5. **Consumer integration.** Pin a released flake in a separate Kinledger PR.
+5. **Consumer integration.** Follow the [planner consumer contract](../../consumer/README.md).
+   Pin a released flake in a separate Kinledger PR.
    Probe versions and opt in per installation. A failed plan leaves the existing
    manual reader usable. Use synthetic end-to-end tests including stale originals,
    refusal and retry. No new database write or external processing permission.

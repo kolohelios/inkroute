@@ -25,17 +25,17 @@ repository. No research collection, models or cloud credentials are required.
 ## Use from another flake
 
 The root flake exports `packages.${system}.default` and `apps.${system}.default`.
-Kinledger or another consumer can pin the repository directly after publication.
-For local development, use a relative sibling input such as:
+For a shared consumer, follow the [planner consumer contract](consumer/README.md)
+to pin an immutable revision, verify responses and preserve manual fallback.
+For local development only, use a relative sibling input such as:
 
 ```nix
 inputs.inkroute.url = "path:../inkroute";
 ```
 
 Add `inputs.inkroute.packages.${system}.default` to a development shell, or use
-`${inputs.inkroute.packages.${system}.default}/bin/inkroute` at runtime. For a
-shared consumer, replace the local URL with the published source and commit the
-consumer lockfile. No checkout of the Kolohelios monorepo is involved.
+`${inputs.inkroute.packages.${system}.default}/bin/inkroute` at runtime.
+No checkout of the Kolohelios monorepo is involved.
 
 ## Development
 
