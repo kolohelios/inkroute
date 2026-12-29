@@ -1,0 +1,85 @@
+# Synthetic line evaluation v1
+
+This harness checks how to measure layout and OCR. It is **not** evidence for
+turning on automatic routing. No scans, user files, fonts or weights are
+included. The test driver is a Cargo example, not a new `inkroute` command.
+
+## Run
+
+From the repository root, run the standard-library scoring tests on either
+platform (also run on both hosted runners):
+
+```sh
+python3 -B evaluation/test_metrics.py
+```
+
+For real attempts, provision the [external RevCity runtime](../adapters/revcity/README.md)
+on Apple Silicon. The Mac also needs the Swift SDK, the fonts specified in
+`run.py` and the Nix shell dependencies. Pass the external runtime directory,
+not a model file. Run each split separately:
+
+```sh
+bash evaluation/check.sh "$runtime" development > /tmp/inkroute-dev.json
+bash evaluation/check.sh "$runtime" held_out > /tmp/inkroute-held.json
+```
+
+`--review-times /path/to/times.json` after the split optionally supplies actual
+human review seconds by field ID, for example `{"v2/name": 7.5}`. Use only the
+selected split's IDs. Unmeasured fields and an incomplete total are `null`.
+Worker latency is never substituted for human time.
+
+## Protocol
+
+- `GROUPS` in `run.py` is the fixture manifest: invented names and dates,
+  stock macOS fonts, grayscale levels and reference labels. Each synthetic
+  volume has one print font and one script font representing a simulated hand.
+  `v1` is development; `v2` and `v3` are held out. A hand or volume crossing the
+  split fails validation. Font-rendered script is **not handwriting**. Never
+  tune on the published held-out results; reserve new groups for future changes.
+- Pillow renders two disjoint 800 × 100 slots per 800 × 250 page, with blank
+  gutters. The report records each crop's SHA-256 since font rendering may
+  differ by OS. Both workers get exactly the same reference bytes, once each,
+  via the Rust `Crop::recognize` boundary. Worker status, text, elapsed time
+  and macOS `/usr/bin/time -l` maximum RSS in bytes are recorded per attempt.
+  RSS is a high-water mark for a fresh driver invocation, not summed memory.
+- `Crop::segment` scans the whole synthetic page. A positive-area intersection
+  with a reference slot counts as a hit. Zero hits is a miss; multiple boxes
+  in a slot are a split; a box touching multiple slots is a merge; a box with
+  no slot is spurious. Reading-order inversions are counted among one-to-one
+  pairs only. This tests detection, not box tightness or table accuracy.
+- `reviewed` uses the fixture labels, not new human annotations. `automatic`
+  is a deliberately weak frozen baseline: print if at least 4% of crop pixels
+  are below 128, cursive otherwise. Both call the actual `inkroute plan` with
+  both engines declared available. `planned` names the selected engines;
+  `outcomes` replays their observed attempts including failures, without
+  fallback, re-execution or choosing the better transcript after scoring.
+- `layout_gated` replays the automatic route only for one-to-one matches.
+  Unmatched slots receive empty text. This isolates lost coverage; it does
+  **not** claim OCR was run on detector-sized boxes. Route timings sum the
+  selected worker calls only, not rendering, segmentation or reviewer time.
+- Character and word error rates divide summed line-wise Levenshtein edits by
+  summed reference units. A missing line costs every reference character and
+  word. Raw characters are Unicode code points; words split on whitespace.
+  Normalization applies NFKC, case folding and whitespace collapse. Names and
+  dates are whole-field exact matches. No substitutions for dates or accents.
+
+## First held-out run (macOS 27.0, arm64)
+
+Four slots, two simulated hands, 45 normalized characters, 10 words. Both
+workers returned text for every reference crop. No review times were collected.
+These small counts describe one smoke test, not a ranking on historical material.
+
+| Strategy | Character edits | Word edits | Exact names | Exact dates | Worker time | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vision | 0/45 | 0/10 | 2/2 | 2/2 | 820 ms | 39.8 MiB |
+| RevCity | 22/45 | 8/10 | 0/2 | 0/2 | 14713 ms | 739.9 MiB |
+| Reviewed labels | 4/45 | 3/10 | 1/2 | 1/2 | 7773 ms | 736.6 MiB |
+| Automatic labels | 22/45 | 8/10 | 0/2 | 0/2 | 14713 ms | 739.9 MiB |
+| Layout-gated automatic | 22/45 | 8/10 | 0/2 | 0/2 | 11111 ms | 739.9 MiB |
+
+The heuristic labeled both printed fields as cursive. Segmentation missed the
+faint date `21 May 1816` (gray 150); Vision read it on the reference crop.
+The missing date costs all 11 characters, coincidentally the same edit count
+as RevCity's `e3`. The separate omission count matters. There were no splits,
+merges or spurious boxes and just **one** comparable reading-order pair, with
+no inversion. Do not infer reliable reading order from that single pair.
