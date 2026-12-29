@@ -60,6 +60,10 @@
           revcity = pkgs.mkShellNoCC {
             packages = [ pkgs.python311 ];
           };
+          # Wheel tag analysis only. Never install a guest runtime here.
+          vm-audit = pkgs.mkShellNoCC {
+            packages = [ (pkgs.python311.withPackages (p: [ p.packaging ])) ];
+          };
           default = shells.default.overrideAttrs (old: {
             shellHook = (old.shellHook or "") + ''
               export PATH="${

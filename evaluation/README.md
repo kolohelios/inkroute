@@ -1,5 +1,8 @@
 # Synthetic document smoke test
 
+For the separate, opt-in [RevCity VM feasibility checks](vm/README.md),
+no document, model or guest installation is needed.
+
 ![Synthetic register with a heading, date, script name and faint filing note](register.png)
 
 Run `bash evaluation/document.sh` from the repository root. The required CI
