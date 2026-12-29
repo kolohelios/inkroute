@@ -196,13 +196,12 @@ engines; a nonempty candidate is not an accuracy result.
    The portable core builds without Apple frameworks.
 3. **Historical lines.** The optional RevCity worker above has an Apple Silicon
    runtime lock. Additional targets require their own verified wheels and tests.
-4. **Layout and routing evaluation.** Evaluate the review-only segmentation
-   baseline above. Compare future automatic labels with reviewed
-   labels, and each engine alone against planned and actual outcomes. Report
-   missing/split/merged regions, order, names, dates, raw and normalized error,
-   review time, latency and memory. Hold out entire hands and volumes. Publish
-   only licensed or synthetic fixtures with provenance. Do not count a missed
-   line as zero edits. Do not enable automatic routing on a single-hand result.
+4. **Layout and routing evaluation.** The [synthetic line harness](../../evaluation/README.md)
+   holds out simulated hands and volumes, compares identical reference crops
+   and charges missing lines as deletions. Its automatic labeling rule is a
+   benchmark only. No synthetic result enables automatic routing. Further work
+   needs new held-out groups, detector-sized crops, tables and measured review
+   time. Keep fixtures synthetic and document their provenance.
 5. **Consumer integration.** Pin a released flake in a separate Kinledger PR.
    Probe versions and opt in per installation. A failed plan leaves the existing
    manual reader usable. Use synthetic end-to-end tests including stale originals,
