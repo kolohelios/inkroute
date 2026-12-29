@@ -1,0 +1,8 @@
+#!/bin/sh
+# Install beside the private venv, worker, lock and separately obtained weights.
+set -eu
+root=${0%/*}
+python=$root/venv/bin/python
+[ -x "$python" ] && [ -x /usr/bin/sandbox-exec ] && [ -r "$root/worker.py" ] || exit 3
+exec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' \
+    "$python" -IB "$root/worker.py" "$@"
