@@ -1,0 +1,131 @@
+{
+  "nodes": {
+    "cli": {
+      "inputs": {
+        "kolohelios-nix": "kolohelios-nix",
+        "nixpkgs": [
+          "cli",
+          "kolohelios-nix",
+          "nixpkgs"
+        ],
+        "rust-overlay": "rust-overlay"
+      },
+      "locked": {
+        "path": "./tools/inkroute",
+        "type": "path"
+      },
+      "original": {
+        "path": "./tools/inkroute",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "kolohelios-nix": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1798437038,
+        "narHash": "sha256-LQWF1ISuzMhiJGxhOdb3y8DLif0cmW3h5QB3zjjRfJY=",
+        "rev": "5fad7eb152e66f7866a9078bc73db2678618e548",
+        "revCount": 866,
+        "type": "tarball",
+        "url": "https://api.flakehub.com/f/pinned/kolohelios/kolohelios-nix/0.1.866%2Brev-5fad7eb152e66f7866a9078bc73db2678618e548/01a2bb36-40de-7522-9e9c-d45232e919ab/source.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://flakehub.com/f/kolohelios/kolohelios-nix/%2A.tar.gz"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1798352418,
+        "narHash": "sha256-HyxoX4B6qSi9OVwY6Pu7vbnonVWqjkEUvfUGelIZ3W8=",
+        "rev": "6aa7b2cef3e53e8098d6f01a7dc8f54b350f4957",
+        "revCount": 1133303,
+        "type": "tarball",
+        "url": "https://api.flakehub.com/f/pinned/NixOS/nixpkgs/0.2611.1133303%2Brev-6aa7b2cef3e53e8098d6f01a7dc8f54b350f4957/01a2b892-e241-7fb1-a348-c9b40e4375a0/source.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://flakehub.com/f/NixOS/nixpkgs/0"
+      }
+    },
+    "root": {
+      "inputs": {
+        "cli": "cli",
+        "shaka": "shaka"
+      }
+    },
+    "rust-overlay": {
+      "inputs": {
+        "nixpkgs": [
+          "cli",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798450514,
+        "narHash": "sha256-ZrSXWbTothl+/j00NPIgtsMDZQpQ/SBO/QmHQ6HZhFI=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "59def1d7dacad833286281f8bfa4c8da6a549088",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "rust-overlay_2": {
+      "inputs": {
+        "nixpkgs": [
+          "shaka",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1777432579,
+        "narHash": "sha256-Ce11TStDsqCge2vAAfLKe2+4lDI5cSX5ZYZOuKJBKKQ=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "3ecb5e6ab380ced3272ef7fcfe398bffbcc0f152",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "shaka": {
+      "inputs": {
+        "kolohelios-nix": [
+          "cli",
+          "kolohelios-nix"
+        ],
+        "nixpkgs": [
+          "shaka",
+          "kolohelios-nix",
+          "nixpkgs"
+        ],
+        "rust-overlay": "rust-overlay_2"
+      },
+      "locked": {
+        "lastModified": 1796064023,
+        "narHash": "sha256-nVM9jTZni7KS2Ckk5IzWeSy0aTjdkh4gg8QUXlm4tgs=",
+        "rev": "03a6eb3ded7d41f64cc48935759a91053ade3ca4",
+        "revCount": 852,
+        "type": "tarball",
+        "url": "https://api.flakehub.com/f/pinned/kolohelios/shaka/0.1.852%2Brev-03a6eb3ded7d41f64cc48935759a91053ade3ca4/01a22dc5-d6e2-7fd0-b67d-41b574dddb35/source.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://flakehub.com/f/kolohelios/shaka/%2A.tar.gz"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

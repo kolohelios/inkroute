@@ -1,0 +1,59 @@
+# Inkroute
+
+A standalone Rust CLI for planning document recognition by region. One page may
+have a printed heading, handwritten lines and a table. Inkroute takes labeled
+rectangles and returns an explicit plan for each one. It does **not** yet run
+recognizers, read images, or choose a winning transcription.
+
+```sh
+nix run . -- plan < tools/inkroute/examples/sections.json
+```
+
+See the [wire contract and roadmap](tools/inkroute/SPEC.md) and the
+[CLI example](tools/inkroute/README.md). Only synthetic inputs belong in this
+repository. No research collection, models or cloud credentials are required.
+
+## Use from another flake
+
+The root flake exports `packages.${system}.default` and `apps.${system}.default`.
+Kinledger or another consumer can pin the repository directly after publication.
+For local development, use a relative sibling input such as:
+
+```nix
+inputs.inkroute.url = "path:../inkroute";
+```
+
+Add `inputs.inkroute.packages.${system}.default` to a development shell, or use
+`${inputs.inkroute.packages.${system}.default}/bin/inkroute` at runtime. For a
+shared consumer, replace the local URL with the published source and commit the
+consumer lockfile. No checkout of the Kolohelios monorepo is involved.
+
+## Development
+
+This repository owns its release cycle. It **consumes** the Kolohelios Nix
+library and Shaka from pinned FlakeHub inputs. Enter the root shell, not a
+monorepo checkout. `tools/inkroute` is the project location expected by Shaka.
+The root flake exposes its generated package and adds Shaka to the dev shell.
+
+```sh
+nix develop --command shaka preflight
+nix flake check --no-update-lock-file
+nix build --no-update-lock-file
+```
+
+Change `tools/inkroute/project.cue` for project configuration and regenerate
+with `shaka project generate-flakes` and `shaka project generate-justfiles` in
+the root shell. Do not edit those generated files. The standalone workflow is
+hand-authored because Shaka's `ci.build` template expects an in-tree Shaka
+checkout. It validates the actual package on hosted Linux and macOS, and the
+`Gate` job requires both. `.shaka/repo.cue` describes the intended GitHub
+policy; the file alone does not activate branch protection.
+
+Work through issues and focused pull requests, not direct changes to `main`.
+Use `jj` and scoped conventional commit messages. Keep engine integration,
+layout evaluation and application-specific adoption in separate PRs.
+
+## License
+
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Third-party engines,
+training sets and model weights have their own licenses and are not bundled.
