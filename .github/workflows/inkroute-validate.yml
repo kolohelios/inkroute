@@ -51,7 +51,7 @@ jobs:
         if: runner.os == 'macOS'
         run: nix develop --no-update-lock-file .#revcity --command python3.11 -IB adapters/revcity/test_confinement.py
       - name: Test the opt-in reviewed-page consumer
-        run: nix develop --no-update-lock-file .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime
+        run: nix develop --no-update-lock-file .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime consumer.test_permit
       - name: Verify held-out splits and evaluation metrics
         run: python3 -B evaluation/test_metrics.py
       - name: Exercise Apple Vision with synthetic crops
@@ -64,6 +64,11 @@ jobs:
           nix build --no-update-lock-file --print-build-logs --out-link result-recognition .#recognition
           test ! -e ./result/bin/inkroute-recognize
           test -x ./result-recognition/bin/inkroute-recognize
+      - name: Exercise live cancellation with packaged binaries and a synthetic worker
+        env:
+          INKROUTE_PLANNER_BIN: ${{ github.workspace }}/result/bin/inkroute
+          INKROUTE_RECOGNIZE_BIN: ${{ github.workspace }}/result-recognition/bin/inkroute-recognize
+        run: nix develop --no-update-lock-file .#revcity --command python3.11 -B -m unittest consumer.test_live
       - name: Check RevCity host death, admission and resource thresholds
         if: runner.os == 'macOS'
         run: |
