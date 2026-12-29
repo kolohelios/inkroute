@@ -26,8 +26,8 @@ redistribution clearance for a packaged environment.
 
 ## Provision outside the checkout
 
-From the checkout root on native arm64 macOS, enter `nix develop .#revcity`
-for Nix CPython 3.11 (tested with 3.11.14). No RevCity coverage is claimed for
+From a trusted checkout root on native arm64 macOS, enter
+`nix develop --no-update-lock-file .#revcity` for Nix CPython 3.11 (tested with 3.11.14). No RevCity coverage is claimed for
 Intel, Rosetta or other macOS configurations. Obtain the unmodified model
 separately and set `MODEL` to its absolute path. Set `GCROOT` to a new absolute
 path in a durable user-controlled directory outside the checkout and runtime.
@@ -65,12 +65,52 @@ build from source on an unsupported platform. The wheelhouse is not used at run 
 "$py" -Im pip check
 ```
 
+## Record and verify a runtime pin
+
+After provisioning, stop anything that might change the runtime. From the
+trusted checkout root, use the absolute physical runtime path (for example,
+`runtime=$(cd "$runtime" && pwd -P)`). Run the checker with Nix Python, not
+with Python from the runtime being inspected:
+
+```sh
+nix develop --no-update-lock-file .#revcity --command python3.11 -IB \
+  adapters/revcity/runtime_pin.py inspect "$runtime"
+```
+
+Only record the printed digest after independently trusting the initial
+provisioning and its inputs. `inspect` records what is present; it does not
+authenticate the initial venv. Save the digest as one line in a trusted file
+**outside both the runtime and checkout**, with write access controlled
+separately from the runtime. Keep the checkout, pin file, runtime, their
+path ancestors, and the Nix installation trusted; keep the runtime unchanged
+through the run. On subsequent runs, set `PIN_FILE` to the absolute path to
+the separately stored digest, then verify and export it:
+
+```sh
+IFS= read -r pin < "${PIN_FILE:?set the trusted pin file path}" &&
+  nix develop --no-update-lock-file .#revcity --command python3.11 -IB \
+    adapters/revcity/runtime_pin.py verify "$runtime" "$pin" &&
+  export INKROUTE_REVCITY_PIN="$pin"
+```
+
+The adapter smoke check and both model-backed evaluation scripts require this
+variable and verify once at startup, before using the runtime. Running the
+document smoke test without a runtime needs no pin. The check compares the
+launcher, Seatbelt profile, worker and dependency lock against the checkout,
+checks the published model hash and verifies the runtime tree and Nix Python
+executable against the recorded pin. It does not cover the rest of the Nix
+closure, the OS, ACLs or extended attributes, and it is not a filesystem
+snapshot. It is not a per-launch check or required by the raw CLI. Failures
+stop the smoke run, without fallback or automatic re-pinning. Investigate a
+mismatch; record a new pin only after deliberate, trusted reprovisioning.
+
 ## Synthetic checks
 
 From the checkout root (no checkpoint needed for these canaries):
 
 ```sh
 python3 -B adapters/revcity/test_worker.py
+nix develop .#revcity --command python3.11 -B adapters/revcity/test_runtime_pin.py
 nix develop .#revcity --command python3.11 -B adapters/revcity/test_confinement.py
 nix develop --command cargo test --locked --manifest-path tools/inkroute/Cargo.toml --test adapter
 ```
@@ -79,26 +119,44 @@ The native arm64 confinement canary checks refusal for a missing or changed
 profile and missing or invalid scratch. It checks resource limits, allows
 scratch writes, and tests denial of sibling access (including via a scratch
 symlink), runtime writes and loopback bind. The Rust adapter test covers
-scratch cleanup on success, timeout and cancellation on macOS. These are
-contract checks, not proof of containment. Hosted CI runs the portable worker
-suite plus the confinement canary on macOS; it never installs the model.
+scratch cleanup on success, timeout and cancellation on macOS and withholds
+text on cleanup failure. These are contract checks, not proof of containment.
+Hosted CI runs the portable worker and runtime pin suites plus the confinement
+canary on macOS; it never installs the model.
 
-With the provisioned checkpoint, `bash adapters/revcity/check.sh "$runtime"`
-also needs the host Swift SDK, Snell Roundhand font and the Nix dev shell. It
+With the provisioned runtime and exported pin,
+`bash adapters/revcity/check.sh "$runtime"` also needs the host Swift SDK,
+Snell Roundhand font and the Nix dev shell. It
 sends **the same script-font pixels** to Vision and RevCity through Rust. It
 checks nonempty candidates and RevCity's white-crop outcome, not spelling or
 accuracy.
 
+## Measuring memory
+
+With the separately verified pin exported, run the launcher directly on four
+fixed synthetic patterns. This intentionally exercises the worker's full range,
+not the narrower reviewed-page policy. Allow several GiB of free memory.
+
+```sh
+nix develop .#revcity --command python3.11 -IB adapters/revcity/measure.py "$runtime"
+```
+
+On one Apple Silicon Mac, the 2048×2048, 8192×512 and 16384×256 inputs each
+contained 4,194,304 pixels but used about 565, 966 and 2,243 MiB respectively
+of peak RSS. Kraken normalizes to a fixed height, so wider lines produce longer
+sequences. These are individual Darwin `wait4` observations, **not** upper
+bounds or totals across processes. The [reviewed-page host](../../consumer/README.md)
+therefore rejects padded aspect ratios over 16:1 and permits only one RevCity
+attempt at a time per process. Neither restriction applies to a raw worker call.
+
 ## Runtime boundary
 
 Pin the absolute `$runtime/inkroute-revcity` and its external sibling
-`revcity.sb` as a matched pair from the same revision. The local check and
-both evaluation entry points compare the installed profile byte-for-byte with
-that in the checkout. The launcher checks the profile against its pinned
+`revcity.sb` as a matched pair from the same revision. Independently of the
+smoke test preflight, the launcher checks the profile against its pinned
 SHA-256 and passes the verified contents directly to Seatbelt. Protect the
-pair and the runtime against replacement or modification through launch. Pin
-the worker, lock, venv and model as well: version checks do not authenticate
-installed code.
+pair and the runtime against replacement or modification through launch;
+version checks do not authenticate installed code.
 
 The launcher requires macOS `sandbox-exec` and the external Seatbelt profile;
 there is no unrestricted retry if the legacy utility or profile is unavailable.
