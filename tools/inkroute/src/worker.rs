@@ -1,6 +1,9 @@
 use crate::Failure;
 use rustix::fs::{fcntl_getfl, fcntl_setfl, open, Mode, OFlags};
-use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
+use rustix::io::Errno;
+use rustix::process::{
+    kill_process_group, test_kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions,
+};
 use serde::Deserialize;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -36,14 +39,67 @@ fn decode(bytes: &[u8]) -> Result<Option<String>, Failure> {
     Ok((!reply.text.is_empty()).then_some(reply.text))
 }
 
-struct Group(Child);
+struct Group {
+    child: Child,
+    owns_pid: bool,
+}
+
+impl Group {
+    fn new(child: Child) -> Self {
+        Self {
+            child,
+            owns_pid: true,
+        }
+    }
+
+    fn cleanup(&mut self, confirm_group_gone: bool) -> io::Result<()> {
+        if !std::mem::replace(&mut self.owns_pid, false) {
+            return Ok(());
+        }
+        // NOWAIT leaves the leader unreaped, reserving its PID until we wait.
+        // Signal before reaping, and never signal this PGID again afterward.
+        let pid = Pid::from_child(&self.child);
+        let signal = loop {
+            match kill_process_group(pid, Signal::KILL) {
+                Err(Errno::INTR) => continue,
+                result => break result,
+            }
+        };
+        loop {
+            match self.child.wait() {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            break;
+        }
+        if confirm_group_gone && matches!(signal, Ok(()) | Err(Errno::PERM | Errno::SRCH)) {
+            // A killed helper can still be exiting after the leader is reaped.
+            // Darwin can report EPERM for a zombie-only group. Probe with
+            // signal zero only: a reused PGID is never sent a signal.
+            let deadline = Instant::now() + Duration::from_millis(100);
+            while Instant::now() < deadline {
+                match test_kill_process_group(pid) {
+                    Err(Errno::SRCH) => return Ok(()),
+                    Ok(()) | Err(Errno::INTR | Errno::PERM) => (),
+                    Err(error) => return Err(error.into()),
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                std::thread::sleep(remaining.min(Duration::from_millis(2)));
+            }
+            return Err(io::Error::other(
+                "worker process group disappearance not confirmed",
+            ));
+        }
+        match signal {
+            Ok(()) | Err(Errno::SRCH) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
 
 impl Drop for Group {
     fn drop(&mut self) {
-        // The leader is still ours (waitid uses NOWAIT), so its ID cannot have
-        // been recycled. Kill helpers even when the leader exited successfully.
-        let _ = kill_process_group(Pid::from_child(&self.0), Signal::KILL);
-        let _ = self.0.wait();
+        let _ = self.cleanup(false);
     }
 }
 
@@ -53,7 +109,7 @@ fn cleanup_kills_the_entire_group() {
 
     // Make the helper a direct child of the test so we can observe its exit
     // status without relying on an orphan's PID or the system reaper.
-    let leader = Group(
+    let leader = Group::new(
         Command::new("sleep")
             .arg("5")
             .process_group(0)
@@ -62,7 +118,7 @@ fn cleanup_kills_the_entire_group() {
     );
     let mut helper = Command::new("sleep")
         .arg("5")
-        .process_group(leader.0.id() as i32)
+        .process_group(leader.child.id() as i32)
         .spawn()
         .unwrap();
     drop(leader);
@@ -149,7 +205,10 @@ fn preflight(executable: &Path) -> io::Result<bool> {
 }
 
 #[cfg(target_os = "macos")]
-struct Scratch(PathBuf);
+struct Scratch {
+    path: PathBuf,
+    removed: bool,
+}
 
 #[cfg(target_os = "macos")]
 impl Scratch {
@@ -172,9 +231,12 @@ impl Scratch {
             // never adopts an existing entry (including a symlink).
             match fs::DirBuilder::new().mode(0o700).create(&path) {
                 Ok(()) => {
-                    let scratch = Self(path);
+                    let scratch = Self {
+                        path,
+                        removed: false,
+                    };
                     // A restrictive umask may have removed owner permissions.
-                    fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700))?;
+                    fs::set_permissions(&scratch.path, fs::Permissions::from_mode(0o700))?;
                     return Ok(scratch);
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -183,12 +245,23 @@ impl Scratch {
         }
         Err(io::Error::from(io::ErrorKind::AlreadyExists))
     }
+
+    fn cleanup(&mut self) -> io::Result<()> {
+        while !self.removed {
+            match fs::remove_dir_all(&self.path) {
+                Ok(()) => self.removed = true,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "macos")]
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = self.cleanup();
     }
 }
 
@@ -225,16 +298,16 @@ pub(super) fn run(
     // Declared before Group so the pipes close and Group kills/reaps before
     // scratch is removed, even on an early return or unwind.
     #[cfg(target_os = "macos")]
-    let _scratch = {
+    let mut scratch = {
         let scratch = Scratch::new().map_err(|_| Failure::Unavailable)?;
-        command.env("INKROUTE_SCRATCH", &scratch.0);
+        command.env("INKROUTE_SCRATCH", &scratch.path);
         check()?;
         scratch
     };
-    let mut group = Group(command.spawn().map_err(|_| Failure::Unavailable)?);
-    let pid = Pid::from_child(&group.0);
-    let mut input = group.0.stdin.take();
-    let mut output = group.0.stdout.take().ok_or(Failure::Failed)?;
+    let mut group = Group::new(command.spawn().map_err(|_| Failure::Unavailable)?);
+    let pid = Pid::from_child(&group.child);
+    let mut input = group.child.stdin.take();
+    let mut output = group.child.stdout.take().ok_or(Failure::Failed)?;
     nonblocking(input.as_ref().ok_or(Failure::Failed)?).map_err(|_| Failure::Failed)?;
     nonblocking(&output).map_err(|_| Failure::Failed)?;
 
@@ -263,15 +336,34 @@ pub(super) fn run(
         match output.read(&mut buffer) {
             Ok(0) => {
                 let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-                if let Some(status) =
-                    waitid(WaitId::Pid(pid), flags).map_err(|_| Failure::Failed)?
-                {
-                    return match status.exit_status() {
+                let status = match waitid(WaitId::Pid(pid), flags) {
+                    Ok(status) => status,
+                    Err(Errno::INTR) => continue,
+                    Err(Errno::CHILD) => {
+                        // We no longer own the PID; Drop must not signal it.
+                        group.owns_pid = false;
+                        return Err(Failure::Failed);
+                    }
+                    Err(_) => return Err(Failure::Failed),
+                };
+                if let Some(status) = status {
+                    let result = match status.exit_status() {
                         Some(0) if frame.is_empty() => decode(&reply),
                         Some(3) => Err(Failure::Unavailable),
                         Some(4) => Err(Failure::Truncated),
                         _ => Err(Failure::Failed),
                     };
+                    if result.is_ok() {
+                        drop(input);
+                        drop(output);
+                        group
+                            .cleanup(cfg!(target_os = "macos"))
+                            .map_err(|_| Failure::Failed)?;
+                        #[cfg(target_os = "macos")]
+                        scratch.cleanup().map_err(|_| Failure::Failed)?;
+                        check()?;
+                    }
+                    return result;
                 }
             }
             Ok(n) => {

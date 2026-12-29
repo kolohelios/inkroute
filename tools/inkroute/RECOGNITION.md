@@ -20,12 +20,24 @@ only the host-pinned worker path, with no discovery. The
 [v1 worker contract](SPEC.md#experimental-adapter-v1-rust-library-only-linux-and-macos)
 defines executable requirements and launch behavior.
 
+A host that spawns the CLI directly can also pass `--parent-pid PID` (its
+own decimal PID, greater than 1). A mismatch before input is rejected with
+exit 2. During input and recognition the CLI samples its actual parent about
+every 10 ms. Observed loss cancels active work and exits 1 (`parent_lost`)
+without returning a candidate. This watches the **direct** parent only: do
+not insert a persistent shell or wrapper. To cancel by ending a dedicated
+parent, leave the CLI alive to clean up. This is not revocation enforcement:
+parent exit can race the final pre-write check. Give the CLI a private pipe,
+close all duplicate readers, drain output promptly, and independently discard
+stale or cancelled results. There is no output-write timeout.
+
 Exit 0 writes exactly one newline-terminated JSON object, for example
 `{"version":1,"status":"text","text":"Example"}`. Text is returned verbatim.
 All other statuses have `"text":null`: `no_text` (empty worker reply text),
 `unavailable` (including a missing executable), `timeout`, `malformed`,
-`truncated`, `failed`, and `cancelled` (transport status; no CLI cancel flag).
-Exit 2 means invalid invocation or crop; exit 1 means CLI I/O failure. Both
+`truncated`, `failed`, and `cancelled` (transport status, not parent loss).
+Exit 2 means invalid invocation or crop; exit 1 means CLI I/O or supervision
+failure. Both
 use a fixed, non-sensitive diagnostic on stderr. Discard stdout on every
 nonzero exit, including write failure, which may leave partial output.
 

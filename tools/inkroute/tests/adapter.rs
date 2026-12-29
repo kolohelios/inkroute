@@ -72,7 +72,7 @@ fn worker() {
             }
         }
         #[cfg(target_os = "macos")]
-        10 | 11 => {
+        10 | 11 | 13 => {
             use std::{fs, os::unix::fs::symlink};
 
             fs::create_dir(scratch.join("nested")).unwrap();
@@ -86,8 +86,26 @@ fn worker() {
             if pixels[0] == 11 {
                 thread::sleep(2 * LIMIT);
             } else {
+                if pixels[0] == 13 {
+                    // The helper must not keep the reply pipe open.
+                    let mut helper = Command::new(env::current_exe().unwrap())
+                        .arg("--helper")
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .spawn()
+                        .unwrap();
+                    assert!(helper.try_wait().unwrap().is_none());
+                }
                 println!("{}", serde_json::json!({"version": 1, "text": scratch}));
             }
+        }
+        #[cfg(target_os = "macos")]
+        12 => {
+            // A non-directory at the scratch path makes recursive removal fail
+            // even when the test runs as root. Only the private fixture is used.
+            std::fs::remove_dir(&scratch).unwrap();
+            std::fs::write(&scratch, b"synthetic obstruction").unwrap();
+            println!(r#"{{"version":1,"text":"must not escape"}}"#);
         }
         _ => unreachable!(),
     }
@@ -128,8 +146,8 @@ fn scratch_lifecycle(exe: &Path) {
     env::set_var("INKROUTE_SCRATCH", &unrelated);
 
     let cancel = AtomicBool::new(false);
-    let success = || {
-        let path: PathBuf = Crop::new(2, 1, &[10, 255])
+    let success = |code| {
+        let path: PathBuf = Crop::new(2, 1, &[code, 255])
             .unwrap()
             .recognize(exe, LIMIT, &cancel)
             .unwrap()
@@ -139,7 +157,8 @@ fn scratch_lifecycle(exe: &Path) {
         assert!(!path.exists());
         path
     };
-    let first = success();
+    let first = success(10);
+    assert_ne!(success(13), first);
 
     for (timeout, expected) in [
         (Duration::from_secs(2), Failure::Timeout),
@@ -165,7 +184,7 @@ fn scratch_lifecycle(exe: &Path) {
             };
             assert_ne!(path, first);
             if expected == Failure::Cancelled {
-                assert_ne!(success(), path);
+                assert_ne!(success(10), path);
                 assert_eq!(fs::read(path.join("nested/canary")).unwrap(), b"synthetic");
                 cancel.store(true, Ordering::Relaxed);
             }
@@ -173,6 +192,23 @@ fn scratch_lifecycle(exe: &Path) {
             assert!(!path.exists());
         });
     }
+    cancel.store(false, Ordering::Relaxed);
+    assert_eq!(
+        Crop::new(2, 1, &[12, 255])
+            .unwrap()
+            .recognize(exe, LIMIT, &cancel),
+        Err(Failure::Failed)
+    );
+    let obstruction = fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .find(|entry| entry.file_type().unwrap().is_file())
+        .expect("worker did not create the synthetic obstruction");
+    assert_eq!(
+        fs::read(obstruction.path()).unwrap(),
+        b"synthetic obstruction"
+    );
+    fs::remove_file(obstruction.path()).unwrap();
     assert_eq!(fs::read(unrelated.join("canary")).unwrap(), b"keep");
     assert_eq!(fs::read_dir(root).unwrap().count(), 2);
 }

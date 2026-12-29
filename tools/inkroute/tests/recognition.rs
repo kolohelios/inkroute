@@ -3,11 +3,16 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::env;
-use std::fs::{self, File};
-use std::io::ErrorKind;
+use std::ffi::OsString;
+use std::fs::{self, File, TryLockError};
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 // Standalone, std-only worker exercising the real executable boundary. Keeping
 // it here avoids installing a fixture or relying on a shell/PATH in the worker.
@@ -17,8 +22,20 @@ use std::{env, fs, io::{self, Read}, path::Path, process, thread, time::Duration
 fn main() {
     let mut args = env::args_os();
     let executable = args.next().unwrap();
-    fs::write(Path::new(&executable).with_file_name("started"), b"").unwrap();
-    assert_eq!(args.next().unwrap(), "--inkroute-worker-v1");
+    let mode = args.next().unwrap();
+    let path = Path::new(&executable);
+    if mode == "--hold-group-lock" {
+        let lock = fs::File::create(path.with_file_name("active.lock")).unwrap();
+        lock.lock().unwrap();
+        let ready = path.with_file_name("ready.tmp");
+        fs::write(&ready, env::var("INKROUTE_SCRATCH").unwrap_or_default()).unwrap();
+        fs::rename(ready, path.with_file_name("ready")).unwrap();
+        thread::sleep(Duration::from_secs(15));
+        fs::write(path.with_file_name("finished"), b"").unwrap();
+        return;
+    }
+    fs::write(path.with_file_name("started"), b"").unwrap();
+    assert_eq!(mode, "--inkroute-worker-v1");
     assert!(args.next().is_none());
     assert!(env::var_os("INKROUTE_TEST_SECRET").is_none());
     assert_eq!(env::current_dir().unwrap(), Path::new("/"));
@@ -45,6 +62,12 @@ fn main() {
             thread::sleep(Duration::from_secs(3));
             fs::write(Path::new(&executable).with_file_name("finished"), b"").unwrap();
             println!("{}", r#"{"version":1,"text":"too late"}"#);
+        }
+        7 => {
+            println!("{}", r#"{"version":1,"text":"must not escape"}"#);
+            // A descendant, not just the leader, must stop holding the lock.
+            assert!(process::Command::new(&executable)
+                .arg("--hold-group-lock").status().unwrap().success());
         }
         _ => unreachable!(),
     }
@@ -97,10 +120,13 @@ impl Scratch {
     }
 }
 
+fn recognize_bin() -> OsString {
+    env::var_os("INKROUTE_RECOGNIZE_TEST_BIN")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_inkroute-recognize").into())
+}
+
 fn recognize(worker: &Path, args: &[&str]) -> Command {
-    let executable = env::var_os("INKROUTE_RECOGNIZE_TEST_BIN")
-        .unwrap_or_else(|| env!("CARGO_BIN_EXE_inkroute-recognize").into());
-    let mut command = Command::new(executable);
+    let mut command = Command::new(recognize_bin());
     command
         .args(args)
         .arg("--worker")
@@ -146,6 +172,186 @@ fn assert_outcome(output: Output, status: &str, text: Option<&str>) {
 }
 
 const DIMENSIONS: &[&str] = &["--width", "2", "--height", "1"];
+const TEST_WAIT: Duration = Duration::from_secs(5);
+
+fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !condition() {
+        assert!(start.elapsed() < TEST_WAIT, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+struct TestChild(Child);
+
+impl TestChild {
+    fn output(mut self) -> Output {
+        wait_until("CLI exit", || self.0.try_wait().unwrap().is_some());
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        self.0
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_end(&mut stdout)
+            .unwrap();
+        self.0
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_end(&mut stderr)
+            .unwrap();
+        Output {
+            status: self.0.wait().unwrap(),
+            stdout,
+            stderr,
+        }
+    }
+}
+
+impl Drop for TestChild {
+    fn drop(&mut self) {
+        // Only ever signal our unreaped, direct child via its owned handle.
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+#[test]
+fn requires_the_actual_parent_when_requested() {
+    let scratch = Scratch::new();
+    let worker = scratch.worker();
+    let our_pid = std::process::id();
+    let wrong_pid = if our_pid == 2 { "3" } else { "2" };
+    let run = |pid, input| {
+        TestChild(
+            recognize(&worker, DIMENSIONS)
+                .args(["--parent-pid", pid])
+                .stdin(input)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        )
+        .output()
+    };
+    // Leave the input pipe open: refusal must precede even a read of stdin.
+    let wrong = run(wrong_pid, Stdio::piped());
+    assert_rejected(&wrong, 2, "mismatched direct parent");
+    assert_eq!(wrong.stderr, b"inkroute-recognize: invalid_parent\n");
+    assert!(!scratch.0.join("started").exists());
+
+    let input = scratch.0.join("pixels");
+    fs::write(&input, [0, 255]).unwrap();
+    let live = run(
+        &our_pid.to_string(),
+        Stdio::from(File::open(input).unwrap()),
+    );
+    assert_outcome(live, "text", Some("  É\n\"ink\"  "));
+}
+
+fn intermediary(
+    scratch: &Scratch,
+    worker: &Path,
+    width: &str,
+    input: Stdio,
+) -> (TestChild, UnixStream) {
+    let (output, capture) = UnixStream::pair().unwrap();
+    output.set_read_timeout(Some(TEST_WAIT)).unwrap();
+    let parent = Command::new("sh")
+        .args([
+            "-c",
+            r#"exec 3<&0
+"$1" --parent-pid "$$" --width "$3" --height 1 --worker "$2" --timeout-ms 20000 <&3 3<&- &
+wait "$!""#,
+            "synthetic-parent",
+        ])
+        .arg(recognize_bin())
+        .arg(worker)
+        .arg(width)
+        .env("TMPDIR", &scratch.0)
+        .stdin(input)
+        .stdout(OwnedFd::from(capture))
+        .stderr(File::create(scratch.0.join("stderr")).unwrap())
+        .spawn()
+        .unwrap();
+    (TestChild(parent), output)
+}
+
+fn assert_parent_loss(scratch: &Scratch, mut parent: TestChild, mut output: UnixStream) {
+    assert!(
+        parent.0.try_wait().unwrap().is_none(),
+        "parent already exited"
+    );
+    parent.0.kill().unwrap();
+    wait_until("synthetic parent exit", || {
+        parent.0.try_wait().unwrap().is_some()
+    });
+    let mut stdout = Vec::new();
+    output
+        .read_to_end(&mut stdout)
+        .expect("CLI closed stdout after parent loss");
+    assert!(stdout.is_empty(), "stdout after parent loss: {stdout:?}");
+    assert_eq!(
+        fs::read(scratch.0.join("stderr")).unwrap(),
+        b"inkroute-recognize: parent_lost\n"
+    );
+}
+
+#[test]
+fn lost_parent_cancels_active_worker() {
+    let scratch = Scratch::new();
+    let worker = scratch.worker();
+    let input = scratch.0.join("pixels");
+    fs::write(&input, [7, 255]).unwrap();
+    let (parent, output) = intermediary(&scratch, &worker, "2", File::open(input).unwrap().into());
+    let ready = scratch.0.join("ready");
+    wait_until("active worker", || ready.exists());
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .open(scratch.0.join("active.lock"))
+        .unwrap();
+    assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+    #[cfg(target_os = "macos")]
+    let worker_scratch = {
+        let path = PathBuf::from(fs::read_to_string(ready).unwrap());
+        assert!(path.starts_with(&scratch.0) && path.is_dir());
+        path
+    };
+
+    assert_parent_loss(&scratch, parent, output);
+    wait_until("worker group helper to release its lock", || {
+        match lock.try_lock() {
+            Ok(()) => true,
+            Err(TryLockError::WouldBlock) => false,
+            Err(error) => panic!("test lock: {error}"),
+        }
+    });
+    assert!(!scratch.0.join("finished").exists());
+    #[cfg(target_os = "macos")]
+    assert!(
+        !worker_scratch.exists(),
+        "worker scratch survived parent loss"
+    );
+}
+
+#[test]
+fn lost_parent_cancels_stalled_stdin() {
+    let scratch = Scratch::new();
+    let worker = scratch.worker();
+    let (mut input, reader) = UnixStream::pair().unwrap();
+    input.set_write_timeout(Some(TEST_WAIT)).unwrap();
+    let (parent, output) = intermediary(&scratch, &worker, "4194304", OwnedFd::from(reader).into());
+    // More than the socket can buffer unaided, so the CLI must have started
+    // reading. Withhold EOF, keeping the CLI blocked after the final pixel.
+    input.write_all(&vec![0; 4 * 1024 * 1024]).unwrap();
+    assert_parent_loss(&scratch, parent, output);
+    assert!(!scratch.0.join("started").exists());
+    drop(input);
+}
 
 #[test]
 fn reports_worker_outcomes_on_stdout() {
@@ -255,6 +461,11 @@ fn rejects_invalid_invocations_and_frames_before_spawning() {
         (
             "timeout too high",
             &["--width", "2", "--height", "1", "--timeout-ms", "90001"],
+            &[0, 255],
+        ),
+        (
+            "parent pid one",
+            &["--width", "2", "--height", "1", "--parent-pid", "1"],
             &[0, 255],
         ),
         ("short frame", DIMENSIONS, &[0]),
