@@ -237,8 +237,9 @@ promptly on host loss. The inner checks both the host and its original outer
 parent throughout staging and inference, detecting zombies or reparenting.
 On loss of either, it kills only its own unreaped sandbox child if needed,
 reaps it, unlinks the stage and attempts scratch removal only after checking
-the directory's identity and only if empty. Otherwise the host owns directory
-removal. Rust still kills the group on timeout or cancellation; the system
+the directory's identity and only if empty. An inconclusive parent lookup at
+cleanup also triggers that removal attempt and forces failure. Otherwise the
+host owns directory removal. Rust still kills the group on timeout or cancellation; the system
 reaps orphaned descendants. Recovery covers host or outer death with a
 surviving inner, not loss of the inner as well, group or system loss, or failed
 cleanup. Scratch may remain; there is no sweep. See the

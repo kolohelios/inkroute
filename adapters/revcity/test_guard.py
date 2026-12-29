@@ -56,6 +56,7 @@ assert command == b""
 # The CLI requires a valid worker reply, not the direct-launch READY handshake.
 CROP = b"\x00\xff"
 FRAME = b"INK1\0\0\0\x02\0\0\0\x01" + CROP
+CLI_REPLY = b'{"version":1,"text":"synthetic"}\n'
 CLI_WORKER = f'''\
 import os
 from pathlib import Path
@@ -65,7 +66,7 @@ import time
 assert sys.argv[1:] == ["--inkroute-worker-v1"]
 assert Path({MODEL!r}).read_bytes() == {CHECKPOINT!r}
 assert sys.stdin.buffer.read() == {FRAME!r}
-os.write(1, b'{{"version":1,"text":"synthetic"}}\\n')
+os.write(1, {CLI_REPLY!r})
 time.sleep(20)  # Finite fallback; neither test waits for normal completion.
 '''
 
@@ -105,6 +106,33 @@ ssize_t pause_staging(int fd, void *buf, size_t size)
     }
     return read(fd, buf, size);
 }
+'''
+
+# Only the inner unlinks the staged checkpoint. Fail its subsequent outer-PID
+# query, leaving admission, worker supervision and the outer's host checks real.
+FAIL_CLEANUP_PARENT_QUERY = f'''\
+#undef proc_pidinfo
+#undef unlinkat
+#include <libproc.h>
+#include <string.h>
+#include <unistd.h>
+
+static int stage_unlinked;
+
+int note_stage_unlink(int fd, const char *path, int flags)
+{{
+    int rc = unlinkat(fd, path, flags);
+    if (rc == 0 && flags == 0 && strcmp(path, "{MODEL}") == 0)
+        stage_unlinked = 1;
+    return rc;
+}}
+
+int fail_cleanup_parent_query(int pid, int flavor, uint64_t arg, void *buf, int size)
+{{
+    if (stage_unlinked && flavor == PROC_PIDTBSDINFO && pid == getppid())
+        return 0;
+    return proc_pidinfo(pid, flavor, arg, buf, size);
+}}
 '''
 
 PARENT = '''\
@@ -281,6 +309,30 @@ def model_locked(runtime):
     return False
 
 
+def check_cleanup_parent_error(runtime, scratch, *, nonempty=False):
+    unexpected = scratch / ".unexpected"
+    marker = b"leave this entry alone\n"
+    with launch(runtime, scratch) as proc:
+        deadline = time.monotonic() + DEADLINE
+        expect_output(proc, READY, deadline)
+        # The launcher requires empty scratch at admission; add this only
+        # while the worker is waiting for EOF, before the stage is unlinked.
+        if nonempty:
+            unexpected.write_bytes(marker)
+        output, _ = proc.communicate(timeout=remaining(deadline))
+        assert output == CLI_REPLY, "worker did not send its successful reply"
+        expect_exit(proc, 1, deadline)
+
+    assert not model_locked(runtime), "cleanup error left the checkpoint locked"
+    assert not (scratch / MODEL).exists(), "cleanup error left the staged checkpoint"
+    if nonempty:
+        assert unexpected.is_file() and unexpected.read_bytes() == marker, (
+            "cleanup error did not preserve the unexpected scratch entry"
+        )
+    else:
+        assert not scratch.exists(), "cleanup error left empty scratch"
+
+
 def check_cli(binary, runtime, scratch_parent, crop, *, forced_death):
     scratch_parent.mkdir(mode=0o700)
     timeout_ms = "20000" if forced_death else "2000"
@@ -311,17 +363,25 @@ def check_cli(binary, runtime, scratch_parent, crop, *, forced_death):
         output, _ = proc.communicate(timeout=remaining(deadline))
         if forced_death:
             assert proc.returncode == -signal.SIGKILL, proc.returncode
-            assert output == b"", output
+            assert output == b"", "recognition emitted output after SIGKILL"
         else:
             assert proc.returncode == 0, proc.returncode
             assert json.loads(output) == {"version": 1, "status": "timeout", "text": None}
 
-        while remaining(deadline):
-            if not list(scratch_parent.iterdir()) and not model_locked(runtime):
+        while True:
+            scratch_left = any(scratch_parent.iterdir())
+            lock_held = model_locked(runtime)
+            if not scratch_left and not lock_held:
                 break
-            time.sleep(min(0.02, remaining(deadline)))
-        else:
-            raise AssertionError("guard left recognition scratch or checkpoint lock")
+            delay = remaining(deadline)
+            if not delay:
+                failures = []
+                if scratch_left:
+                    failures.append("guard left recognition scratch")
+                if lock_held:
+                    failures.append("guard left the checkpoint locked")
+                raise AssertionError("; ".join(failures))
+            time.sleep(min(0.02, delay))
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -392,6 +452,16 @@ def main():
         wall_ms = 2000
         build(f"-DWALL_MS={wall_ms}")
         check_limit(runtime, root / "wall", 1, wall_ms=wall_ms)
+
+        shim = root / "fail_cleanup_parent_query.c"
+        shim.write_text(FAIL_CLEANUP_PARENT_QUERY, encoding="utf-8")
+        build("-Dunlinkat=note_stage_unlink", "-Dproc_pidinfo=fail_cleanup_parent_query",
+              str(shim))
+        (runtime / "worker.py").write_text(
+            WORKER + f"os.write(1, {CLI_REPLY!r})\n", encoding="utf-8")
+        check_cleanup_parent_error(runtime, root / "cleanup-empty")
+        check_cleanup_parent_error(runtime, root / "cleanup-nonempty", nonempty=True)
+
         if binary is not None:
             build()
             (runtime / "worker.py").write_text(CLI_WORKER, encoding="utf-8")

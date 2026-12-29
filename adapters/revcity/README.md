@@ -234,8 +234,11 @@ On normal exit or rejection, the inner reaps any sandbox child and unlinks
 its staged file; the live host owns scratch removal. On observed host or outer
 guard loss, the surviving inner kills only its own unreaped sandbox child if still
 running, reaps it, unlinks the stage, and checks the scratch directory's
-identity before attempting to remove it only if empty. Recovery requires the
-inner to have started and to survive; earlier failures may leave empty scratch.
+identity before attempting to remove it only if empty. A parent lookup can fail
+before reparenting becomes visible. An inconclusive lookup at cleanup forces
+failure and the same empty-directory removal attempt, even if the host is still
+alive. Recovery requires the inner to have started and to survive; earlier
+failures may leave empty scratch.
 
 On cancellation or timeout, Rust still kills the worker process group, reaps
 its leader and attempts scratch removal. The system, not Rust, must reap any
