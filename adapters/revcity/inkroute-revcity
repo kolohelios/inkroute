@@ -8,7 +8,7 @@ case $0 in /*) ;; *) exit 3 ;; esac
 root=$(/bin/realpath "${0%/*}") || exit 3
 python=$root/venv/bin/python
 profile=$root/revcity.sb
-guard=$root/inkroute-guard
+guard=$root/inkroute-guard-v2
 [ "$root" != / ] && [ -x /usr/bin/sandbox-exec ] &&
     [ -f "$guard" ] && [ -x "$guard" ] && [ ! -L "$guard" ] &&
     [ -x "$python" ] && [ -f "$root/venv/pyvenv.cfg" ] &&

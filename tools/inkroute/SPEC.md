@@ -140,8 +140,9 @@ against path replacement.
   yields `failed` instead of a candidate. A brief confirmation window allows
   helpers to exit; the deadline and cancellation are checked again afterward.
   Killing the CLI or other calling host (e.g. with `SIGKILL`) skips Rust
-  cleanup and can leave a worker or scratch behind. Group kill is different:
-  a surviving host reaps its direct child, not orphaned grandchildren. The
+  cleanup and can leave a worker or scratch behind. RevCity has limited
+  worker-side recovery when its inner reaper survives (see below). After a
+  group kill, a surviving host reaps its direct child, not orphaned grandchildren. The
   system must reap those; a lingering zombie can obstruct group confirmation.
 
 This is a transport for trusted workers, **not a sandbox**. It does not restrict
@@ -192,50 +193,57 @@ RevCity coverage is limited to the verified native arm64 macOS configuration:
 provision the CPython 3.11 venv in `nix develop .#revcity`, with its interpreter
 symlink resolving into the Nix store and a user-maintained GC root. The private
 runtime holds only dedicated worker files and the venv, never the wheelhouse.
-Provision the Bash launcher, Seatbelt profile, worker and native
-`inkroute-guard` together from the same revision (see the
-[build and pin procedure](../../adapters/revcity/README.md#provision-outside-the-checkout)).
-For model-backed checks, `runtime_pin.py` includes the native guard as a
-regular executable in the trusted initial digest, not by source comparison.
+From a trusted checkout, rebuild the native `inkroute-guard-v2`, freshly
+provision it with the matching launcher, Seatbelt profile and worker, then
+record a new trusted pin (see the [build and pin procedure](../../adapters/revcity/README.md#provision-outside-the-checkout)).
+For model-backed checks, `runtime_pin.py` pins the installed guard binary as a
+regular executable, not by source comparison.
 
 The launcher verifies the profile hash and `exec`s the guard with the source
 checkpoint and fixed `/usr/bin/sandbox-exec` invocation, with no unrestricted
-fallback. The guard requires `INKROUTE_HOST_PID` to identify its actual direct
-parent (PID greater than 1) and the canonical mode-0700 private scratch to match
-cwd. It takes a nonblocking exclusive lock on the regular source checkpoint
-(opened without following a final symlink) until exit, allowing one cooperating
-attempt per source inode. Lock contention or an invalid PID yields unavailable.
-It stages one new mode-0400 `revcity_july_2025.mlmodel` at the scratch root,
-accepting 1–16,156,526 bytes; the worker checks the exact size and digest before
-importing Kraken. The child inherits stdio, environment and process group. The launcher
+fallback. The outer guard requires `INKROUTE_HOST_PID` to identify its actual
+direct parent (PID greater than 1). It forks one inner reaper from the same
+program before any checkpoint open, lock or staging, closes its stdio and
+normally forwards the inner's exact normal exit status, including 5. Both
+native processes and the sandboxed child remain in Rust's process group.
+The inner requires canonical mode-0700 private scratch matching cwd. It alone
+opens the regular source checkpoint without following a final symlink and holds
+a nonblocking exclusive lock until exit, allowing one cooperating attempt per
+source inode. Lock contention or an invalid host PID yields unavailable.
+The inner stages one new mode-0400 `revcity_july_2025.mlmodel` at the scratch
+root, accepting 1–16,156,526 bytes; the sandboxed worker inherits stdio and
+environment and checks the exact size and digest before importing Kraken. The launcher
 uses scratch for cwd, `HOME` and `TMPDIR`; imports and inference work with
 read-only access. Seatbelt denies all writes including scratch, executable
 mappings from scratch, network and fork, and limits reads to scratch, the
 runtime, interpreter and selected system/library paths.
 
-The guard enforces its own monotonic 90-second wall deadline including staging,
+The inner enforces its own monotonic 90-second wall deadline including staging,
 separate from the host timeout and cancellation. It checks its direct child's
 RSS against 1280 MiB about every 20 ms and checks Darwin `wait4` peak RSS after
 exit. Guard RSS rejection is exit 5 (`failed`); sampling and post-exit accounting
-are not a hard RAM guarantee or a process-tree budget. Inherited launcher limits
+are not a hard memory boundary or a process-tree budget. Inherited launcher limits
 are per-process: 85 CPU seconds, zero core dumps, 128 descriptors and 32 MiB per
 file. There is no total scratch or host-wide resource quota. The reviewed-page
 host separately allows one RevCity attempt per host process and caps padded
 aspect ratio at 16:1; the guard lock does not cover different checkpoint inodes.
 
-The guard monitors the actual parent and child, signals only its own unreaped
-child when supervision requires it, reaps it and unlinks the staged file. On
-observed parent death (including a zombie parent) it also attempts to remove
-only the empty validated scratch directory; otherwise scratch removal is the
-host's job. A live Rust host kills the process group on timeout or cancellation.
-If the guard itself is killed, it cannot clean up, though a surviving host can
-attempt group cleanup; orphaned zombies are reaped by the system. If both are
-lost, the system stops, or cleanup fails, scratch may remain. There is no sweep
-or automatic recovery of leftovers. See the
+The outer monitors the original host (including zombie state) and exits
+promptly on host loss. The inner checks both the host and its original outer
+parent throughout staging and inference, detecting zombies or reparenting.
+On loss of either, it kills only its own unreaped sandbox child if needed,
+reaps it, unlinks the stage and attempts scratch removal only after checking
+the directory's identity and only if empty. Otherwise the host owns directory
+removal. Rust still kills the group on timeout or cancellation; the system
+reaps orphaned descendants. Recovery covers host or outer death with a
+surviving inner, not loss of the inner as well, group or system loss, or failed
+cleanup. Scratch may remain; there is no sweep. See the
 [RevCity recovery notes](../../adapters/revcity/README.md#runtime-boundary).
 `test_guard.py` and `test_confinement.py` are required macOS CI checks with
-synthetic stand-ins; the local dual-engine smoke test uses identical synthetic
-pixels. A nonempty candidate is not an accuracy result or research approval.
+synthetic stand-ins. The guard suite checks wall and RSS refusals and cleanup
+after host-only death or separate kills of both host and outer guard with the
+inner left alive. The dual-engine smoke test uses identical synthetic pixels.
+A nonempty candidate is not an accuracy result or research approval.
 
 ## Proposed execution boundary (not part of v1 planning)
 

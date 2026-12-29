@@ -35,8 +35,10 @@ The venv interpreter must be a symlink resolving to the native Nix store
 CPython executable, not a copy or another Python build. The user must keep the
 GC root for as long as the venv is in use; the venv symlink alone is not a root.
 
-Create both directories outside the checkout. Keep the mode-0700 runtime
-exclusively for the launcher, native guard, profile, worker, dependency lock,
+Rebuild the guard from trusted source and freshly provision the matching
+runtime; do not rename or reuse the old guard or reuse its pin. Create both
+directories outside the checkout. Keep the mode-0700 runtime exclusively for
+the launcher, native guard, profile, worker, dependency lock,
 checkpoint and venv. The profile allows reads across that tree: no wheelhouse,
 source checkout, documents, credentials or unrelated files belong there. Do not
 move the venv after creation.
@@ -53,7 +55,7 @@ nix-store --add-root "${GCROOT:?set a durable absolute GC root path}" \
 cp adapters/revcity/inkroute-revcity adapters/revcity/revcity.sb \
   adapters/revcity/worker.py adapters/revcity/macos-arm64.txt "$runtime/"
 /usr/bin/xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror -O2 \
-  adapters/revcity/guard.c -o "$runtime/inkroute-guard"
+  adapters/revcity/guard.c -o "$runtime/inkroute-guard-v2"
 cp "${MODEL:?set MODEL to the separately obtained checkpoint}" "$runtime/revcity_july_2025.mlmodel"
 "$py" -Im pip --isolated download --only-binary=:all: --require-hashes \
   -r "$runtime/macos-arm64.txt" -d "$wheelhouse"
@@ -101,10 +103,10 @@ variable and verify once at startup, before using the runtime. Running the
 document smoke test without a runtime needs no pin. The check compares the
 launcher, Seatbelt profile, worker and dependency lock against the checkout,
 checks the published model hash and verifies the runtime tree and Nix Python
-executable against the recorded pin. The installed `inkroute-guard` must be a
-regular executable at the runtime root; its binary is pinned from trusted
-initial provisioning, not compared to source. Provision the guard and
-matching runtime files explicitly, then record a new trusted pin. The pin does
+executable against the recorded pin. The installed `inkroute-guard-v2` must be
+a regular executable at the runtime root. Its binary is pinned from trusted
+initial provisioning, not compared to source. Record a fresh trusted pin after
+provisioning. The pin does
 not cover the rest of the Nix closure, the OS, ACLs or extended attributes,
 and it is not a filesystem snapshot. It is not a per-launch check or required
 by the raw CLI. Failures
@@ -129,9 +131,12 @@ The native arm64 confinement canary checks launcher refusals and resource
 limits with a synthetic checkpoint: the staged file is readable but not
 writable, other scratch writes are denied, and sibling access (including via a
 runtime symlink), runtime writes and loopback bind are denied. The guard suite
-checks native supervision with synthetic stand-ins. Supplying the packaged
-CLI as above also exercises timeout and forced CLI death during an admitted
-attempt. Both `test_guard.py` and
+uses synthetic stand-ins to check wall and RSS refusals, exit-status forwarding,
+lock retention during interrupted staging, and cleanup
+after host-only death or separate SIGKILLs to the host and outer guard with
+the inner reaper left alive. Supplying the packaged CLI as above
+also exercises timeout and forced CLI death during an admitted attempt. Both
+`test_guard.py` and
 `test_confinement.py` are required on macOS CI; the portable worker and runtime
 pin suites need no model either. The Rust adapter test covers scratch cleanup
 on success, timeout and cancellation on macOS and withholding text on cleanup
@@ -168,7 +173,7 @@ host rules do not apply to direct launcher calls.
 
 Keep the Bash launcher, `revcity.sb`, native guard and worker from the same
 revision. The launcher verifies the profile's pinned SHA-256 and `exec`s the
-installed `inkroute-guard` with the source checkpoint path and fixed
+installed `inkroute-guard-v2` with the source checkpoint path and fixed
 `/usr/bin/sandbox-exec` invocation using the verified inline profile. There is
 no unrestricted retry or runtime switch to bypass the guard. Protect the
 runtime against replacement or modification through launch.
@@ -179,23 +184,31 @@ pipes, discarded stderr, cwd `/` and a cleared environment except for macOS
 process). The PID must be greater than 1 and identify the actual direct parent;
 a direct harness must supply its own PID and remain the parent. The launcher
 requires fresh, canonical, empty, caller-owned mode-0700 scratch outside the
-runtime and sets cwd, `HOME` and `TMPDIR` there. The guard validates the private
-scratch/cwd and monitors the parent (including zombie state) and its direct child.
+runtime and sets cwd, `HOME` and `TMPDIR` there. The native outer guard validates
+the host PID, then forks one inner reaper from the same single-threaded program
+before opening, locking or staging the checkpoint. The outer closes its stdio,
+monitors the original Rust host (including zombie state), and normally waits
+for the inner and forwards its exact normal exit status, including 5. On host
+loss it exits promptly so the inner sees the outer become a zombie or sees
+reparenting. There is no detachment: both guards and the sandboxed worker stay
+in the Rust-owned process group.
 
-The guard opens the regular source checkpoint without following a final
-symlink and holds an exclusive nonblocking `flock` until exit: one cooperating
-attempt at a time per source inode, not per model digest or across copies.
-It creates exactly one new mode-0400 regular file, `revcity_july_2025.mlmodel`,
-at the scratch root; accepted source size is 1–16,156,526 bytes (including
-synthetic stand-ins). The guard spawns only the sandboxed worker, inheriting
-stdio, environment and process group. Python runs with `-IB`, checks package
+The inner validates private scratch/cwd and checks both the host and its
+original outer parent (PID saved before the fork) throughout staging and
+inference. A stopped outer does not prevent detection of host loss. It alone opens the regular source checkpoint without following a
+final symlink and holds an exclusive nonblocking `flock` until exit: one
+cooperating attempt per source inode, not per digest or across copies. It alone
+creates one new mode-0400 `revcity_july_2025.mlmodel` at the scratch root;
+accepted source size is 1–16,156,526 bytes (including synthetic stand-ins).
+It spawns the sandboxed worker as its direct child with inherited stdio and
+environment. Python runs with `-IB`, checks package
 versions and verifies the staged file's exact size and digest before importing
 Kraken, then loads it from cwd. Imports and inference use the read-only profile:
 no writes even to scratch, no executable mappings from scratch, no network
 or fork. Reads are limited to scratch, the dedicated runtime, interpreter and
 selected system/library paths. Requests carry pixels, not file paths.
 
-The guard has an independent monotonic 90-second wall deadline covering staging
+The inner enforces an independent monotonic 90-second wall deadline covering staging
 and supervision; Rust also enforces its caller-supplied deadline and cancellation
 (the smoke test uses 90 seconds). The guard checks direct-child RSS against
 1280 MiB about every 20 ms and also checks peak RSS after exit via Darwin
@@ -203,7 +216,7 @@ and supervision; Rust also enforces its caller-supplied deadline and cancellatio
 the guard tolerates five consecutive missing samples while waiting for a new
 sample or a confirmed exit. Its RSS rejection exits 5, which Rust maps to
 `failed`, not a candidate.
-This is not a hard RAM guarantee or a process-tree limit: allocation can spike
+This is not a hard memory boundary or a process-tree limit: allocation can spike
 between checks or trigger system pressure before rejection. Invalid parent PID
 and lock contention are unavailable (exit 3). The guard preserves normal
 worker exits unless it rejects the attempt; monitor and cleanup failures return
@@ -213,21 +226,20 @@ budget), no core dumps, 128 open descriptors and 32 MiB per file. Input is cappe
 at 4,194,304 pixels, reply at 64 KiB, and PyTorch requests one compute thread.
 There is no aggregate disk or cross-runtime concurrency quota.
 
-On normal exit or a guard rejection, the guard reaps its child and unlinks the
-staged file; the live host owns scratch removal. On cancellation or timeout Rust
-kills the worker process group (including guard and worker), reaps the leader
-and attempts scratch removal. If the CLI or another calling host is itself killed, its
-cleanup does not run. A surviving guard that observes parent death kills only
-its own unreaped child if still running, reaps it, unlinks the stage and tries
-to remove only the now-empty validated scratch directory. If the guard alone
-is killed, it cannot supervise or reap the child; a surviving host can still
-attempt group cleanup. After group kill, any orphaned worker zombie must be
-reaped by the system, not Rust; a lingering zombie can prevent group disappearance
-from being confirmed, and Rust withholds a candidate on cleanup failure. Guard
-loss without a surviving host, host death before the guard can take over,
-system loss, or failed cleanup can leave scratch behind. Neither component
-sweeps old directories: inspect and remove only known
-abandoned scratch after confirming the attempt is no longer running.
+On normal exit or rejection, the inner reaps any sandbox child and unlinks
+its staged file; the live host owns scratch removal. On observed host or outer
+guard loss, the surviving inner kills only its own unreaped sandbox child if still
+running, reaps it, unlinks the stage, and checks the scratch directory's
+identity before attempting to remove it only if empty. Recovery requires the
+inner to have started and to survive; earlier failures may leave empty scratch.
+
+On cancellation or timeout, Rust still kills the worker process group, reaps
+its leader and attempts scratch removal. The system, not Rust, must reap any
+orphaned descendants; lingering zombies can prevent group confirmation, and
+Rust withholds candidates on cleanup failure. Loss of the inner along with the
+host or outer, loss of the process group, system loss, or cleanup failure can
+leave scratch behind. There is no sweep: remove only known abandoned scratch
+after confirming the attempt is no longer running.
 
 The worker rejects crops wider than 64 times their height to bound resizing.
 It treats the given crop as an already extracted baseline line, uses Kraken's
