@@ -5,7 +5,6 @@ import io
 import json
 from pathlib import Path
 import struct
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -25,27 +24,32 @@ class WorkerTests(unittest.TestCase):
             load.assert_not_called()
 
     def test_missing_short_changed_and_oversized_weights_are_unavailable(self):
+        scratch = Path.cwd() / "private-scratch"
+        model = scratch / worker.MODEL
         with (
-            tempfile.TemporaryDirectory() as directory,
-            patch.object(worker, "ROOT", Path(directory)),
+            patch.object(Path, "cwd", return_value=scratch),
+            patch.object(Path, "open", autospec=True) as open_model,
             patch.object(worker, "SIZE", 4),
             patch.object(worker, "SHA256", hashlib.sha256(b"test").hexdigest()),
-            patch.object(worker, "recognize") as recognize,
+            patch.object(worker, "check_runtime"),
+            patch.object(worker, "recognize", return_value="") as recognize,
         ):
-            model = Path(directory) / worker.MODEL
             for data in (None, b"tes", b"Test", b"tests"):
-                if data is not None:
-                    model.write_bytes(data)
+                open_model.side_effect = FileNotFoundError if data is None else None
+                open_model.return_value = io.BytesIO(data or b"")
                 output = io.BytesIO()
                 self.assertEqual(worker.run(io.BytesIO(frame()), output), 3)
                 self.assertEqual(output.getvalue(), b"")
             recognize.assert_not_called()
-            model.write_bytes(b"test")
-            self.assertEqual(worker.verified_weights(model), b"test")
+            open_model.reset_mock()
+            open_model.return_value = io.BytesIO(b"test")
+            self.assertEqual(worker.run(io.BytesIO(frame()), io.BytesIO()), 0)
+            open_model.assert_called_once_with(model, "rb")
+            recognize.assert_called_once_with(model, 2, 1, b"\x00\xff")
 
     def test_runtime_mismatch_is_unavailable(self):
         with (
-            patch.object(worker, "verified_weights", return_value=b"verified"),
+            patch.object(worker, "verified_weights"),
             patch.object(worker, "check_runtime", side_effect=ValueError),
             patch.object(worker, "recognize") as recognize,
         ):
@@ -54,14 +58,16 @@ class WorkerTests(unittest.TestCase):
 
     def test_one_raw_candidate_or_no_partial_reply(self):
         with (
-            patch.object(worker, "verified_weights", return_value=b"verified"),
+            patch.object(worker, "verified_weights") as verify,
             patch.object(worker, "check_runtime"),
             patch.object(worker, "recognize") as recognize,
         ):
             recognize.return_value = "  É\n"
             output = io.BytesIO()
             self.assertEqual(worker.run(io.BytesIO(frame()), output), 0)
-            recognize.assert_called_once_with(b"verified", 2, 1, b"\x00\xff")
+            model = Path.cwd() / worker.MODEL
+            verify.assert_called_once_with(model)
+            recognize.assert_called_once_with(model, 2, 1, b"\x00\xff")
             self.assertEqual(json.loads(output.getvalue()), {"version": 1, "text": "  É\n"})
             recognize.return_value = "é" * 32768
             output = io.BytesIO()

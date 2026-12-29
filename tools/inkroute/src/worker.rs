@@ -99,7 +99,9 @@ impl Group {
 
 impl Drop for Group {
     fn drop(&mut self) {
-        let _ = self.cleanup(false);
+        // Allow the same bounded group-exit grace before scratch removal on
+        // macOS cancellation and failure. There is already no usable result.
+        let _ = self.cleanup(cfg!(target_os = "macos"));
     }
 }
 
@@ -300,7 +302,9 @@ pub(super) fn run(
     #[cfg(target_os = "macos")]
     let mut scratch = {
         let scratch = Scratch::new().map_err(|_| Failure::Unavailable)?;
-        command.env("INKROUTE_SCRATCH", &scratch.path);
+        command
+            .env("INKROUTE_SCRATCH", &scratch.path)
+            .env("INKROUTE_HOST_PID", std::process::id().to_string());
         check()?;
         scratch
     };

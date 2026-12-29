@@ -30,6 +30,10 @@ MAX_REPLY = 64 * 1024
 SCRATCH_PARENT = Path("/private/tmp")
 
 
+class RssRefusal(Exception):
+    """The guard observed excessive resident memory; discard any reply."""
+
+
 class SampleFailure(Exception):
     """An error safe to report without exposing paths or pipe contents."""
 
@@ -63,6 +67,8 @@ def exchange(child, request, deadline):
                     child.returncode = os.waitstatus_to_exitcode(status)
                     if time.monotonic() >= deadline:
                         raise SampleFailure("wall timeout")
+                    if child.returncode == 5:
+                        raise RssRefusal
                     if child.returncode != 0:
                         raise SampleFailure(f"launcher exit {child.returncode}")
                     if remaining:
@@ -99,7 +105,8 @@ def measure(launcher, request):
         start = time.monotonic()
         child = subprocess.Popen(
             [launcher, "--inkroute-worker-v1"], cwd="/", process_group=0,
-            env={"INKROUTE_SCRATCH": scratch}, stdin=subprocess.PIPE,
+            env={"INKROUTE_SCRATCH": scratch, "INKROUTE_HOST_PID": str(os.getpid())},
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
         try:
@@ -165,6 +172,10 @@ def main():
     for width, height in SIZES:
         try:
             peak, elapsed = measure(launcher, frame(width, height))
+        except RssRefusal:
+            print(f"{width}x{height} guard=rss_refusal", flush=True)
+            # Only the final stress case is outside the reviewed-page policy.
+            return 0 if width == 64 * height else 1
         except SampleFailure as error:
             print(f"{width}x{height}: {error}", file=sys.stderr)
             return 1

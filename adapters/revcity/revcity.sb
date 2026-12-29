@@ -12,7 +12,11 @@
 (allow file-read* (literal "/dev/null") (literal "/dev/urandom"))
 ; dyld needs the root vnode, not a recursive read of the filesystem.
 (allow file-read-data (literal "/"))
-(allow file-read* file-write* (subpath (param "SCRATCH")))
+; getcwd needs the scratch directory vnode. Only the staged file is readable below it.
+(allow file-read* (literal (param "SCRATCH")))
+(allow file-read* (literal (string-append (param "SCRATCH") "/revcity_july_2025.mlmodel")))
+(deny file-read* file-map-executable
+    (literal (string-append (param "RUNTIME") "/revcity_july_2025.mlmodel")) (with no-log))
 (deny process-exec file-map-executable (subpath (param "SCRATCH")) (with no-log))
 ; Native dependency CPU detection and Python's os.uname(), not process queries.
 (allow sysctl-read

@@ -36,9 +36,10 @@ CPython executable, not a copy or another Python build. The user must keep the
 GC root for as long as the venv is in use; the venv symlink alone is not a root.
 
 Create both directories outside the checkout. Keep the mode-0700 runtime
-exclusively for the launcher, profile, worker, lock, checkpoint and venv. The
-profile allows reads across that tree: no wheelhouse, source checkout, documents,
-credentials or unrelated files belong there. Do not move the venv after creation.
+exclusively for the launcher, native guard, profile, worker, dependency lock,
+checkpoint and venv. The profile allows reads across that tree: no wheelhouse,
+source checkout, documents, credentials or unrelated files belong there. Do not
+move the venv after creation.
 
 ```sh
 umask 077
@@ -51,6 +52,8 @@ nix-store --add-root "${GCROOT:?set a durable absolute GC root path}" \
   --realise "${interp%/bin/python3.11}"
 cp adapters/revcity/inkroute-revcity adapters/revcity/revcity.sb \
   adapters/revcity/worker.py adapters/revcity/macos-arm64.txt "$runtime/"
+/usr/bin/xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror -O2 \
+  adapters/revcity/guard.c -o "$runtime/inkroute-guard"
 cp "${MODEL:?set MODEL to the separately obtained checkpoint}" "$runtime/revcity_july_2025.mlmodel"
 "$py" -Im pip --isolated download --only-binary=:all: --require-hashes \
   -r "$runtime/macos-arm64.txt" -d "$wheelhouse"
@@ -98,31 +101,41 @@ variable and verify once at startup, before using the runtime. Running the
 document smoke test without a runtime needs no pin. The check compares the
 launcher, Seatbelt profile, worker and dependency lock against the checkout,
 checks the published model hash and verifies the runtime tree and Nix Python
-executable against the recorded pin. It does not cover the rest of the Nix
-closure, the OS, ACLs or extended attributes, and it is not a filesystem
-snapshot. It is not a per-launch check or required by the raw CLI. Failures
+executable against the recorded pin. The installed `inkroute-guard` must be a
+regular executable at the runtime root; its binary is pinned from trusted
+initial provisioning, not compared to source. Provision the guard and
+matching runtime files explicitly, then record a new trusted pin. The pin does
+not cover the rest of the Nix closure, the OS, ACLs or extended attributes,
+and it is not a filesystem snapshot. It is not a per-launch check or required
+by the raw CLI. Failures
 stop the smoke run, without fallback or automatic re-pinning. Investigate a
 mismatch; record a new pin only after deliberate, trusted reprovisioning.
 
 ## Synthetic checks
 
-From the checkout root (no checkpoint needed for these canaries):
+From the checkout root (no real checkpoint needed for these canaries):
 
 ```sh
 python3 -B adapters/revcity/test_worker.py
 nix develop .#revcity --command python3.11 -B adapters/revcity/test_runtime_pin.py
+recognizer=$(nix build --no-link --print-out-paths .#recognition)/bin/inkroute-recognize
+nix develop .#revcity --command env INKROUTE_RECOGNIZE_TEST_BIN="$recognizer" \
+  python3.11 -IB adapters/revcity/test_guard.py
 nix develop .#revcity --command python3.11 -B adapters/revcity/test_confinement.py
 nix develop --command cargo test --locked --manifest-path tools/inkroute/Cargo.toml --test adapter
 ```
 
-The native arm64 confinement canary checks refusal for a missing or changed
-profile and missing or invalid scratch. It checks resource limits, allows
-scratch writes, and tests denial of sibling access (including via a scratch
-symlink), runtime writes and loopback bind. The Rust adapter test covers
-scratch cleanup on success, timeout and cancellation on macOS and withholds
-text on cleanup failure. These are contract checks, not proof of containment.
-Hosted CI runs the portable worker and runtime pin suites plus the confinement
-canary on macOS; it never installs the model.
+The native arm64 confinement canary checks launcher refusals and resource
+limits with a synthetic checkpoint: the staged file is readable but not
+writable, other scratch writes are denied, and sibling access (including via a
+runtime symlink), runtime writes and loopback bind are denied. The guard suite
+checks native supervision with synthetic stand-ins. Supplying the packaged
+CLI as above also exercises timeout and forced CLI death during an admitted
+attempt. Both `test_guard.py` and
+`test_confinement.py` are required on macOS CI; the portable worker and runtime
+pin suites need no model either. The Rust adapter test covers scratch cleanup
+on success, timeout and cancellation on macOS and withholding text on cleanup
+failure. These checks are not proof of containment.
 
 With the provisioned runtime and exported pin,
 `bash adapters/revcity/check.sh "$runtime"` also needs the host Swift SDK,
@@ -133,58 +146,88 @@ accuracy.
 
 ## Measuring memory
 
-With the separately verified pin exported, run the launcher directly on four
-fixed synthetic patterns. This intentionally exercises the worker's full range,
-not the narrower reviewed-page policy. Allow several GiB of free memory.
+With the separately verified pin exported, run the guarded launcher on fixed
+synthetic patterns from square through 16:1, plus a 64:1 stress case that
+reports exit 5 as a guard RSS refusal. These are fresh invocations, not a
+workload benchmark.
 
 ```sh
 nix develop .#revcity --command python3.11 -IB adapters/revcity/measure.py "$runtime"
 ```
 
-On one Apple Silicon Mac, the 2048×2048, 8192×512 and 16384×256 inputs each
-contained 4,194,304 pixels but used about 565, 966 and 2,243 MiB respectively
-of peak RSS. Kraken normalizes to a fixed height, so wider lines produce longer
-sequences. These are individual Darwin `wait4` observations, **not** upper
-bounds or totals across processes. The [reviewed-page host](../../consumer/README.md)
-therefore rejects padded aspect ratios over 16:1 and permits only one RevCity
-attempt at a time per process. Neither restriction applies to a raw worker call.
+Historical, pre-guard observations on one Apple Silicon Mac: the 2048×2048,
+8192×512 and 16384×256 inputs each contained 4,194,304 pixels and used about
+565, 966 and 2,243 MiB respectively of peak RSS. Kraken normalizes to a fixed
+height, so wider lines produce longer sequences. These Darwin `wait4`
+observations are neither upper bounds nor process-tree totals. Separately,
+the [reviewed-page host](../../consumer/README.md) rejects padded aspect ratios
+over 16:1 and allows one RevCity attempt at a time per host process; those
+host rules do not apply to direct launcher calls.
 
 ## Runtime boundary
 
-Pin the absolute `$runtime/inkroute-revcity` and its external sibling
-`revcity.sb` as a matched pair from the same revision. Independently of the
-smoke test preflight, the launcher checks the profile against its pinned
-SHA-256 and passes the verified contents directly to Seatbelt. Protect the
-pair and the runtime against replacement or modification through launch;
-version checks do not authenticate installed code.
+Keep the Bash launcher, `revcity.sb`, native guard and worker from the same
+revision. The launcher verifies the profile's pinned SHA-256 and `exec`s the
+installed `inkroute-guard` with the source checkpoint path and fixed
+`/usr/bin/sandbox-exec` invocation using the verified inline profile. There is
+no unrestricted retry or runtime switch to bypass the guard. Protect the
+runtime against replacement or modification through launch.
 
-The launcher requires macOS `sandbox-exec` and the external Seatbelt profile;
-there is no unrestricted retry if the legacy utility or profile is unavailable.
-The profile denies network and process fork, allows execution of the resolved
-Nix Python, permits reads of the dedicated runtime, interpreter and selected
-system/library paths, and confines filesystem writes to scratch without
-allowing executable mappings from it. Python runs with `-IB`, checks installed
-versions and verifies the model before importing Kraken. The loader receives a
-temporary copy of the verified bytes in scratch.
+Rust starts the launcher with `--inkroute-worker-v1`, private stdin/stdout
+pipes, discarded stderr, cwd `/` and a cleared environment except for macOS
+`INKROUTE_SCRATCH` and `INKROUTE_HOST_PID` (the decimal PID of the calling
+process). The PID must be greater than 1 and identify the actual direct parent;
+a direct harness must supply its own PID and remain the parent. The launcher
+requires fresh, canonical, empty, caller-owned mode-0700 scratch outside the
+runtime and sets cwd, `HOME` and `TMPDIR` there. The guard validates the private
+scratch/cwd and monitors the parent (including zombie state) and its direct child.
 
-Rust starts the worker with `--inkroute-worker-v1`, private stdin/stdout pipes,
-discarded stderr, cwd `/` and a cleared environment except for its per-call
-`INKROUTE_SCRATCH` on macOS. The launcher requires that scratch directory to be
-canonical, empty, caller-owned, mode 0700 and separate from the runtime; it
-sets cwd, `HOME` and `TMPDIR` there. Requests carry pixels, not file paths.
-Rust checks its wall-clock deadline and cancellation during nonblocking I/O,
-kills the worker process group, reaps its leader and attempts scratch removal
-on normal cleanup. The local smoke test uses a 90-second wall deadline.
+The guard opens the regular source checkpoint without following a final
+symlink and holds an exclusive nonblocking `flock` until exit: one cooperating
+attempt at a time per source inode, not per model digest or across copies.
+It creates exactly one new mode-0400 regular file, `revcity_july_2025.mlmodel`,
+at the scratch root; accepted source size is 1–16,156,526 bytes (including
+synthetic stand-ins). The guard spawns only the sandboxed worker, inheriting
+stdio, environment and process group. Python runs with `-IB`, checks package
+versions and verifies the staged file's exact size and digest before importing
+Kraken, then loads it from cwd. Imports and inference use the read-only profile:
+no writes even to scratch, no executable mappings from scratch, no network
+or fork. Reads are limited to scratch, the dedicated runtime, interpreter and
+selected system/library paths. Requests carry pixels, not file paths.
 
-Launcher ceilings are 85 CPU seconds, no core dumps, 128 open descriptors and
-32 MiB per file. Input is capped at 4,194,304 pixels and the reply at 64 KiB;
-PyTorch inference requests one compute thread. These are not memory, aggregate
-scratch, or concurrency quotas. A hard kill of the host (e.g. `SIGKILL`) skips
-in-process cleanup and can leave a worker or scratch behind. Before any real
-material could be considered, independently reviewed host controls would need
-hard-kill-safe supervision/descendant containment, scratch recovery, and
-memory, disk and concurrency limits. This remains synthetic only; passing the
-canaries does not grant research approval.
+The guard has an independent monotonic 90-second wall deadline covering staging
+and supervision; Rust also enforces its caller-supplied deadline and cancellation
+(the smoke test uses 90 seconds). The guard checks direct-child RSS against
+1280 MiB about every 20 ms and also checks peak RSS after exit via Darwin
+`wait4`. Darwin can stop reporting task data before exit is observable, so
+the guard tolerates five consecutive missing samples while waiting for a new
+sample or a confirmed exit. Its RSS rejection exits 5, which Rust maps to
+`failed`, not a candidate.
+This is not a hard RAM guarantee or a process-tree limit: allocation can spike
+between checks or trigger system pressure before rejection. Invalid parent PID
+and lock contention are unavailable (exit 3). The guard preserves normal
+worker exits unless it rejects the attempt; monitor and cleanup failures return
+exit 1. The launcher applies
+an inherited, per-process 85-CPU-second ceiling (not elapsed time or an aggregate
+budget), no core dumps, 128 open descriptors and 32 MiB per file. Input is capped
+at 4,194,304 pixels, reply at 64 KiB, and PyTorch requests one compute thread.
+There is no aggregate disk or cross-runtime concurrency quota.
+
+On normal exit or a guard rejection, the guard reaps its child and unlinks the
+staged file; the live host owns scratch removal. On cancellation or timeout Rust
+kills the worker process group (including guard and worker), reaps the leader
+and attempts scratch removal. If the CLI or another calling host is itself killed, its
+cleanup does not run. A surviving guard that observes parent death kills only
+its own unreaped child if still running, reaps it, unlinks the stage and tries
+to remove only the now-empty validated scratch directory. If the guard alone
+is killed, it cannot supervise or reap the child; a surviving host can still
+attempt group cleanup. After group kill, any orphaned worker zombie must be
+reaped by the system, not Rust; a lingering zombie can prevent group disappearance
+from being confirmed, and Rust withholds a candidate on cleanup failure. Guard
+loss without a surviving host, host death before the guard can take over,
+system loss, or failed cleanup can leave scratch behind. Neither component
+sweeps old directories: inspect and remove only known
+abandoned scratch after confirming the attempt is no longer running.
 
 The worker rejects crops wider than 64 times their height to bound resizing.
 It treats the given crop as an already extracted baseline line, uses Kraken's
