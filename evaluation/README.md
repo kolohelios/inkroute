@@ -14,7 +14,9 @@ provides Pillow for decoding and cropping. It is not part of the CLI package.
    that one manual box and supplies labels. This is **not** automatic recovery.
 3. Replan the reviewed regions. Use the **detected** rectangles for the first
    three lines and the manual box for the fourth. White padding adds no pixels
-   from adjacent regions. Never send the full page to a worker.
+   from adjacent regions. The example driver only does layout in this test;
+   OCR goes through the [opt-in `.#recognition` package](../tools/inkroute/RECOGNITION.md)
+   with explicit worker paths. Never send the full page to a worker.
 4. Linux exercises the no-engine path: every line remains manual. Hosted macOS
    runs real Vision on the three printed fields. Allow at most one normalized
    character edit per field and require all digits to match. With no RevCity,
@@ -28,8 +30,8 @@ provides Pillow for decoding and cropping. It is not part of the CLI package.
 `register.png` is an invented 1000 × 500 grayscale page rendered for Inkroute
 with Pillow, Georgia, Georgia Bold and Snell Roundhand. It contains no original
 records or font files. This is a regression fixture, not held-out evidence of
-historical handwriting accuracy. The orchestration is test code, not a new
-command or permission to execute plans in a consumer.
+historical handwriting accuracy. This test-only orchestration is not a
+consumer plan executor.
 
 # Synthetic line evaluation v1
 

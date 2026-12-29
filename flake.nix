@@ -20,16 +20,27 @@
     {
       inherit (cli) formatter;
       # Keep Shaka's build and tests; add distribution notices at the public boundary.
-      packages = builtins.mapAttrs (_: packages: {
-        default = packages.default.overrideAttrs (old: {
-          postInstall = (old.postInstall or "") + ''
-            docs="$out/share/doc/inkroute"
-            install -Dm644 ${./LICENSE-MIT} "$docs/LICENSE-MIT"
-            install -Dm644 ${./LICENSE-APACHE} "$docs/LICENSE-APACHE"
-            install -Dm644 ${./THIRD_PARTY_NOTICES.txt} "$docs/THIRD_PARTY_NOTICES.txt"
-          '';
-        });
-      }) cli.packages;
+      packages = builtins.mapAttrs (
+        _: packages:
+        let
+          default = packages.default.overrideAttrs (old: {
+            postInstall = (old.postInstall or "") + ''
+              docs="$out/share/doc/inkroute"
+              install -Dm644 ${./LICENSE-MIT} "$docs/LICENSE-MIT"
+              install -Dm644 ${./LICENSE-APACHE} "$docs/LICENSE-APACHE"
+              install -Dm644 ${./THIRD_PARTY_NOTICES.txt} "$docs/THIRD_PARTY_NOTICES.txt"
+            '';
+          });
+        in
+        {
+          inherit default;
+          recognition = default.overrideAttrs (old: {
+            pname = "inkroute-recognition";
+            cargoBuildFeatures = (old.cargoBuildFeatures or [ ]) ++ [ "local-recognition" ];
+            cargoCheckFeatures = (old.cargoCheckFeatures or [ ]) ++ [ "local-recognition" ];
+          });
+        }
+      ) cli.packages;
       apps = builtins.mapAttrs (system: apps: {
         default = apps.default // {
           program = "${self.packages.${system}.default}/bin/inkroute";
