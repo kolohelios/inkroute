@@ -1,6 +1,7 @@
 # RevCity: optional offline line worker
 
-Experimental, **synthetic crops only**. The host supplies one upright, tightly
+Experimental, **synthetic crops only; no approval for research use or real
+material**. The host supplies one upright, tightly
 localized grayscale line through [adapter v1](../../tools/inkroute/SPEC.md).
 No page detection, language selection, file arguments or model discovery. The
 planner never invokes this worker. The default Nix package needs no Python,
@@ -25,47 +26,107 @@ redistribution clearance for a packaged environment.
 
 ## Provision outside the checkout
 
-Use native arm64 CPython 3.11 on macOS 14+ (tested with 3.11.14). From the repo
-root, prepare the wheels **once**, separately from recognition. Obtain the
-unmodified model from the record above and set `MODEL` to its absolute path.
-Keep the runtime directory private and do not move the venv after creation.
+From the checkout root on native arm64 macOS, enter `nix develop .#revcity`
+for Nix CPython 3.11 (tested with 3.11.14). No RevCity coverage is claimed for
+Intel, Rosetta or other macOS configurations. Obtain the unmodified model
+separately and set `MODEL` to its absolute path. Set `GCROOT` to a new absolute
+path in a durable user-controlled directory outside the checkout and runtime.
+The venv interpreter must be a symlink resolving to the native Nix store
+CPython executable, not a copy or another Python build. The user must keep the
+GC root for as long as the venv is in use; the venv symlink alone is not a root.
+
+Create both directories outside the checkout. Keep the mode-0700 runtime
+exclusively for the launcher, profile, worker, lock, checkpoint and venv. The
+profile allows reads across that tree: no wheelhouse, source checkout, documents,
+credentials or unrelated files belong there. Do not move the venv after creation.
 
 ```sh
+umask 077
 runtime=$(mktemp -d)
-python3.11 -m venv "$runtime/venv"
+wheelhouse=$(mktemp -d)
+python3.11 -m venv --symlinks "$runtime/venv"
 py="$runtime/venv/bin/python"
-cp adapters/revcity/{inkroute-revcity,worker.py,macos-arm64.txt} "$runtime/"
+interp=$(/bin/realpath "$py")
+nix-store --add-root "${GCROOT:?set a durable absolute GC root path}" \
+  --realise "${interp%/bin/python3.11}"
+cp adapters/revcity/inkroute-revcity adapters/revcity/revcity.sb \
+  adapters/revcity/worker.py adapters/revcity/macos-arm64.txt "$runtime/"
 cp "${MODEL:?set MODEL to the separately obtained checkpoint}" "$runtime/revcity_july_2025.mlmodel"
 "$py" -Im pip --isolated download --only-binary=:all: --require-hashes \
-  -r "$runtime/macos-arm64.txt" -d "$runtime/wheels"
+  -r "$runtime/macos-arm64.txt" -d "$wheelhouse"
 ```
 
-Install from that wheelhouse without an index. Do not relax hashes or build
-from source on an unsupported platform.
+Install from the separate wheelhouse without an index. Do not relax hashes or
+build from source on an unsupported platform. The wheelhouse is not used at run time.
 
 ```sh
-"$py" -Im pip --isolated install --no-index --find-links "$runtime/wheels" \
+"$py" -Im pip --isolated install --no-index --find-links "$wheelhouse" \
   --only-binary=:all: --require-hashes -r "$runtime/macos-arm64.txt"
 "$py" -Im pip check
-bash adapters/revcity/check.sh "$runtime"
 ```
 
-The local check needs the host Swift SDK, Snell Roundhand font and the Nix dev
-shell. It renders a script font (not authentic handwriting) and sends **the
-same bytes** to Vision and RevCity through the Rust host. It checks nonempty
-candidates and RevCity's white-crop outcome, not spelling or accuracy. Hosted
-CI runs only `python3 -B adapters/revcity/test_worker.py` for this adapter.
+## Synthetic checks
+
+From the checkout root (no checkpoint needed for these canaries):
+
+```sh
+python3 -B adapters/revcity/test_worker.py
+nix develop .#revcity --command python3.11 -B adapters/revcity/test_confinement.py
+nix develop --command cargo test --locked --manifest-path tools/inkroute/Cargo.toml --test adapter
+```
+
+The native arm64 confinement canary checks refusal for a missing or changed
+profile and missing or invalid scratch. It checks resource limits, allows
+scratch writes, and tests denial of sibling access (including via a scratch
+symlink), runtime writes and loopback bind. The Rust adapter test covers
+scratch cleanup on success, timeout and cancellation on macOS. These are
+contract checks, not proof of containment. Hosted CI runs the portable worker
+suite plus the confinement canary on macOS; it never installs the model.
+
+With the provisioned checkpoint, `bash adapters/revcity/check.sh "$runtime"`
+also needs the host Swift SDK, Snell Roundhand font and the Nix dev shell. It
+sends **the same script-font pixels** to Vision and RevCity through Rust. It
+checks nonempty candidates and RevCity's white-crop outcome, not spelling or
+accuracy.
 
 ## Runtime boundary
 
-Pin the absolute `$runtime/inkroute-revcity` executable. Its launcher requires
-macOS `sandbox-exec` to deny network access to the Python process. This legacy
-utility may not be available on future systems; there is no unrestricted retry.
-It does not isolate local files or enforce a memory quota. Apply additional host
-controls before considering real material. Python runs isolated (`-IB`), checks
-installed versions and verifies the model before importing Kraken. The loader
-receives a temporary copy of the verified bytes. Protect the launcher, lock,
-venv and model together: version checks do not authenticate installed code.
+Pin the absolute `$runtime/inkroute-revcity` and its external sibling
+`revcity.sb` as a matched pair from the same revision. The local check and
+both evaluation entry points compare the installed profile byte-for-byte with
+that in the checkout. The launcher checks the profile against its pinned
+SHA-256 and passes the verified contents directly to Seatbelt. Protect the
+pair and the runtime against replacement or modification through launch. Pin
+the worker, lock, venv and model as well: version checks do not authenticate
+installed code.
+
+The launcher requires macOS `sandbox-exec` and the external Seatbelt profile;
+there is no unrestricted retry if the legacy utility or profile is unavailable.
+The profile denies network and process fork, allows execution of the resolved
+Nix Python, permits reads of the dedicated runtime, interpreter and selected
+system/library paths, and confines filesystem writes to scratch without
+allowing executable mappings from it. Python runs with `-IB`, checks installed
+versions and verifies the model before importing Kraken. The loader receives a
+temporary copy of the verified bytes in scratch.
+
+Rust starts the worker with `--inkroute-worker-v1`, private stdin/stdout pipes,
+discarded stderr, cwd `/` and a cleared environment except for its per-call
+`INKROUTE_SCRATCH` on macOS. The launcher requires that scratch directory to be
+canonical, empty, caller-owned, mode 0700 and separate from the runtime; it
+sets cwd, `HOME` and `TMPDIR` there. Requests carry pixels, not file paths.
+Rust checks its wall-clock deadline and cancellation during nonblocking I/O,
+kills the worker process group, reaps its leader and attempts scratch removal
+on normal cleanup. The local smoke test uses a 90-second wall deadline.
+
+Launcher ceilings are 85 CPU seconds, no core dumps, 128 open descriptors and
+32 MiB per file. Input is capped at 4,194,304 pixels and the reply at 64 KiB;
+PyTorch inference requests one compute thread. These are not memory, aggregate
+scratch, or concurrency quotas. A hard kill of the host (e.g. `SIGKILL`) skips
+in-process cleanup and can leave a worker or scratch behind. Before any real
+material could be considered, independently reviewed host controls would need
+hard-kill-safe supervision/descendant containment, scratch recovery, and
+memory, disk and concurrency limits. This remains synthetic only; passing the
+canaries does not grant research approval.
 
 The worker rejects crops wider than 64 times their height to bound resizing.
 It treats the given crop as an already extracted baseline line, uses Kraken's

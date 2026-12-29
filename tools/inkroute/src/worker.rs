@@ -5,8 +5,12 @@ use serde::Deserialize;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -144,6 +148,50 @@ fn preflight(executable: &Path) -> io::Result<bool> {
     Ok(supported_format(&prefix))
 }
 
+#[cfg(target_os = "macos")]
+struct Scratch(PathBuf);
+
+#[cfg(target_os = "macos")]
+impl Scratch {
+    fn new() -> io::Result<Self> {
+        let parent = fs::canonicalize(std::env::temp_dir())?;
+        let meta = parent.metadata()?;
+        // Do not create scratch where other users could replace its entry.
+        if !meta.is_dir()
+            || (meta.uid() != 0 && meta.uid() != rustix::process::geteuid().as_raw())
+            || (meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0)
+        {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        let mut random = File::open("/dev/urandom")?;
+        for _ in 0..8 {
+            let mut bytes = [0; 16];
+            random.read_exact(&mut bytes)?;
+            let path = parent.join(format!("inkroute-{:032x}", u128::from_ne_bytes(bytes)));
+            // A single mkdir makes the entry private from the outset and
+            // never adopts an existing entry (including a symlink).
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => {
+                    let scratch = Self(path);
+                    // A restrictive umask may have removed owner permissions.
+                    fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700))?;
+                    return Ok(scratch);
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::Error::from(io::ErrorKind::AlreadyExists))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 pub(super) fn run(
     executable: &Path,
     mut frame: &[u8],
@@ -165,18 +213,25 @@ pub(super) fn run(
         return Err(Failure::Unavailable);
     }
     check()?;
-    let mut group = Group(
-        Command::new(executable)
-            .arg("--inkroute-worker-v1")
-            .env_clear()
-            .current_dir("/")
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| Failure::Unavailable)?,
-    );
+    let mut command = Command::new(executable);
+    command
+        .arg("--inkroute-worker-v1")
+        .env_clear()
+        .current_dir("/")
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    // Declared before Group so the pipes close and Group kills/reaps before
+    // scratch is removed, even on an early return or unwind.
+    #[cfg(target_os = "macos")]
+    let _scratch = {
+        let scratch = Scratch::new().map_err(|_| Failure::Unavailable)?;
+        command.env("INKROUTE_SCRATCH", &scratch.0);
+        check()?;
+        scratch
+    };
+    let mut group = Group(command.spawn().map_err(|_| Failure::Unavailable)?);
     let pid = Pid::from_child(&group.0);
     let mut input = group.0.stdin.take();
     let mut output = group.0.stdout.take().ok_or(Failure::Failed)?;

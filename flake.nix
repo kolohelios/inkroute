@@ -46,33 +46,39 @@
           program = "${self.packages.${system}.default}/bin/inkroute";
         };
       }) cli.apps;
-      devShells = builtins.mapAttrs (system: shells: {
-        # PNG decoding belongs to the synthetic document test, not the CLI.
-        document =
-          let
-            pkgs = shaka.inputs.nixpkgs.legacyPackages.${system};
-          in
-          pkgs.mkShellNoCC {
+      devShells = builtins.mapAttrs (
+        system: shells:
+        let
+          pkgs = shaka.inputs.nixpkgs.legacyPackages.${system};
+        in
+        {
+          # PNG decoding belongs to the synthetic document test, not the CLI.
+          document = pkgs.mkShellNoCC {
             packages = [ (pkgs.python3.withPackages (p: [ p.pillow ])) ];
           };
-        default = shells.default.overrideAttrs (old: {
-          shellHook = (old.shellHook or "") + ''
-            export PATH="${
-              shaka.inputs.nixpkgs.lib.makeBinPath (
-                with shaka.inputs.nixpkgs.legacyPackages.${system};
-                [
-                  # The locked dependency uses a per-PID Terraform schema; remove once isolated upstream.
-                  (shaka.packages.${system}.default.overrideAttrs (_: {
-                    dontUseCargoParallelTests = true;
-                  }))
-                  actionlint
-                  shellcheck
-                  taplo
-                ]
-              )
-            }:$PATH"
-          '';
-        });
-      }) cli.devShells;
+          # The launcher checks the native interpreter behind the test venv.
+          revcity = pkgs.mkShellNoCC {
+            packages = [ pkgs.python311 ];
+          };
+          default = shells.default.overrideAttrs (old: {
+            shellHook = (old.shellHook or "") + ''
+              export PATH="${
+                shaka.inputs.nixpkgs.lib.makeBinPath (
+                  with shaka.inputs.nixpkgs.legacyPackages.${system};
+                  [
+                    # The locked dependency uses a per-PID Terraform schema; remove once isolated upstream.
+                    (shaka.packages.${system}.default.overrideAttrs (_: {
+                      dontUseCargoParallelTests = true;
+                    }))
+                    actionlint
+                    shellcheck
+                    taplo
+                  ]
+                )
+              }:$PATH"
+            '';
+          });
+        }
+      ) cli.devShells;
     };
 }

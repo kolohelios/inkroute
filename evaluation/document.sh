@@ -15,7 +15,7 @@ if [[ $(uname -s) == Darwin ]]; then
   set -- "$@" --vision "$out/vision"
 fi
 if [[ -n $runtime ]]; then
-  for name in inkroute-revcity worker.py macos-arm64.txt; do
+  for name in inkroute-revcity revcity.sb worker.py macos-arm64.txt; do
     cmp "adapters/revcity/$name" "$runtime/$name"
   done
   set -- "$@" --revcity "$runtime/inkroute-revcity"

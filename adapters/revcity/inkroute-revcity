@@ -1,8 +1,54 @@
-#!/bin/sh
+#!/bin/bash
 # Install beside the private venv, worker, lock and separately obtained weights.
-set -eu
-root=${0%/*}
+exec 2>/dev/null
+set -eu -o pipefail
+umask 077
+
+case $0 in /*) ;; *) exit 3 ;; esac
+root=$(/bin/realpath "${0%/*}") || exit 3
 python=$root/venv/bin/python
-[ -x "$python" ] && [ -x /usr/bin/sandbox-exec ] && [ -r "$root/worker.py" ] || exit 3
-exec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' \
+profile=$root/revcity.sb
+[ "$root" != / ] && [ -x /usr/bin/sandbox-exec ] &&
+    [ -x "$python" ] && [ -f "$root/venv/pyvenv.cfg" ] &&
+    [ -f "$profile" ] && [ -r "$profile" ] && [ ! -L "$profile" ] &&
+    [ -f "$root/worker.py" ] && [ -r "$root/worker.py" ] || exit 3
+
+# Read through EOF without trimming newlines; a successful read found a NUL.
+# Pass the verified bytes directly so sandbox-exec cannot reopen a changed file.
+profile_source=
+if IFS= read -r -d '' profile_source < "$profile"; then exit 3; fi
+profile_digest=$(printf '%s' "$profile_source" | /usr/bin/shasum -a 256) || exit 3
+[ "${profile_digest%% *}" = 502346b9f28e14484bb9ee903965df3ce7a4a803da70a09e9c7571c72a1fbc40 ] || exit 3
+
+# Run through the venv link, but authorize only the resolved Nix executable.
+interp=$(/bin/realpath "$python") || exit 3
+[ "$(printf '%s\n' "$interp" | /usr/bin/grep -E \
+    '^/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-python3-3\.11\.[0-9]+/bin/python3\.11$')" = "$interp" ] || exit 3
+[ "$(/usr/bin/uname -sm)" = 'Darwin arm64' ] &&
+    [ "$(/usr/bin/file -b "$interp")" = 'Mach-O 64-bit executable arm64' ] || exit 3
+
+scratch=${INKROUTE_SCRATCH:-}
+case $scratch in
+    /|/nix|/nix/*|/System|/System/*|/usr|/usr/*) exit 3 ;;
+    /*) ;;
+    *) exit 3 ;;
+esac
+case $scratch/ in "$root/"*) exit 3 ;; esac
+case $root/ in "$scratch/"*) exit 3 ;; esac
+[ -d "$scratch" ] && [ -O "$scratch" ] &&
+    [ "$(/bin/realpath "$scratch")" = "$scratch" ] &&
+    [ "$(/usr/bin/stat -f %Lp "$scratch")" = 700 ] || exit 3
+# Include hidden entries and dangling symlinks in the emptiness check.
+for entry in "$scratch"/* "$scratch"/.[!.]* "$scratch"/..?*; do
+    [ ! -e "$entry" ] && [ ! -L "$entry" ] || exit 3
+done
+
+cd -P "$scratch" || exit 3
+export HOME="$scratch" TMPDIR="$scratch"
+# Apple's /bin/bash uses KiB for -f: 32 MiB, enough for the verified checkpoint.
+ulimit -SH -t 85 && ulimit -SH -c 0 && ulimit -SH -n 128 &&
+    ulimit -SH -f 32768 || exit 3
+exec /usr/bin/sandbox-exec -p "$profile_source" \
+    -D "RUNTIME=$root" -D "SCRATCH=$scratch" \
+    -D "PYTHON=$interp" -D "PYTHON_ROOT=${interp%/bin/python3.11}" \
     "$python" -IB "$root/worker.py" "$@"

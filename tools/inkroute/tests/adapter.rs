@@ -13,7 +13,24 @@ const LIMIT: Duration = Duration::from_secs(5);
 fn worker() {
     assert_eq!(env::args().count(), 2);
     assert!(env::var_os("INKROUTE_TEST_SECRET").is_none());
+    assert!(env::var_os("TMPDIR").is_none());
     assert_eq!(env::current_dir().unwrap(), Path::new("/"));
+    #[cfg(not(target_os = "macos"))]
+    assert!(env::var_os("INKROUTE_SCRATCH").is_none());
+    #[cfg(target_os = "macos")]
+    let scratch = {
+        use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+
+        let path = PathBuf::from(env::var_os("INKROUTE_SCRATCH").unwrap());
+        assert!(path.is_absolute());
+        assert_eq!(path.canonicalize().unwrap(), path);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
+            0o700
+        );
+        assert!(fs::read_dir(&path).unwrap().next().is_none());
+        path
+    };
     let mut header = [0; 12];
     let mut input = io::stdin().lock();
     input.read_exact(&mut header).unwrap();
@@ -54,8 +71,110 @@ fn worker() {
                 process::exit(1);
             }
         }
+        #[cfg(target_os = "macos")]
+        10 | 11 => {
+            use std::{fs, os::unix::fs::symlink};
+
+            fs::create_dir(scratch.join("nested")).unwrap();
+            fs::write(scratch.join("nested/canary"), b"synthetic").unwrap();
+            symlink(
+                scratch.parent().unwrap().join("unrelated"),
+                scratch.join("link"),
+            )
+            .unwrap();
+            fs::write(scratch.join("ready"), b"").unwrap();
+            if pixels[0] == 11 {
+                thread::sleep(2 * LIMIT);
+            } else {
+                println!("{}", serde_json::json!({"version": 1, "text": scratch}));
+            }
+        }
         _ => unreachable!(),
     }
+}
+
+#[cfg(target_os = "macos")]
+fn scratch_lifecycle(exe: &Path) {
+    use std::{
+        fs,
+        os::unix::fs::{symlink, DirBuilderExt},
+        path::PathBuf,
+        time::{Instant, SystemTime, UNIX_EPOCH},
+    };
+
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("inkroute-test-{}-{nonce}", process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let fixture = Fixture(root);
+    let root = &fixture.0;
+    let unrelated = root.join("unrelated");
+    fs::create_dir(&unrelated).unwrap();
+    fs::write(unrelated.join("canary"), b"keep").unwrap();
+    let alias = root.join("alias");
+    symlink(root, &alias).unwrap();
+    env::set_var("TMPDIR", &alias);
+    env::set_var("INKROUTE_SCRATCH", &unrelated);
+
+    let cancel = AtomicBool::new(false);
+    let success = || {
+        let path: PathBuf = Crop::new(2, 1, &[10, 255])
+            .unwrap()
+            .recognize(exe, LIMIT, &cancel)
+            .unwrap()
+            .unwrap()
+            .into();
+        assert_eq!(path.parent().unwrap(), root);
+        assert!(!path.exists());
+        path
+    };
+    let first = success();
+
+    for (timeout, expected) in [
+        (Duration::from_secs(2), Failure::Timeout),
+        (LIMIT, Failure::Cancelled),
+    ] {
+        thread::scope(|scope| {
+            let run = scope.spawn(|| {
+                Crop::new(2, 1, &[11, 255])
+                    .unwrap()
+                    .recognize(exe, timeout, &cancel)
+            });
+            let start = Instant::now();
+            let path = loop {
+                let ready = fs::read_dir(root)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .find(|path| path.join("ready").is_file());
+                if let Some(path) = ready {
+                    break path;
+                }
+                assert!(start.elapsed() < timeout, "worker did not populate scratch");
+                thread::sleep(Duration::from_millis(2));
+            };
+            assert_ne!(path, first);
+            if expected == Failure::Cancelled {
+                assert_ne!(success(), path);
+                assert_eq!(fs::read(path.join("nested/canary")).unwrap(), b"synthetic");
+                cancel.store(true, Ordering::Relaxed);
+            }
+            assert_eq!(run.join().unwrap(), Err(expected));
+            assert!(!path.exists());
+        });
+    }
+    assert_eq!(fs::read(unrelated.join("canary")).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
 }
 
 fn main() {
@@ -65,6 +184,7 @@ fn main() {
         _ => (),
     }
     env::set_var("INKROUTE_TEST_SECRET", "synthetic");
+    env::set_var("INKROUTE_SCRATCH", "not-inherited");
     assert_eq!(
         pixel_bounds([101, 97], [100, 200, 9800, 9600]),
         Some([2, 2, 97, 93])
@@ -122,4 +242,6 @@ fn main() {
             Err(Failure::Cancelled)
         );
     });
+    #[cfg(target_os = "macos")]
+    scratch_lifecycle(&exe);
 }
