@@ -249,6 +249,26 @@ after host-only death or separate kills of both host and outer guard with the
 inner left alive. The dual-engine smoke test uses identical synthetic pixels.
 A nonempty candidate is not an accuracy result or research approval.
 
+## Experimental reviewed-page supervision (synthetic only)
+
+The [reference host](../../consumer/README.md#grant-and-revoke-on-the-host)
+requires explicit enablement and a host-local, one-shot permit for the exact
+reviewed page snapshot (pixels and geometry, ordered regions and origins,
+executable paths and any supplied runtime pin). The caller checks human
+consent and owns grant and revocation, before dispatch and during active work.
+The permit is a host signal, not proof of consent or a wire field. Revocation
+blocks new dispatch and, when observed, cancels active work and discards the
+whole page report. The caller rechecks consent and current source/review state
+before presentation and again before separately approved persistence.
+
+For OCR, the reference host uses `--parent-pid` and
+[`--cancel-on-disconnect`](RECOGNITION.md). On revocation or a host invocation
+deadline, it closes its sole stdout reader and stdin to let the CLI cancel and
+clean up before escalation. Extra readers defeat this signal. Cancellation is
+cooperative, not atomic with report publication; it cannot recall delivered
+bytes or guarantee termination or cleanup after a hard kill. This changes
+neither planner v1 nor worker v1 and grants no approval for real material.
+
 ## Proposed execution boundary (not part of v1 planning)
 
 1. The host verifies the exact original and physical page and obtains permission.

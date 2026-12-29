@@ -12,6 +12,7 @@ import sys
 from PIL import Image, ImageOps
 
 from consumer import document, host
+from consumer.permit import PagePermit
 from evaluation.metrics import edits, normalize
 
 
@@ -156,9 +157,13 @@ def run(cli, layout_driver, recognizer, workers, *, revcity_pin=None, json_outpu
         print("Layout: 3 detected; 1 missed (filing note), supplied by simulated reviewer",
               file=diagnostics)
         pixels = page.tobytes()
-        report = document.run_page(planner=cli, recognizer=recognizer, workers=workers,
-                                   page=1, width=page.width, height=page.height, pixels=pixels,
-                                   regions=regions, enabled=True, revcity_pin=revcity_pin)
+        reviewed_page = dict(planner=cli, recognizer=recognizer, workers=workers,
+                             page=1, width=page.width, height=page.height, pixels=pixels,
+                             regions=regions, revcity_pin=revcity_pin)
+        # Simulate the reviewer explicitly granting consent for this synthetic snapshot.
+        # Keep the opt-in switch and the host-local permit out of the reviewed inputs.
+        dispatch = dict(reviewed_page, enabled=True, permit=PagePermit(**reviewed_page))
+        report = document.run_page(**dispatch)
         require(report is not None, "reviewed page was refused")
         check_report(report, page, pixels, regions, workers, diagnostics, revcity_pin=revcity_pin)
         if json_output:
