@@ -61,7 +61,10 @@
               shaka.inputs.nixpkgs.lib.makeBinPath (
                 with shaka.inputs.nixpkgs.legacyPackages.${system};
                 [
-                  shaka.packages.${system}.default
+                  # The locked dependency uses a per-PID Terraform schema; remove once isolated upstream.
+                  (shaka.packages.${system}.default.overrideAttrs (_: {
+                    dontUseCargoParallelTests = true;
+                  }))
                   actionlint
                   shellcheck
                   taplo
