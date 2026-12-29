@@ -62,7 +62,12 @@ Work through issues and focused pull requests, not direct changes to `main`.
 Use `jj` and scoped conventional commit messages. Keep engine integration,
 layout evaluation and application-specific adoption in separate PRs.
 
+See the [planner release checklist](release/README.md) for candidate validation
+and notice regeneration. Merging a PR does not publish a release.
+
 ## License
 
-[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Third-party engines,
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The root Nix package includes
+both licenses and [Cargo dependency notices](THIRD_PARTY_NOTICES.txt) under
+`share/doc/inkroute/`. Third-party engines,
 training sets and model weights have their own licenses and are not bundled.
