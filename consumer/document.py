@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import threading
 
 from consumer import host
 
@@ -13,6 +14,8 @@ from consumer import host
 MAX_PIXELS = 4_194_304
 MAX_LAUNCHER_BYTES = 64 * 1024 * 1024
 PADDING = 12
+MAX_REVCITY_ASPECT = 16
+_REVCITY_GATE = threading.Lock()
 WORKER_TIMEOUT_MS = 90_000
 HOST_TIMEOUT = 100  # Includes CLI crop input and worker cleanup.
 REPLY_LIMIT = 64 * 1024 + 128  # Bounded worker reply plus the CLI envelope.
@@ -109,8 +112,9 @@ def _worker_digest(path):
 
 
 def _recognize(binary, worker, width, height, crop):
+    # host.invoke launches this argv directly, with this process as the parent.
     argv = [binary, "--worker", worker, "--width", str(width), "--height", str(height),
-            "--timeout-ms", str(WORKER_TIMEOUT_MS)]
+            "--timeout-ms", str(WORKER_TIMEOUT_MS), "--parent-pid", str(os.getpid())]
     try:
         data = host.invoke(argv, crop, REPLY_LIMIT, timeout=HOST_TIMEOUT)
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -131,6 +135,19 @@ def _recognize(binary, worker, width, height, crop):
     except (ValueError, RecursionError):
         pass
     return "malformed", None
+
+
+def _attempt(engine, binary, worker, width, height, crop):
+    if engine != host.REVCITY:
+        return _recognize(binary, worker, width, height, crop)
+    if max(width, height) > MAX_REVCITY_ASPECT * min(width, height):
+        return "unavailable", None
+    if not _REVCITY_GATE.acquire(blocking=False):
+        return "unavailable", None
+    try:
+        return _recognize(binary, worker, width, height, crop)
+    finally:
+        _REVCITY_GATE.release()
 
 
 def run_page(*, planner, recognizer, workers, page, width, height, pixels, regions,
@@ -199,8 +216,8 @@ def run_page(*, planner, recognizer, workers, page, width, height, pixels, regio
                 if not review_matches():
                     return None
             digest = digests[engine]
-            status, text = ("unavailable", None) if digest is None else _recognize(
-                recognizer, pins[engine], w, h, crop)
+            status, text = ("unavailable", None) if digest is None else _attempt(
+                engine, recognizer, pins[engine], w, h, crop)
             step["attempts"].append(dict(engine=engine, status=status, text=text,
                                          worker_sha256=digest))
     if not review_matches():

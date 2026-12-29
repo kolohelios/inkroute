@@ -132,20 +132,36 @@ allowed workers by engine name. Paths never come from page or region data.
   failures record `failed`; invalid CLI replies record `malformed`. Failures
   include no partial text and do not prevent other attempts while the review
   still matches. No retries, fallback, ranking or selection are performed.
+- RevCity only: if the padded crop's longer side is more than 16 times its
+  shorter side, the host records `unavailable` without launching recognition
+  or rescaling. Otherwise a single process-local slot admits at most one
+  RevCity recognition attempt at a time across concurrent `run_page` calls.
+  A busy slot gives `unavailable` immediately, with no queue or retry. The
+  slot is released when the attempt ends, including on exceptions. Neither
+  check applies to Apple Vision or changes the plan or comparison order.
+  The gate does not coordinate separate processes or other callers of the CLI.
 - The review-only report records the physical page and dimensions, SHA-256 of
   the raw pixels, ordered steps with region origins, and crop bounds, padding
   and SHA-256 of the exact padded bytes for execution steps. Ordered attempts
   include engine, status, verbatim text or `null`, and `worker_sha256` (`null`
-  if unavailable). Launcher hashing is capped at 64 MiB and done once per
-  engine per page. The digest identifies only the local launcher/executable,
-  not its interpreter, model or dependencies.
+  if no launcher digest was obtained). Launcher hashing is capped at 64 MiB
+  and done once per engine per page. The digest identifies only the local
+  launcher/executable, not its interpreter, model or dependencies.
   No pinned paths are included, and the helper does not persist results or
   fetch anything.
 
-Process output and deadlines are bounded, but the host is not a sandbox and
-does not provide production containment, live consent or cancellation. The
-snapshot checks are not atomic with dispatch or return and cannot detect changes
-that are reverted between checks. The caller must keep trusted executables stable
-and manage process containment and source or UI state. Keep this helper on
-synthetic material. See the [smoke test](../evaluation/README.md#inspect-the-review-report)
-for inspecting the JSON report and the platform-specific worker paths.
+The recognizer is spawned directly by `host.invoke` via `subprocess.Popen`,
+without a shell or wrapper. Each recognition call passes `--parent-pid` with
+this Python process's PID so the CLI can detect host death and trigger
+cancellation. Opt in only with a matching recognizer binary that supports
+this flag and remains a direct child. An older binary that rejects the flag
+fails the attempt; the host does not retry without it. The planner is unchanged.
+
+Process output and deadlines are bounded, but parent-death cancellation is
+not a sandbox, a guarantee of descendant cleanup, or live consent or UI
+cancellation. The snapshot checks are not atomic with dispatch or return and
+cannot detect changes that are reverted between checks. The caller must keep
+trusted executables stable and manage process containment and source or UI state.
+Keep this helper on synthetic material. See the
+[smoke test](../evaluation/README.md#inspect-the-review-report) for inspecting
+the JSON report and the platform-specific worker paths.

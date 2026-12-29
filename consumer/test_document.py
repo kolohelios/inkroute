@@ -1,9 +1,12 @@
 """Exercise the reviewed-page host without running binaries or models."""
 
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -50,6 +53,7 @@ class DocumentTests(unittest.TestCase):
             request = json.loads(data)
             self.requests.append(request)
             routes = {"print": ("recognize", [VISION]),
+                      "cursive_line": ("recognize", [REVCITY]),
                       "unknown_line": ("compare", [VISION, REVCITY]),
                       "mixed": ("segment", []), "non_text": ("skip", [])}
             steps = []
@@ -63,9 +67,11 @@ class DocumentTests(unittest.TestCase):
 
         self.assertEqual(Path(argv[0]), self.recognizer)
         flags = dict(zip(argv[1::2], argv[2::2]))
-        self.assertEqual(len(argv), 9)
-        self.assertEqual(set(flags), {"--worker", "--width", "--height", "--timeout-ms"})
-        self.assertEqual(str(flags["--timeout-ms"]), "90000")
+        self.assertEqual(len(argv), 11)
+        self.assertEqual(set(flags),
+                         {"--worker", "--width", "--height", "--timeout-ms", "--parent-pid"})
+        self.assertEqual(flags["--parent-pid"], str(os.getpid()))
+        self.assertEqual(flags["--timeout-ms"], "90000")
         self.assertGreater(timeout, 90)
         self.assertGreater(limit, 0)
         worker = Path(flags["--worker"])
@@ -134,6 +140,69 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual([call[0] for call in self.calls], [VISION, REVCITY])
         self.assertEqual([(a["engine"], a["status"], a["text"]) for a in step["attempts"]],
                          [(VISION, "failed", None), (REVCITY, "text", TEXT)])
+
+    def test_revcity_busy_does_not_block_other_page_or_vision(self):
+        entered, release = Event(), Event()
+
+        def hold_revcity(argv, *args, **kwargs):
+            response = self.dispatch(argv, *args, **kwargs)
+            if (Path(argv[0]) == self.recognizer
+                    and argv[argv.index("--worker") + 1] == str(self.workers[REVCITY])):
+                entered.set()
+                self.assertTrue(release.wait(5), "RevCity test attempt was not released")
+            return response
+
+        self.invoke.side_effect = hold_revcity
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(self.run_fixture, [region("a", "cursive_line")])
+            try:
+                self.assertTrue(entered.wait(5), "RevCity test attempt did not start")
+                second = pool.submit(self.run_fixture, [region("b", "unknown_line")], page=8)
+                step, = second.result(timeout=2)["steps"]
+                self.assertEqual(step["engines"], [VISION, REVCITY])
+                self.assertEqual([(a["engine"], a["status"], a["text"]) for a in step["attempts"]],
+                                 [(VISION, "text", TEXT), (REVCITY, "unavailable", None)])
+            finally:
+                release.set()
+            step, = first.result(timeout=5)["steps"]
+            self.assertEqual(step["attempts"][0]["status"], "no_text")
+        step, = self.run_fixture([region("c", "cursive_line")])["steps"]
+        self.assertEqual(step["attempts"][0]["status"], "no_text")
+        self.assertEqual([call[0] for call in self.calls], [REVCITY, VISION, REVCITY])
+
+    def test_revcity_gate_releases_on_unexpected_exception(self):
+        rows = [region("a", "cursive_line")]
+        self.responses[REVCITY] = RuntimeError("synthetic invocation error")
+        with self.assertRaisesRegex(RuntimeError, "synthetic invocation error"):
+            self.run_fixture(rows)
+        self.responses[REVCITY] = reply("no_text", None)
+        step, = self.run_fixture(rows)["steps"]
+        self.assertEqual(step["attempts"][0]["status"], "no_text")
+        self.assertEqual([call[0] for call in self.calls], [REVCITY, REVCITY])
+
+    def test_only_revcity_checks_padded_aspect_ratio_in_both_orientations(self):
+        for width, height in ((376, 1), (1, 376), (377, 1), (1, 377)):
+            with self.subTest(width=width, height=height):
+                self.calls.clear()
+                admitted = max(width, height) == 376
+                step, = self.run_fixture([region("a", "unknown_line")], width=width,
+                                         height=height, pixels=bytes(width * height))["steps"]
+                self.assertEqual(step["action"], "compare")
+                self.assertEqual([(a["engine"], a["status"], a["text"]) for a in step["attempts"]],
+                                 [(VISION, "text", TEXT),
+                                  (REVCITY, "no_text" if admitted else "unavailable", None)])
+                self.assertEqual([(e, w, h) for e, w, h, _ in self.calls],
+                                 [(e, width + 24, height + 24)
+                                  for e in ([VISION, REVCITY] if admitted else [VISION])])
+                if admitted:
+                    self.assertEqual(self.calls[0][3], self.calls[1][3])
+
+    def test_revcity_aspect_refusal_does_not_fall_back(self):
+        step, = self.run_fixture([region("a", "cursive_line")], width=377, height=1,
+                                 pixels=bytes(377))["steps"]
+        self.assertEqual([(a["engine"], a["status"], a["text"]) for a in step["attempts"]],
+                         [(REVCITY, "unavailable", None)])
+        self.assertEqual(self.calls, [])
 
     def test_unreadable_launcher_is_not_dispatched(self):
         self.workers[VISION].unlink()
