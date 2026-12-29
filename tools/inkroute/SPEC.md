@@ -1,0 +1,108 @@
+# Inkroute: section-level recognition
+
+## Decision
+
+Start with a deterministic planner that an application can call without giving it
+a document. Keep layout, routing, recognition and human review separate. The caller
+owns originals, consent, persistence and acceptance. Inkroute has no genealogy
+schema, person IDs, document paths or database access. A plan is not permission
+to read a page. No operation in this specification requires a network service.
+
+Why route by section? In a small exploratory test on five lines of one historical
+hand, Apple Vision needed 62 normalized character edits over 172 characters;
+RevCity needed 27. On a printed census heading the result reversed: 0 versus 41
+edits over 45 characters. On the 11 crops where Vision returned one matching box,
+Vision needed 79 edits over 259 characters, RevCity 83. Neither a universal engine
+nor a confidence threshold follows from these checks. The 13 checked lines were
+selected examples with a single reader, not a representative validation set.
+
+## Implemented: `inkroute plan`
+
+One UTF-8 JSON object on standard input, terminated by EOF, at most 256 KiB. No filenames,
+text, image bytes, remote endpoints or commands. Unknown fields and duplicate keys
+are errors. See [a complete request](examples/sections.json).
+
+| Input | Contract |
+| --- | --- |
+| `version` | Integer `1`. Incompatible changes require a new version. |
+| `page` | One-based physical page, positive 32-bit integer. Not a printed folio. |
+| `available` | Unique subset of `apple_vision`, `revcity`. Empty is valid. Caller declares permitted local engines. |
+| `regions` | 1–512 objects in caller review order. Overlap is valid. No implied reading order across columns. |
+| `regions[].id` | Unique per request, 1–64 ASCII letters, digits, `_` or `-`. Use opaque IDs, not names. |
+| `regions[].bbox` | `[left, top, width, height]` in integer steps of 1/10000 of the upright page, measured from the top left. Positive extent entirely within the page. |
+| `regions[].kind` | Caller-supplied category from the table below. `cursive_line` and `unknown_line` mean a single localized line, not a whole manuscript. |
+
+The planner echoes `version` and `page` and returns `policy: "local-lines-v1"`,
+`review_required: true` and an ordered `steps` array. Each step preserves its
+`region`, an `action`, ordered `engines` and `missing` IDs. The policy identifies
+the rule set independently of wire version. Identical requests produce identical
+plans. A caller should match every step against the original request.
+
+| Kind | Action | Required engines or next step |
+| --- | --- | --- |
+| `print` | `recognize` | `apple_vision` |
+| `cursive_line` | `recognize` | `revcity` |
+| `unknown_line` | `compare` | `apple_vision`, then `revcity` as separate candidates |
+| `mixed`, `table` | `segment` | Ask for finer regions. Do not send the whole page to a line model. |
+| `non_text` | `skip` | Keep the region visible to the reviewer. This is not proof of blankness. |
+
+If any required engine is unavailable, return `manual`, empty `engines`, and
+all missing IDs. No substitution, partial comparison, silent upgrade or remote
+fallback. Otherwise `missing` is empty. `segment` and `skip` never list engines.
+Changing a label explicitly produces a new plan, not an edit to a prior reading.
+
+Exit 0 returns a complete plan, exit 2 rejects the entire request or invocation,
+exit 1 indicates a transport failure. Errors are fixed codes on standard error without
+input excerpts. Never use a partial response from standard output. `--help` and `--version`
+require no input. No per-document logs, network calls or telemetry.
+
+## Proposed execution boundary (not part of v1 planning)
+
+1. The host verifies the exact original and physical page and obtains permission.
+   It renders the upright original once. A reviewer may draw a box even if no
+   detector found text. A later detector must surface uncovered areas and caps.
+2. Resolve a plan against host-pinned executables, never a command specified by
+   a document. Crop before scaling. Map a half-open interval `[a,b)` to
+   `[ceil(a × pixels / 10000), floor(b × pixels / 10000))`. Reject a crop smaller than
+   one pixel rather than borrowing adjacent text. Preserve the requested rectangle
+   separately from pixel rounding, padding, scale, rotation and detected boxes.
+3. Pass one bounded crop through private standard input to a local adapter. No filesystem path,
+   credentials or collection access. Bound input, output, memory, time and
+   concurrency; terminate descendants on timeout. Return explicit outcomes for
+   no text, unavailable, timeout, malformed output, truncation and failure.
+   A missing region is never replaced by a full-page run.
+4. Record an immutable candidate per attempt: host-local original digest, page,
+   region ID and bounds, crop digest and transform, engine and model revisions,
+   weight digest, policy, raw text, mapped spans, native scores and warnings.
+   Do not normalize the candidate or compare raw confidence across engines.
+5. Display the original with alternatives and omissions. Keep disagreement and
+   agreement visible; agreement alone is not independent evidence. A reviewer
+   can accept neither, correct wording, or request another local reading. The
+   host rechecks the original before a separate, explicit save. Preserve earlier
+   readings and edits. No implicit training on corrections.
+
+## Small follow-up PRs
+
+1. **Adapter contract and fake worker.** Test resource bounds, isolation,
+   cancellation, empty text and geometry using synthetic crops on Linux and Mac.
+2. **Apple Vision.** Add an optional Darwin adapter and a native synthetic test
+   on the hosted Mac. Verify orientation, non-English labels and dense-page
+   truncation. The core must build without Apple frameworks.
+3. **Historical lines.** Pin a separately licensed local RevCity runtime. Test
+   offline with known weights and compare only identical source crops. No runtime
+   downloads, model redistribution or mandatory heavy dependencies in the CLI.
+4. **Layout and routing evaluation.** Split table cells before assigning lines.
+   Keep manual labels as an override. Compare automatic labels with reviewed
+   labels, and each engine alone against planned and actual outcomes. Report
+   missing/split/merged regions, order, names, dates, raw and normalized error,
+   review time, latency and memory. Hold out entire hands and volumes. Publish
+   only licensed or synthetic fixtures with provenance. Do not count a missed
+   line as zero edits. Do not enable automatic routing on a single-hand result.
+5. **Consumer integration.** Pin a released flake in a separate Kinledger PR.
+   Probe versions and opt in per installation. A failed plan leaves the existing
+   manual reader usable. Use synthetic end-to-end tests including stale originals,
+   refusal and retry. No new database write or external processing permission.
+
+Every increment goes through review and GitHub Actions. The portable suite must
+not depend on hardware-specific OCR output. Darwin checks should test contracts
+and synthetic geometry rather than assume byte-identical OCR across OS releases.
