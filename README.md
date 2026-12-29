@@ -15,8 +15,10 @@ nix run . -- plan < tools/inkroute/examples/sections.json
 The experimental Rust library also [proposes lines and ruled table cells](tools/inkroute/SPEC.md#experimental-segmentation-rust-library-only)
 for manual review. It reports uncovered areas and never sends proposals to OCR.
 
-The [synthetic evaluation harness](evaluation/README.md) compares both workers
-on identical line crops and reports layout misses separately from OCR errors.
+Run `bash evaluation/document.sh` for the [synthetic register test](evaluation/README.md).
+It starts with a full page and checks planning, detected regions and manual
+fallback, plus real printed OCR on macOS. The separate held-out harness
+compares both workers on identical reference crops.
 
 See the [wire contract and roadmap](tools/inkroute/SPEC.md) and the
 [CLI example](tools/inkroute/README.md). Only synthetic inputs belong in this
