@@ -62,7 +62,7 @@ The planner never invokes this API. After permission and cropping, a host can
 call `Crop::recognize` with one trusted, pinned absolute executable, a timeout
 and a cancellation flag. `pixel_bounds` implements the inward rounding below;
 `None` means reject the region, never use the whole page. The host retains the
-page, original bounds and transform. No real recognizer ships yet.
+page, original bounds and transform. The default package installs no worker.
 
 - Invoke with the sole argument `--inkroute-worker-v1`, cleared environment,
   working directory `/`, private pipes and discarded stderr. No shell.
@@ -84,6 +84,36 @@ filesystem or network access, enforce worker memory or concurrency limits, or
 contain helpers that leave the process group. The host must provide those
 controls before use with real material. Spans, scores and provenance are not
 part of this first text-only exchange. Tests use synthetic pixels only.
+
+## Apple Vision worker
+
+On macOS 14+ with the Apple developer tools, run from the repository root
+outside the Nix shell:
+
+```sh
+bash adapters/vision/check.sh
+```
+
+The check compiles two temporary executables with the host SDK. A native test
+renders a French label above the crop midpoint, verifies upper-left pixel
+mapping and exercises the response limit with synthetic observations. The Rust
+host then sends those pixels and a blank crop through the actual worker. No
+particular spelling or confidence score is required. To build only the worker:
+
+```sh
+out=$(mktemp -d)
+xcrun swiftc -O adapters/vision/{VisionWorker,main}.swift -o "$out/inkroute-vision"
+```
+
+For synthetic testing only. The host must pin a trusted executable in a private
+location before calling `Crop::recognize`. The worker requests accurate, CPU-only
+Vision recognition with automatic language detection, no language correction and
+upright orientation. It joins each observation's first candidate in Vision order
+with a newline. This is not inferred reading order. Crop-local boxes stay internal
+until a future protocol can carry spans. Zero observations means no text. More
+than 32 observations or an encoded reply over 64 KiB returns exit 4, never a
+partial transcription. This local cap cannot detect omissions by Vision itself.
+No supported CPU or an older OS returns exit 3. No other engine is attempted.
 
 ## Proposed execution boundary (not part of v1 planning)
 
@@ -114,9 +144,8 @@ part of this first text-only exchange. Tests use synthetic pixels only.
 
 1. **Adapter contract and fake worker.** The experimental transport above
    exercises synthetic crops. Add host resource controls before real workloads.
-2. **Apple Vision.** Add an optional Darwin adapter and a native synthetic test
-   on the hosted Mac. Verify orientation, non-English labels and dense-page
-   truncation. The core must build without Apple frameworks.
+2. **Apple Vision.** The optional worker above is checked on hosted macOS.
+   The portable core builds without Apple frameworks.
 3. **Historical lines.** Pin a separately licensed local RevCity runtime. Test
    offline with known weights and compare only identical source crops. No runtime
    downloads, model redistribution or mandatory heavy dependencies in the CLI.

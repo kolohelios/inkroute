@@ -2,8 +2,10 @@
 
 A standalone Rust CLI for planning document recognition by region. One page may
 have a printed heading, handwritten lines and a table. Inkroute takes labeled
-rectangles and returns an explicit plan for each one. It does **not** yet run
-recognizers, read images, or choose a winning transcription.
+rectangles and returns an explicit plan for each one. The CLI does **not** run
+recognizers, read images, or choose a winning transcription. A separate, opt-in
+[Apple Vision worker](tools/inkroute/SPEC.md#apple-vision-worker) exercises the
+experimental Rust adapter on macOS. It is not part of the default package.
 
 ```sh
 nix run . -- plan < tools/inkroute/examples/sections.json
