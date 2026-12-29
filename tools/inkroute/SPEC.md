@@ -132,7 +132,11 @@ against path replacement.
 - The host rejects stdout beyond 65,536 bytes as truncated. Nonblocking I/O
   checks cancellation and the deadline even if either pipe stalls. On return
   the adapter kills the worker process group and reaps its leader before
-  attempting scratch removal. Hard termination of the host (e.g. `SIGKILL`)
+  attempting scratch removal. On macOS, a successful result also requires
+  successful cleanup: failure to confirm group disappearance or remove scratch
+  yields `failed` instead of a candidate. A brief confirmation window allows
+  helpers to exit; the deadline and cancellation are checked again afterward.
+  Hard termination of the host (e.g. `SIGKILL`)
   skips this cleanup and can leave a worker or scratch behind.
 
 This is a transport for trusted workers, **not a sandbox**. It does not restrict
@@ -184,7 +188,9 @@ provision the CPython 3.11 venv in `nix develop .#revcity`, with its interpreter
 symlink resolving into the Nix store and a user-maintained GC root. The private
 runtime holds only dedicated worker files and the venv, never the wheelhouse.
 Pin the external `revcity.sb` alongside the launcher from the same revision;
-local checks compare both files, and the launcher verifies the profile's
+model-backed checks require a separate installation pin (see the
+[provisioning procedure](../../adapters/revcity/README.md#record-and-verify-a-runtime-pin)),
+and the launcher verifies the profile's
 SHA-256 before passing those contents to Seatbelt.
 
 The launcher fails closed without the required Seatbelt profile and scratch.

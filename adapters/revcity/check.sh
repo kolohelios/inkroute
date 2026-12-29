@@ -1,10 +1,8 @@
 #!/bin/bash
 # Explicit local smoke test only; never fetch weights or install dependencies.
 set -euo pipefail
-root=$(cd "${1:?provide the external runtime directory}" && pwd -P)
-for name in inkroute-revcity revcity.sb worker.py macos-arm64.txt; do
-  cmp "adapters/revcity/$name" "$root/$name"
-done
+root=$(CDPATH='' cd -- "${1:?provide the external runtime directory}" && pwd -P)
+bash adapters/revcity/verify.sh "$root"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 export INKROUTE_LINE_TEST_DIR

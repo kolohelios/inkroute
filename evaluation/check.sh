@@ -1,11 +1,9 @@
 #!/bin/bash
 # From the checkout root, with the separately provisioned macOS arm64 runtime.
 set -euo pipefail
-root=$(cd "${1:?provide the external runtime directory}" && pwd -P)
+root=$(CDPATH='' cd -- "${1:?provide the external runtime directory}" && pwd -P)
 shift
-for name in inkroute-revcity revcity.sb worker.py macos-arm64.txt; do
-  cmp "adapters/revcity/$name" "$root/$name"
-done
+bash adapters/revcity/verify.sh "$root"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 xcrun swiftc adapters/vision/{VisionWorker,main}.swift -o "$out/inkroute-vision"

@@ -4,7 +4,8 @@
 
 Run `bash evaluation/document.sh` from the repository root. The required CI
 matrix runs this test without Kinledger, model downloads, cloud OCR or API keys.
-The PNG is fixed; there is no input-document option. The `document` Nix shell
+No RevCity runtime or pin is needed for this invocation. The PNG is fixed;
+there is no input-document option. The `document` Nix shell
 provides Pillow to decode the fixture and independently verify crop hashes.
 Pillow is not part of the CLI package.
 
@@ -28,7 +29,9 @@ Pillow is not part of the CLI package.
    character edit per field and require all digits to match. With no RevCity,
    the script comparison stays manual rather than silently using Vision alone.
 5. To exercise both real workers on Apple Silicon, run
-   `bash evaluation/document.sh "$runtime"` with the [external RevCity runtime](../adapters/revcity/README.md).
+   `bash evaluation/document.sh "$runtime"` with the trusted external runtime
+   and `INKROUTE_REVCITY_PIN` exported from its
+   [separately recorded pin](../adapters/revcity/README.md#record-and-verify-a-runtime-pin).
    Both must return text for the identical script crop, and at least one must
    be within two edits of the fixture name. Both candidates remain visible;
    the test does not select a transcription.
@@ -73,9 +76,14 @@ python3 -B evaluation/test_metrics.py
 ```
 
 For real attempts, provision the [external RevCity runtime](../adapters/revcity/README.md)
-on Apple Silicon. The Mac also needs the Swift SDK, the fonts specified in
-`run.py` and the Nix shell dependencies. Pass the external runtime directory,
-not a model file. Run each split separately:
+on Apple Silicon. Use a trusted checkout and runtime path, and follow the
+[pin instructions](../adapters/revcity/README.md#record-and-verify-a-runtime-pin)
+to inspect the trusted initial installation, verify it and export
+`INKROUTE_REVCITY_PIN` from the separate trusted record. Each model-backed
+script checks the pin once before the smoke run, not at each worker launch.
+It fails closed without fallback or automatic re-pinning. The Mac also needs
+the Swift SDK, the fonts specified in `run.py` and the Nix shell dependencies.
+Pass the external runtime directory, not a model file. Run each split separately:
 
 ```sh
 bash evaluation/check.sh "$runtime" development > /tmp/inkroute-dev.json
