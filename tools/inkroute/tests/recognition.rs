@@ -1,5 +1,6 @@
 #![cfg(feature = "local-recognition")]
 
+use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::env;
@@ -9,7 +10,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -172,6 +173,7 @@ fn assert_outcome(output: Output, status: &str, text: Option<&str>) {
 }
 
 const DIMENSIONS: &[&str] = &["--width", "2", "--height", "1"];
+const DISCONNECT_FLAG: &str = "--cancel-on-disconnect";
 const TEST_WAIT: Duration = Duration::from_secs(5);
 
 fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
@@ -185,8 +187,13 @@ fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
 struct TestChild(Child);
 
 impl TestChild {
-    fn output(mut self) -> Output {
+    fn wait(&mut self) -> ExitStatus {
         wait_until("CLI exit", || self.0.try_wait().unwrap().is_some());
+        self.0.wait().unwrap()
+    }
+
+    fn output(mut self) -> Output {
+        let status = self.wait();
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         self.0
@@ -202,7 +209,7 @@ impl TestChild {
             .read_to_end(&mut stderr)
             .unwrap();
         Output {
-            status: self.0.wait().unwrap(),
+            status,
             stdout,
             stderr,
         }
@@ -300,13 +307,7 @@ fn assert_parent_loss(scratch: &Scratch, mut parent: TestChild, mut output: Unix
     );
 }
 
-#[test]
-fn lost_parent_cancels_active_worker() {
-    let scratch = Scratch::new();
-    let worker = scratch.worker();
-    let input = scratch.0.join("pixels");
-    fs::write(&input, [7, 255]).unwrap();
-    let (parent, output) = intermediary(&scratch, &worker, "2", File::open(input).unwrap().into());
+fn assert_active_worker_cleanup(scratch: &Scratch, cancel: impl FnOnce()) {
     let ready = scratch.0.join("ready");
     wait_until("active worker", || ready.exists());
     let lock = File::options()
@@ -322,7 +323,7 @@ fn lost_parent_cancels_active_worker() {
         path
     };
 
-    assert_parent_loss(&scratch, parent, output);
+    cancel();
     wait_until("worker group helper to release its lock", || {
         match lock.try_lock() {
             Ok(()) => true,
@@ -334,8 +335,18 @@ fn lost_parent_cancels_active_worker() {
     #[cfg(target_os = "macos")]
     assert!(
         !worker_scratch.exists(),
-        "worker scratch survived parent loss"
+        "worker scratch survived cancellation"
     );
+}
+
+#[test]
+fn lost_parent_cancels_active_worker() {
+    let scratch = Scratch::new();
+    let worker = scratch.worker();
+    let input = scratch.0.join("pixels");
+    fs::write(&input, [7, 255]).unwrap();
+    let (parent, output) = intermediary(&scratch, &worker, "2", File::open(input).unwrap().into());
+    assert_active_worker_cleanup(&scratch, || assert_parent_loss(&scratch, parent, output));
 }
 
 #[test]
@@ -351,6 +362,128 @@ fn lost_parent_cancels_stalled_stdin() {
     assert_parent_loss(&scratch, parent, output);
     assert!(!scratch.0.join("started").exists());
     drop(input);
+}
+
+fn disconnect_command(scratch: &Scratch, worker: &Path, dimensions: &[&str]) -> Command {
+    let mut command = recognize(worker, dimensions);
+    command
+        .args(["--parent-pid", &std::process::id().to_string()])
+        .args(["--timeout-ms", "20000", DISCONNECT_FLAG])
+        .env("TMPDIR", &scratch.0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn assert_disconnect(mut cli: TestChild) {
+    assert!(cli.0.try_wait().unwrap().is_none(), "CLI already exited");
+    let stdout = cli.0.stdout.take().unwrap();
+    let mut fds = [PollFd::new(&stdout, PollFlags::IN)];
+    assert_eq!(
+        poll(&mut fds, Some(&Timespec::default())).unwrap(),
+        0,
+        "CLI stdout was readable before disconnect"
+    );
+    // This test process is the CLI's actual parent and stays alive throughout.
+    drop(stdout);
+    assert_eq!(cli.wait().code(), Some(1));
+    let mut stderr = Vec::new();
+    cli.0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_end(&mut stderr)
+        .unwrap();
+    assert_eq!(stderr, b"inkroute-recognize: disconnected\n");
+}
+
+#[test]
+fn closed_stdout_cancels_active_worker_with_live_parent() {
+    let scratch = Scratch::new();
+    let worker = scratch.worker();
+    let input = scratch.0.join("pixels");
+    fs::write(&input, [7, 255]).unwrap();
+    let cli = TestChild(
+        disconnect_command(&scratch, &worker, DIMENSIONS)
+            .stdin(File::open(input).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    assert_active_worker_cleanup(&scratch, || assert_disconnect(cli));
+}
+
+#[test]
+fn closed_stdout_cancels_stalled_stdin_with_live_parent() {
+    let scratch = Scratch::new();
+    let worker = scratch.worker();
+    let (mut input, reader) = UnixStream::pair().unwrap();
+    input.set_write_timeout(Some(TEST_WAIT)).unwrap();
+    let cli = TestChild(
+        disconnect_command(&scratch, &worker, &["--width", "4194304", "--height", "1"])
+            .stdin(OwnedFd::from(reader))
+            .spawn()
+            .unwrap(),
+    );
+    // Force the CLI to start reading, then leave it waiting for EOF.
+    input.write_all(&vec![0; 4 * 1024 * 1024]).unwrap();
+    assert_disconnect(cli);
+    assert!(!scratch.0.join("started").exists());
+    drop(input);
+}
+
+#[test]
+fn open_stdout_allows_recognition_with_disconnect_flag() {
+    let scratch = Scratch::new();
+    let worker = scratch.worker();
+    let input = scratch.0.join("pixels");
+    fs::write(&input, [0, 255]).unwrap();
+    let cli = TestChild(
+        disconnect_command(&scratch, &worker, DIMENSIONS)
+            .stdin(File::open(input).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    assert_outcome(cli.output(), "text", Some("  É\n\"ink\"  "));
+}
+
+#[test]
+fn rejects_invalid_disconnect_invocations() {
+    let scratch = Scratch::new();
+    let worker = scratch.worker();
+    let pid = std::process::id().to_string();
+    let cases: &[(&str, &[&str])] = &[
+        ("missing parent", &[DISCONNECT_FLAG]),
+        (
+            "duplicate disconnect flag",
+            &["--parent-pid", &pid, DISCONNECT_FLAG, DISCONNECT_FLAG],
+        ),
+        (
+            "attached value",
+            &["--parent-pid", &pid, "--cancel-on-disconnect=true"],
+        ),
+        (
+            "separate value",
+            &["--parent-pid", &pid, DISCONNECT_FLAG, "true"],
+        ),
+    ];
+    for &(case, extra) in cases {
+        let args = [DIMENSIONS, extra].concat();
+        let output = scratch.run(&worker, &args, &[0, 255]);
+        assert_rejected(&output, 2, case);
+        assert_eq!(output.stderr, b"inkroute-recognize: usage\n", "{case}");
+        assert!(!scratch.0.join("started").exists(), "{case}");
+    }
+
+    let stdout = scratch.0.join("stdout");
+    let output = disconnect_command(&scratch, &worker, DIMENSIONS)
+        .stdin(File::open(scratch.0.join("pixels")).unwrap())
+        .stdout(File::create(&stdout).unwrap())
+        .output()
+        .unwrap();
+    assert_rejected(&output, 2, "regular file stdout");
+    assert_eq!(output.stderr, b"inkroute-recognize: usage\n");
+    assert!(fs::read(stdout).unwrap().is_empty());
+    assert!(!scratch.0.join("started").exists());
 }
 
 #[test]

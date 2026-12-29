@@ -26,25 +26,40 @@ exit 2. During input and recognition the CLI samples its actual parent about
 every 10 ms. Observed loss cancels active work and exits 1 (`parent_lost`)
 without returning a candidate. This watches the **direct** parent only: do
 not insert a persistent shell or wrapper. To cancel by ending a dedicated
-parent, leave the CLI alive to clean up. This is not revocation enforcement:
-parent exit can race the final pre-write check. Give the CLI a private pipe,
-close all duplicate readers, drain output promptly, and independently discard
-stale or cancelled results. There is no output-write timeout.
+parent, leave the CLI alive to clean up. `--parent-pid` works as before when
+used alone.
+
+The optional valueless `--cancel-on-disconnect` requires `--parent-pid` and
+pipe/FIFO stdout (otherwise exit 2). Give the CLI a private stdout pipe and
+keep the sole read end in the supervising host; do not duplicate, inherit or
+hand off readers. To signal cancellation on revocation or a host deadline,
+close that read end and close stdin. Closing stdin alone is not a disconnect.
+The CLI checks for disconnect even while stdin or a worker is stalled. When
+it observes disconnect, it requests worker cancellation if active and exits 1
+with `inkroute-recognize: disconnected` on stderr and no stdout reply.
+
+These are cooperative host signals, not human consent or atomic publication:
+parent loss or disconnect can race the final write, and neither recalls bytes
+already delivered. Drain output promptly while connected; there is no
+output-write timeout. Discard stale or cancelled results independently.
 
 Exit 0 writes exactly one newline-terminated JSON object, for example
 `{"version":1,"status":"text","text":"Example"}`. Text is returned verbatim.
 All other statuses have `"text":null`: `no_text` (empty worker reply text),
 `unavailable` (including a missing executable), `timeout`, `malformed`,
-`truncated`, `failed`, and `cancelled` (transport status, not parent loss).
+`truncated`, `failed`, and `cancelled` (transport status, not parent loss or
+disconnect).
 Exit 2 means invalid invocation or crop; exit 1 means CLI I/O or supervision
 failure. Both
 use a fixed, non-sensitive diagnostic on stderr. Discard stdout on every
 nonzero exit, including write failure, which may leave partial output.
 
-The host manages consent, the trusted worker path, source mapping, separate
-storage of results, and approval. Set the host deadline longer than the
-worker timeout. A live CLI kills the worker process group on timeout or
-cancellation; hard termination bypasses Rust cleanup. The optional RevCity
+The host manages consent, the trusted worker path and source mapping, and
+rechecks consent and review state before presentation or separately approved
+persistence. Set the host deadline longer than the worker timeout. A live
+CLI kills the worker process group on timeout or cancellation; allow time
+for that cleanup before escalating. A hard kill can bypass Rust cleanup
+and does not guarantee worker termination. The optional RevCity
 launcher execs `inkroute-guard-v2`, whose outer guard exits on CLI loss. If the
 inner reaper survives CLI or outer-guard death, it can kill and reap its own
 sandbox child, unlink the staged checkpoint and attempt identity-checked,
