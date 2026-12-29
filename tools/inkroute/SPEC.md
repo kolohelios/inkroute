@@ -115,6 +115,16 @@ than 32 observations or an encoded reply over 64 KiB returns exit 4, never a
 partial transcription. This local cap cannot detect omissions by Vision itself.
 No supported CPU or an older OS returns exit 3. No other engine is attempted.
 
+## RevCity worker
+
+The [offline RevCity worker](../../adapters/revcity/README.md) accepts a single
+already localized line. The host is responsible for that selection: adapter v1
+carries no region kind. The worker rejects aspect ratios above 64:1, checks
+separately provisioned weights and package versions, and runs Kraken on CPU
+under a macOS network restriction. The first wheel lock supports CPython 3.11
+on Apple Silicon only. Local synthetic tests use identical pixels for both
+engines; a nonempty candidate is not an accuracy result.
+
 ## Proposed execution boundary (not part of v1 planning)
 
 1. The host verifies the exact original and physical page and obtains permission.
@@ -146,9 +156,8 @@ No supported CPU or an older OS returns exit 3. No other engine is attempted.
    exercises synthetic crops. Add host resource controls before real workloads.
 2. **Apple Vision.** The optional worker above is checked on hosted macOS.
    The portable core builds without Apple frameworks.
-3. **Historical lines.** Pin a separately licensed local RevCity runtime. Test
-   offline with known weights and compare only identical source crops. No runtime
-   downloads, model redistribution or mandatory heavy dependencies in the CLI.
+3. **Historical lines.** The optional RevCity worker above has an Apple Silicon
+   runtime lock. Additional targets require their own verified wheels and tests.
 4. **Layout and routing evaluation.** Split table cells before assigning lines.
    Keep manual labels as an override. Compare automatic labels with reviewed
    labels, and each engine alone against planned and actual outcomes. Report
