@@ -1,0 +1,38 @@
+(version 1)
+(deny default (with no-log))
+(deny network* (with no-log))
+(deny process-fork (with no-log))
+
+(allow process-exec (literal (param "PYTHON")))
+(allow file-read* file-map-executable
+    (subpath (param "RUNTIME"))
+    (subpath (param "PYTHON_ROOT"))
+    (subpath "/System/Library")
+    (subpath "/usr/lib"))
+(allow file-read* (literal "/dev/null") (literal "/dev/urandom"))
+; dyld needs the root vnode, not a recursive read of the filesystem.
+(allow file-read-data (literal "/"))
+(allow file-read* file-write* (subpath (param "SCRATCH")))
+(deny process-exec file-map-executable (subpath (param "SCRATCH")) (with no-log))
+; Native dependency CPU detection and Python's os.uname(), not process queries.
+(allow sysctl-read
+    (sysctl-name-prefix "hw.")
+    (sysctl-name "kern.ostype" "kern.hostname" "kern.osrelease" "kern.version"
+                 "kern.osversion" "kern.osproductversion"))
+
+; CPython's Nix-linked dylibs, including their canonical versioned names.
+; Match only the named libraries in their own packages, not the store at large.
+(allow file-read* file-map-executable
+    (regex
+        #"^/nix/store/[0-9a-df-np-sv-z]+-zlib-[0-9.]+/lib/libz(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-openssl-[0-9.]+[a-z]?/lib/lib(crypto|ssl)(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-gdbm-[0-9.]+-lib/lib/libgdbm(_compat)?(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-sqlite-[0-9.]+/lib/libsqlite3(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-libxcrypt-[0-9.]+/lib/libcrypt(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-ncurses-[0-9.]+/lib/lib(ncursesw|panelw)(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-readline-[0-9.]+(p[0-9]+)?/lib/libreadline(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-mpdecimal-[0-9.]+/lib/libmpdec(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-libffi-[0-9.]+/lib/libffi(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-expat-[0-9.]+/lib/libexpat(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-xz-[0-9.]+/lib/liblzma(\.[0-9]+)*\.dylib$"
+        #"^/nix/store/[0-9a-df-np-sv-z]+-bzip2-[0-9.]+/lib/libbz2(\.[0-9]+)*\.dylib$"))

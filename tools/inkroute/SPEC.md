@@ -112,8 +112,14 @@ including a shell, is permitted. The header check rejects unmarked text as a
 compatibility preflight; it neither authenticates the worker nor protects
 against path replacement.
 
-- Invoke with the sole argument `--inkroute-worker-v1`, cleared environment,
-  working directory `/`, private pipes and discarded stderr.
+- Invoke with the sole argument `--inkroute-worker-v1`, cleared inherited
+  environment, working directory `/`, private stdin/stdout pipes and discarded
+  stderr. On macOS only, the transport sets `INKROUTE_SCRATCH` to a fresh,
+  canonical, empty mode-0700 directory per call. Its canonical temp parent must
+  be owned by root or the effective user and not group/other-writable unless
+  sticky. No caller-supplied scratch entry is adopted; failure to create one
+  yields unavailable. The transport itself does not change cwd, `HOME` or
+  `TMPDIR` to scratch.
 - Stdin: ASCII `INK1`, width and height (two unsigned big-endian 32-bit
   integers), then exactly width × height bytes and EOF. Pixels are upright
   8-bit grayscale (0 black), rows top to bottom, no stride padding. Both
@@ -125,14 +131,17 @@ against path replacement.
   4 means truncated and other nonzero exits or signals mean failure.
 - The host rejects stdout beyond 65,536 bytes as truncated. Nonblocking I/O
   checks cancellation and the deadline even if either pipe stalls. On return
-  the adapter kills the worker process group and reaps its leader. Hard
-  termination can skip this cleanup; the host must contain descendants.
+  the adapter kills the worker process group and reaps its leader before
+  attempting scratch removal. Hard termination of the host (e.g. `SIGKILL`)
+  skips this cleanup and can leave a worker or scratch behind.
 
 This is a transport for trusted workers, **not a sandbox**. It does not restrict
-filesystem or network access, enforce worker memory or concurrency limits, or
-contain helpers that leave the process group. The host must provide those
-controls before use with real material. Spans, scores and provenance are not
-part of this first text-only exchange. Tests use synthetic pixels only.
+filesystem or network access, enforce worker memory, total scratch usage or
+concurrency limits, or contain helpers that leave the process group. Real
+material would require separate reviewed host controls, including hard-kill-safe
+supervision and scratch recovery. Spans, scores and provenance are not part of
+this first text-only exchange. Tests use synthetic pixels only; there is no
+research approval.
 
 ## Apple Vision worker
 
@@ -169,10 +178,25 @@ No supported CPU or an older OS returns exit 3. No other engine is attempted.
 The [offline RevCity worker](../../adapters/revcity/README.md) accepts a single
 already localized line. The host is responsible for that selection: adapter v1
 carries no region kind. The worker rejects aspect ratios above 64:1, checks
-separately provisioned weights and package versions, and runs Kraken on CPU
-under a macOS network restriction. The first wheel lock supports CPython 3.11
-on Apple Silicon only. Local synthetic tests use identical pixels for both
-engines; a nonempty candidate is not an accuracy result.
+separately provisioned weights and package versions, and runs Kraken on CPU.
+RevCity coverage is limited to the verified native arm64 macOS configuration:
+provision the CPython 3.11 venv in `nix develop .#revcity`, with its interpreter
+symlink resolving into the Nix store and a user-maintained GC root. The private
+runtime holds only dedicated worker files and the venv, never the wheelhouse.
+Pin the external `revcity.sb` alongside the launcher from the same revision;
+local checks compare both files, and the launcher verifies the profile's
+SHA-256 before passing those contents to Seatbelt.
+
+The launcher fails closed without the required Seatbelt profile and scratch.
+It uses scratch for cwd, `HOME` and `TMPDIR`. The profile denies network and
+fork, limits reads to the runtime, interpreter and selected system/library
+paths, and allows scratch writes but not executable mappings there. The
+launcher caps CPU time at 85 seconds, core dumps at zero, open descriptors at
+128 and individual files at 32 MiB; none of these caps worker memory or total
+scratch usage. The [RevCity canaries](../../adapters/revcity/README.md#synthetic-checks)
+check selected denials and limits. Local synthetic smoke tests use identical
+pixels for both engines; a nonempty candidate is not an accuracy result or
+research approval.
 
 ## Proposed execution boundary (not part of v1 planning)
 
@@ -215,6 +239,8 @@ engines; a nonempty candidate is not an accuracy result.
    time. Keep fixtures synthetic and document their provenance.
 5. **Consumer integration.** Follow the [planner consumer contract](../../consumer/README.md).
    Pin a released flake in a separate Kinledger PR.
+   Inkroute supplies planning and bounded worker transport; Kinledger owns
+   source/permission checks, runtime pins and host containment, review and save.
    Probe versions and opt in per installation. A failed plan leaves the existing
    manual reader usable. Use synthetic end-to-end tests including stale originals,
    refusal and retry. No new database write or external processing permission.
