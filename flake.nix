@@ -36,6 +36,14 @@
         };
       }) cli.apps;
       devShells = builtins.mapAttrs (system: shells: {
+        # PNG decoding belongs to the synthetic document test, not the CLI.
+        document =
+          let
+            pkgs = shaka.inputs.nixpkgs.legacyPackages.${system};
+          in
+          pkgs.mkShellNoCC {
+            packages = [ (pkgs.python3.withPackages (p: [ p.pillow ])) ];
+          };
         default = shells.default.overrideAttrs (old: {
           shellHook = (old.shellHook or "") + ''
             export PATH="${

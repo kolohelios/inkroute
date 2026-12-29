@@ -1,3 +1,36 @@
+# Synthetic document smoke test
+
+![Synthetic register with a heading, date, script name and faint filing note](register.png)
+
+Run `bash evaluation/document.sh` from the repository root. The required CI
+matrix runs this test without Kinledger, model downloads, cloud OCR or API keys.
+The PNG is fixed; there is no input-document option. The `document` Nix shell
+provides Pillow for decoding and cropping. It is not part of the CLI package.
+
+1. The packaged planner must request segmentation for the whole mixed page.
+2. The Rust layout API must locate the title, date and script name in order.
+   The faint filing note is deliberately below the detector's ink threshold.
+   The test checks that its area remains uncovered. A simulated reviewer adds
+   that one manual box and supplies labels. This is **not** automatic recovery.
+3. Replan the reviewed regions. Use the **detected** rectangles for the first
+   three lines and the manual box for the fourth. White padding adds no pixels
+   from adjacent regions. Never send the full page to a worker.
+4. Linux exercises the no-engine path: every line remains manual. Hosted macOS
+   runs real Vision on the three printed fields. Allow at most one normalized
+   character edit per field and require all digits to match. With no RevCity,
+   the script comparison stays manual rather than silently using Vision alone.
+5. To exercise both real workers on Apple Silicon, run
+   `bash evaluation/document.sh "$runtime"` with the [external RevCity runtime](../adapters/revcity/README.md).
+   Both must return text for the identical script crop, and at least one must
+   be within two edits of the fixture name. Both candidates remain visible;
+   the test does not select a transcription.
+
+`register.png` is an invented 1000 × 500 grayscale page rendered for Inkroute
+with Pillow, Georgia, Georgia Bold and Snell Roundhand. It contains no original
+records or font files. This is a regression fixture, not held-out evidence of
+historical handwriting accuracy. The orchestration is test code, not a new
+command or permission to execute plans in a consumer.
+
 # Synthetic line evaluation v1
 
 This harness checks how to measure layout and OCR. It is **not** evidence for

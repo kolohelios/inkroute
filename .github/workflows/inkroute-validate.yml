@@ -52,6 +52,8 @@ jobs:
         run: |
           nix flake check --no-update-lock-file .
           nix build --no-update-lock-file --print-build-logs .
+      - name: Plan and segment a synthetic register page (native OCR on macOS)
+        run: bash evaluation/document.sh
       - name: Verify locked Cargo notices and installed release files
         shell: bash
         run: |

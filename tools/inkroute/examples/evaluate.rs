@@ -22,7 +22,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .segment([width, height], [0, 0, 10000, 10000], Layout::Mixed, &[])
                 .map_err(|_| "invalid scope")?;
             let lines: Vec<_> = review.lines().iter().map(|line| line.bounds).collect();
-            json!({"status": format!("{:?}", review.status), "lines": lines})
+            let uncovered: Vec<_> = review.uncovered().collect();
+            json!({"status": format!("{:?}", review.status), "lines": lines, "uncovered": uncovered})
         }
         (Some(worker), None) => {
             // One process per attempt so the runner can measure peak RSS independently.
