@@ -5,7 +5,8 @@ only the pinned `inkroute` executable. No OCR, image handling, model
 installation, database writes or Rust library compatibility is implied. The
 [experimental reference host](#experimental-reviewed-page-host) is separate.
 Use synthetic fixtures for integration tests. This document does not authorize
-processing private material or adopting Inkroute in another project.
+processing private material or adopting Inkroute in another project. See the
+[synthetic Kinledger handoff](KINLEDGER.md) and [private OCR readiness review](PRIVATE-OCR-READINESS.md).
 
 ## 1. Pin and probe
 
