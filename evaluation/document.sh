@@ -3,11 +3,13 @@
 set -euo pipefail
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-package=$(nix build --no-update-lock-file --no-link --print-out-paths .)
+# CI reuses the binaries it already built for the packaged contract suites.
+planner=${INKROUTE_PLANNER_BIN:-$(nix build --no-update-lock-file --no-link --print-out-paths .)/bin/inkroute}
+recognizer=${INKROUTE_RECOGNIZE_BIN:-$(nix build --no-update-lock-file --no-link --print-out-paths .#recognition)/bin/inkroute-recognize}
 nix develop --no-update-lock-file --command cargo build --locked \
   --manifest-path tools/inkroute/Cargo.toml --target-dir "$out/target" --example evaluate
 runtime=${1:-}
-set -- "$package/bin/inkroute" "$out/target/debug/examples/evaluate"
+set -- "$planner" "$out/target/debug/examples/evaluate" "$recognizer"
 if [[ $(uname -s) == Darwin ]]; then
   xcrun swiftc -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
   set -- "$@" --vision "$out/vision"

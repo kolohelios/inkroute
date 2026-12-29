@@ -1,7 +1,8 @@
 use crate::Failure;
-use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::fs::{fcntl_getfl, fcntl_setfl, open, Mode, OFlags};
 use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
 use serde::Deserialize;
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
@@ -75,6 +76,74 @@ fn transient(error: &io::Error) -> bool {
     )
 }
 
+const FORMAT_PREFIX_BYTES: usize = 256;
+
+fn supported_format(prefix: &[u8]) -> bool {
+    #[cfg(target_os = "linux")]
+    if prefix.starts_with(b"\x7fELF") {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    if matches!(
+        prefix.get(..4),
+        // Native MH_MAGIC_64, FAT_MAGIC, and FAT_MAGIC_64. The loader
+        // checks architecture and validates the rest of the binary.
+        Some(b"\xcf\xfa\xed\xfe" | b"\xca\xfe\xba\xbe" | b"\xca\xfe\xba\xbf")
+    ) {
+        return true;
+    }
+
+    let Some(shebang) = prefix.strip_prefix(b"#!") else {
+        return false;
+    };
+    let line = match shebang.iter().position(|&byte| byte == b'\n') {
+        Some(end) => &shebang[..end],
+        None if prefix.len() < FORMAT_PREFIX_BYTES => shebang,
+        None => return false, // Do not accept a truncated shebang line.
+    };
+    let interpreter = line
+        .split(|&byte| matches!(byte, b' ' | b'\t'))
+        .find(|token| !token.is_empty());
+    !line.contains(&0)
+        && interpreter
+            .is_some_and(|path| path.starts_with(b"/") && !path.iter().any(u8::is_ascii_control))
+}
+
+#[test]
+fn scripts_require_an_explicit_absolute_interpreter() {
+    assert!(supported_format(b"#!/bin/sh\nexit 0\n"));
+    assert!(supported_format(b"#! \t/bin/sh -e\n"));
+    assert!(!supported_format(b"exit 0\n"));
+    assert!(!supported_format(b"#!bin/sh\n"));
+    assert!(!supported_format(b"#! \t\n"));
+    assert!(!supported_format(b"#!/bin/sh\0\n"));
+
+    let mut truncated = [b'x'; FORMAT_PREFIX_BYTES];
+    truncated[..3].copy_from_slice(b"#!/");
+    assert!(!supported_format(&truncated));
+}
+
+fn preflight(executable: &Path) -> io::Result<bool> {
+    // This is a format guard, not a trust check: the host must pin the path
+    // and file against replacement or modification through spawn.
+    if !executable.is_absolute() || !fs::metadata(executable)?.is_file() {
+        return Ok(false);
+    }
+    // Avoid blocking on a FIFO at open and check the opened file before reading.
+    let file = File::from(open(
+        executable,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY,
+        Mode::empty(),
+    )?);
+    if !file.metadata()?.is_file() {
+        return Ok(false);
+    }
+    let mut prefix = Vec::with_capacity(FORMAT_PREFIX_BYTES);
+    file.take(FORMAT_PREFIX_BYTES as u64)
+        .read_to_end(&mut prefix)?;
+    Ok(supported_format(&prefix))
+}
+
 pub(super) fn run(
     executable: &Path,
     mut frame: &[u8],
@@ -92,9 +161,10 @@ pub(super) fn run(
         }
     };
     check()?;
-    if !executable.is_absolute() {
+    if !preflight(executable).map_err(|_| Failure::Unavailable)? {
         return Err(Failure::Unavailable);
     }
+    check()?;
     let mut group = Group(
         Command::new(executable)
             .arg("--inkroute-worker-v1")

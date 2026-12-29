@@ -1,4 +1,4 @@
-"""One synthetic page through the packaged planner, layout API and local workers."""
+"""One synthetic page through the packaged planner, layout API and packaged OCR CLI."""
 
 import argparse
 import json
@@ -33,9 +33,9 @@ def plan(cli, workers, regions):
     return preview["steps"]
 
 
-def driver(binary, image, *worker):
+def run_image(binary, image, *args):
     return json.loads(subprocess.check_output(
-        [binary, *map(str, image.size), *worker], input=image.tobytes(), timeout=100))
+        [binary, *map(str, args)], input=image.tobytes(), timeout=100))
 
 
 def region(key, kind, bounds):
@@ -63,12 +63,12 @@ def digits(text):
     return "".join(ch for ch in text if ch.isdigit())
 
 
-def run(cli, binary, workers):
+def run(cli, layout_driver, recognizer, workers):
     with Image.open(Path(__file__).with_name("register.png")) as page:
         require(page.mode == "L" and page.size == (1000, 500), "unexpected fixture geometry")
         parent, = plan(cli, workers, [region("page", "mixed", [0, 0, *page.size])])
         require(parent["action"] == "segment" and not parent["engines"], "unsafe page route")
-        regions = review(driver(binary, page))
+        regions = review(run_image(layout_driver, page, *page.size))
         steps = plan(cli, workers, regions)
         truth = {key: text for key, _, text, _, _ in FIELDS}
         truth["filing"] = "Filed 1863"
@@ -85,7 +85,8 @@ def run(cli, binary, workers):
             # use the very same image, not engine-specific reference crops.
             crop = ImageOps.expand(page.crop((x, y, x + w, y + h)), 12, fill=255)
             for engine in step["engines"]:
-                result = driver(binary, crop, workers[engine])
+                result = run_image(recognizer, crop, "--worker", workers[engine],
+                                   "--width", crop.width, "--height", crop.height)
                 calls.append((key, engine))
                 require(result["status"] == "text", f"{key}/{engine}: {result['status']}")
                 actual, expected = normalize(result["text"]), normalize(truth[key])
@@ -112,7 +113,8 @@ def run(cli, binary, workers):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("cli", type=Path)
-    parser.add_argument("driver", type=Path)
+    parser.add_argument("layout_driver", type=Path)
+    parser.add_argument("recognizer", type=Path)
     parser.add_argument("--vision", type=Path)
     parser.add_argument("--revcity", type=Path)
     args = parser.parse_args()
@@ -120,4 +122,4 @@ if __name__ == "__main__":
         parser.error("this comparison requires both Vision and RevCity")
     workers = {name: path.resolve() for name, path in
                [(host.VISION, args.vision), (host.REVCITY, args.revcity)] if path}
-    run(args.cli.resolve(), args.driver.resolve(), workers)
+    run(args.cli.resolve(), args.layout_driver.resolve(), args.recognizer.resolve(), workers)

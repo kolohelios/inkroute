@@ -48,11 +48,22 @@ jobs:
       - name: Exercise Apple Vision with synthetic crops
         if: runner.os == 'macOS'
         run: bash adapters/vision/check.sh
-      - name: Check and build the consumer flake
+      - name: Check the flake and build both packages
         run: |
           nix flake check --no-update-lock-file .
           nix build --no-update-lock-file --print-build-logs .
-      - name: Plan and segment a synthetic register page (native OCR on macOS)
+          nix build --no-update-lock-file --print-build-logs --out-link result-recognition .#recognition
+          test ! -e ./result/bin/inkroute-recognize
+          test -x ./result-recognition/bin/inkroute-recognize
+      - name: Run the recognition contract suite against the opt-in package
+        run: |
+          nix develop --no-update-lock-file . --command env \
+            INKROUTE_RECOGNIZE_TEST_BIN="$PWD/result-recognition/bin/inkroute-recognize" \
+            cargo test --locked --manifest-path tools/inkroute/Cargo.toml --features local-recognition --test recognition
+      - name: Plan and segment a synthetic register page (packaged OCR on macOS)
+        env:
+          INKROUTE_PLANNER_BIN: ${{ github.workspace }}/result/bin/inkroute
+          INKROUTE_RECOGNIZE_BIN: ${{ github.workspace }}/result-recognition/bin/inkroute-recognize
         run: bash evaluation/document.sh
       - name: Verify locked Cargo notices and installed release files
         shell: bash

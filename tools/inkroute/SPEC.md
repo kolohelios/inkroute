@@ -97,14 +97,23 @@ supply explicit labels before any subsequent planning or recognition.
 
 ## Experimental adapter v1 (Rust library only, Linux and macOS)
 
-The planner never invokes this API. After permission and cropping, a host can
-call `Crop::recognize` with one trusted, pinned absolute executable, a timeout
+The planner never invokes this API. See the [experimental recognition CLI
+contract](RECOGNITION.md) for opt-in builds and invocation. After permission
+and cropping, a host can call `Crop::recognize` with a worker path, a timeout
 and a cancellation flag. `pixel_bounds` implements the inward rounding below;
 `None` means reject the region, never use the whole page. The host retains the
 page, original bounds and transform. The default package installs no worker.
 
+The host must pin a trusted, readable, regular executable at an absolute path
+protected against modification and replacement. Use native ELF on Linux,
+64-bit Mach-O (including universal binaries) on macOS, or an executable script
+with an absolute shebang interpreter path. An explicit launcher shebang,
+including a shell, is permitted. The header check rejects unmarked text as a
+compatibility preflight; it neither authenticates the worker nor protects
+against path replacement.
+
 - Invoke with the sole argument `--inkroute-worker-v1`, cleared environment,
-  working directory `/`, private pipes and discarded stderr. No shell.
+  working directory `/`, private pipes and discarded stderr.
 - Stdin: ASCII `INK1`, width and height (two unsigned big-endian 32-bit
   integers), then exactly width × height bytes and EOF. Pixels are upright
   8-bit grayscale (0 black), rows top to bottom, no stride padding. Both
@@ -116,7 +125,8 @@ page, original bounds and transform. The default package installs no worker.
   4 means truncated and other nonzero exits or signals mean failure.
 - The host rejects stdout beyond 65,536 bytes as truncated. Nonblocking I/O
   checks cancellation and the deadline even if either pipe stalls. On return
-  the host kills the worker process group and reaps its leader.
+  the adapter kills the worker process group and reaps its leader. Hard
+  termination can skip this cleanup; the host must contain descendants.
 
 This is a transport for trusted workers, **not a sandbox**. It does not restrict
 filesystem or network access, enforce worker memory or concurrency limits, or
