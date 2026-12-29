@@ -99,7 +99,11 @@ IFS= read -r pin < "${PIN_FILE:?set the trusted pin file path}" &&
 ```
 
 The adapter smoke check and both model-backed evaluation scripts require this
-variable and verify once at startup, before using the runtime. Running the
+variable and verify at startup, before using the runtime. The reviewed-page
+[document host](../../consumer/README.md) additionally verifies immediately
+before and after each dispatched RevCity attempt, discarding the whole page
+on a failed check. It takes the expected digest as an explicit argument; the
+smoke driver reads the variable on the caller's behalf. Running the
 document smoke test without a runtime needs no pin. The check compares the
 launcher, Seatbelt profile, worker and dependency lock against the checkout,
 checks the published model hash and verifies the runtime tree and Nix Python
@@ -108,8 +112,8 @@ a regular executable at the runtime root. Its binary is pinned from trusted
 initial provisioning, not compared to source. Record a fresh trusted pin after
 provisioning. The pin does
 not cover the rest of the Nix closure, the OS, ACLs or extended attributes,
-and it is not a filesystem snapshot. It is not a per-launch check or required
-by the raw CLI. Failures
+and it is not a filesystem snapshot. The raw CLI and Rust transport do not
+check the installation digest themselves. Failures
 stop the smoke run, without fallback or automatic re-pinning. Investigate a
 mismatch; record a new pin only after deliberate, trusted reprovisioning.
 

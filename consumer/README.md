@@ -113,6 +113,12 @@ packed grayscale bytes, and ordered reviewer-labeled `{id, kind, bbox}` regions
 with `origin` set to `detected` or `manual`. It never labels or segments the page.
 The caller supplies trusted absolute paths for the planner, recognizer and
 allowed workers by engine name. Paths never come from page or region data.
+Use a trusted host Python (3.11+ on Linux or macOS) outside the measured
+runtime. Run the portable checks without a model:
+
+```sh
+nix develop .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime
+```
 
 - Off by default. Only `enabled=True` allows execution. The host snapshots
   the inputs and uses `host.preview` to validate the plan, stripping `origin`
@@ -127,28 +133,56 @@ allowed workers by engine name. Paths never come from page or region data.
 - Only validated `recognize` and `compare` steps run OCR, sequentially. Each
   uses inward-rounded, half-open pixel bounds and adds a 12-pixel white border
   after cropping. Both comparison attempts get the same padded bytes. Missing
-  engine pins leave a step manual with no attempts. An unreadable launcher
-  or one over 64 MiB records `unavailable` without invocation. CLI invocation
-  failures record `failed`; invalid CLI replies record `malformed`. Failures
+  engine paths leave a step manual with no attempts. CLI invocation failures
+  record `failed`; invalid CLI replies record `malformed`. These outcomes
   include no partial text and do not prevent other attempts while the review
-  still matches. No retries, fallback, ranking or selection are performed.
+  and integrity checks still pass. No retries, fallback, ranking or selection
+  are performed.
+- If preflight finds any planned RevCity attempt (all engines required by its
+  route are configured), the caller must supply the keyword-only `revcity_pin`.
+  It must be a built-in `str` of exactly 64 ASCII hexadecimal digits; the host
+  normalizes it to lowercase. A missing or invalid pin refuses the page before
+  any planner or worker invocation. Disabled, Vision-only and manual routes
+  do not need a pin. The library neither reads an environment variable nor
+  derives a pin from the current runtime. Supply a separately trusted pin and
+  the canonical absolute `<runtime>/inkroute-revcity` path, with no symlink
+  aliases. See [recording a pin](../adapters/revcity/README.md#record-and-verify-a-runtime-pin).
+- The host keeps a page baseline for active launcher digests and rehashes
+  around attempts, checking for changes across both engines. Each hash reads
+  at most 64 MiB of launcher content. An initially missing, unreadable,
+  oversized or unmarked (no execute bits) Vision launcher records
+  `unavailable` without invocation. For
+  planned RevCity work, failure to obtain its launcher digest refuses the page.
+  An observed launcher change, stale review or failed runtime verification
+  stops all further attempts and returns `None`, withholding the whole report
+  even if earlier attempts ran.
 - RevCity only: if the padded crop's longer side is more than 16 times its
-  shorter side, the host records `unavailable` without launching recognition
-  or rescaling. Otherwise a single process-local slot admits at most one
-  RevCity recognition attempt at a time across concurrent `run_page` calls.
-  A busy slot gives `unavailable` immediately, with no queue or retry. The
-  slot is released when the attempt ends, including on exceptions. Neither
-  check applies to Apple Vision or changes the plan or comparison order.
-  The gate does not coordinate separate processes or other callers of the CLI.
+  shorter side, the host records `unavailable` without rescaling. Otherwise
+  a single process-local slot admits at most one RevCity attempt at a time
+  across concurrent `run_page` calls. An over-aspect crop or busy slot skips
+  both runtime verification and recognition; there is no queue or retry.
+  The slot is held through pre-verification, recognition and post-verification
+  and released even on exceptions. Neither check applies to Apple Vision or
+  changes attempt order. The gate does not coordinate separate processes or
+  other callers of the CLI.
+- Each dispatched RevCity attempt requires successful full runtime verification
+  immediately before and after recognition, even if the attempt returns no
+  text. The verifier runs the trusted checkout's `adapters/revcity/runtime_pin.py`
+  with the host Python, not the runtime's interpreter. Each pass can take up
+  to 30 seconds, so a dispatched attempt can spend up to 60 seconds verifying
+  in addition to recognition and repeated launcher hashing. These are per-call
+  limits, not a page deadline; runtime verification is not cached across attempts.
 - The review-only report records the physical page and dimensions, SHA-256 of
   the raw pixels, ordered steps with region origins, and crop bounds, padding
   and SHA-256 of the exact padded bytes for execution steps. Ordered attempts
   include engine, status, verbatim text or `null`, and `worker_sha256` (`null`
-  if no launcher digest was obtained). Launcher hashing is capped at 64 MiB
-  and done once per engine per page. The digest identifies only the local
-  launcher/executable, not its interpreter, model or dependencies.
-  No pinned paths are included, and the helper does not persist results or
-  fetch anything.
+  if no launcher digest was obtained). That digest identifies only the local
+  launcher/executable. `runtime_sha256` is the verified lowercase runtime pin
+  for a dispatched RevCity attempt and `null` for Vision or a non-dispatched
+  attempt, including busy or over-aspect RevCity. This is attempt-time
+  provenance, not a claim about the installation after later Vision calls or
+  when the report is presented. No pinned paths are included,
+  and the helper does not persist results or fetch anything.
 
 The recognizer is spawned directly by `host.invoke` via `subprocess.Popen`,
 without a shell or wrapper. Each recognition call passes `--parent-pid` with
@@ -158,10 +192,13 @@ this flag and remains a direct child. An older binary that rejects the flag
 fails the attempt; the host does not retry without it. The planner is unchanged.
 
 Process output and deadlines are bounded, but parent-death cancellation is
-not a sandbox, a guarantee of descendant cleanup, or live consent or UI
-cancellation. The snapshot checks are not atomic with dispatch or return and
-cannot detect changes that are reverted between checks. The caller must keep
-trusted executables stable and manage process containment and source or UI state.
+not a sandbox or a guarantee of descendant cleanup. Runtime verification is a
+measured integrity check, not full anti-replacement protection: it is not an
+atomic filesystem snapshot, does not cover the whole Nix closure or OS, and
+cannot detect a replacement reverted between checks. Neither the pin nor the
+review snapshot constitutes live consent or UI cancellation. The caller must
+keep the checkout, runtime, pin record, path ancestors and host tooling trusted
+and stable and manage process containment and source or UI state.
 Keep this helper on synthetic material. See the
 [smoke test](../evaluation/README.md#inspect-the-review-report) for inspecting
 the JSON report and the platform-specific worker paths.

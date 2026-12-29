@@ -5,10 +5,12 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import threading
 
 from consumer import host
+from consumer.runtime import verify_revcity
 
 
 MAX_PIXELS = 4_194_304
@@ -94,21 +96,28 @@ def _padded_crop(pixels, stride, bounds):
 
 def _worker_digest(path):
     try:
-        if Path(path).is_file():
+        # Check the opened file; a path replaced with a FIFO must not block open.
+        with open(path, "rb", buffering=0,
+                  opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as worker:
+            info = os.fstat(worker.fileno())
+            remaining = MAX_LAUNCHER_BYTES
+            if (not stat.S_ISREG(info.st_mode) or not info.st_mode & 0o111
+                    or info.st_size > remaining):
+                return None
             digest = hashlib.sha256()
-            with open(path, "rb", buffering=0) as worker:
-                remaining = MAX_LAUNCHER_BYTES
-                if os.fstat(worker.fileno()).st_size > remaining:
+            while chunk := worker.read(min(64 * 1024, remaining + 1)):
+                if len(chunk) > remaining:
                     return None
-                while chunk := worker.read(min(64 * 1024, remaining + 1)):
-                    if len(chunk) > remaining:
-                        return None
-                    remaining -= len(chunk)
-                    digest.update(chunk)
+                remaining -= len(chunk)
+                digest.update(chunk)
+            after = os.fstat(worker.fileno())
+            if (after.st_size != info.st_size or after.st_ctime_ns != info.st_ctime_ns
+                    or after.st_mtime_ns != info.st_mtime_ns or after.st_mode != info.st_mode
+                    or info.st_size != MAX_LAUNCHER_BYTES - remaining):
+                return None
             return digest.hexdigest()
     except OSError:
-        pass
-    return None
+        return None
 
 
 def _recognize(binary, worker, width, height, crop):
@@ -137,27 +146,15 @@ def _recognize(binary, worker, width, height, crop):
     return "malformed", None
 
 
-def _attempt(engine, binary, worker, width, height, crop):
-    if engine != host.REVCITY:
-        return _recognize(binary, worker, width, height, crop)
-    if max(width, height) > MAX_REVCITY_ASPECT * min(width, height):
-        return "unavailable", None
-    if not _REVCITY_GATE.acquire(blocking=False):
-        return "unavailable", None
-    try:
-        return _recognize(binary, worker, width, height, crop)
-    finally:
-        _REVCITY_GATE.release()
-
-
 def run_page(*, planner, recognizer, workers, page, width, height, pixels, regions,
-             enabled=False):
+             enabled=False, revcity_pin=None):
     """Return a review-only report for the input snapshot, or None on refusal.
 
-    A rejected plan runs no workers. An observed input change stops further
-    attempts and discards the report. Otherwise failures are per attempt, with
-    no partial text or retries. The caller must keep trusted executables stable
-    and contain descendants.
+    A rejected plan runs no workers. An observed input change or integrity
+    failure discards the report; recognition failures are per attempt, with no
+    partial text or retries. RevCity checks measure integrity, not live consent
+    or protection against replacement between checks. The caller must keep
+    trusted executables stable and contain descendants.
     """
     if enabled is not True:
         return None
@@ -174,10 +171,12 @@ def run_page(*, planner, recognizer, workers, page, width, height, pixels, regio
         # Use the shared policy to preflight all potential crops before even
         # probing the planner. Only its validated response authorizes attempts.
         bounds = []
+        active = set()
         attempts = 0
         for region, _ in reviewed:
             _, required = host.RULES[region["kind"]]
             if required and all(engine in pins for engine in required):
+                active.update(required)
                 attempts += len(required)
                 if attempts > 32:
                     return None
@@ -186,12 +185,30 @@ def run_page(*, planner, recognizer, workers, page, width, height, pixels, regio
                 bounds.append(None)
     except ValueError:
         return None
+    if host.REVCITY in active:
+        if type(revcity_pin) is not str or not re.fullmatch(r"[0-9a-fA-F]{64}", revcity_pin):
+            return None
+        revcity_pin = revcity_pin.lower()
 
     def review_matches():
         try:
             return _reviewed_regions(regions) == reviewed and _worker_pins(workers) == pins
         except ValueError:
             return False
+
+    # Establish the page baseline before any process runs.
+    digests = {}
+    for engine, worker in pins.items():
+        if engine in active:
+            digest = digests[engine] = _worker_digest(worker)
+            if not review_matches() or (engine == host.REVCITY and digest is None):
+                return None
+
+    def snapshot_matches():
+        # At most two active launchers. An engine not currently running can
+        # still have supplied an earlier candidate in this page's report.
+        return (all(_worker_digest(pins[engine]) == digest for engine, digest in digests.items())
+                and review_matches())
 
     request = dict(version=1, page=page, available=list(pins),
                    regions=[region for region, _ in reviewed])
@@ -200,7 +217,6 @@ def run_page(*, planner, recognizer, workers, page, width, height, pixels, regio
         return None
 
     page_sha256 = hashlib.sha256(pixels).hexdigest()
-    digests = {}
     for step, (_, origin), box in zip(plan["steps"], reviewed, bounds):
         step.update(origin=origin, attempts=[])
         if step["action"] not in ("recognize", "compare"):
@@ -211,15 +227,31 @@ def run_page(*, planner, recognizer, workers, page, width, height, pixels, regio
         for engine in step["engines"]:
             if not review_matches():
                 return None
-            if engine not in digests:
-                digests[engine] = _worker_digest(pins[engine])
-                if not review_matches():
-                    return None
-            digest = digests[engine]
-            status, text = ("unavailable", None) if digest is None else _attempt(
-                engine, recognizer, pins[engine], w, h, crop)
+            worker, digest = pins[engine], digests[engine]
+            revcity = engine == host.REVCITY
+            runtime_sha256 = None
+            if digest is None or (revcity and (
+                    max(w, h) > MAX_REVCITY_ASPECT * min(w, h)
+                    or not _REVCITY_GATE.acquire(blocking=False))):
+                status, text = "unavailable", None
+            else:
+                try:
+                    if revcity and verify_revcity(worker, revcity_pin) is not True:
+                        return None
+                    if not snapshot_matches():
+                        return None
+                    status, text = _recognize(recognizer, worker, w, h, crop)
+                    current = review_matches()
+                    if revcity and verify_revcity(worker, revcity_pin) is not True:
+                        return None
+                    if not current or not snapshot_matches():
+                        return None
+                    runtime_sha256 = revcity_pin if revcity else None
+                finally:
+                    if revcity:
+                        _REVCITY_GATE.release()
             step["attempts"].append(dict(engine=engine, status=status, text=text,
-                                         worker_sha256=digest))
-    if not review_matches():
+                                         worker_sha256=digest, runtime_sha256=runtime_sha256))
+    if not snapshot_matches():
         return None
     return dict(plan, width=width, height=height, page_sha256=page_sha256)

@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -63,7 +64,7 @@ def digits(text):
 def launcher_digest(path):
     digest = sha256()
     remaining = MAX_LAUNCHER_BYTES
-    with path.open("rb") as launcher:
+    with open(path, "rb") as launcher:
         while remaining:
             chunk = launcher.read(min(remaining, 1024 * 1024))
             if not chunk:
@@ -74,7 +75,7 @@ def launcher_digest(path):
     return digest.hexdigest()
 
 
-def check_report(report, page, pixels, regions, workers, diagnostics):
+def check_report(report, page, pixels, regions, workers, diagnostics, *, revcity_pin=None):
     require(report["version"] == 1 and report["policy"] == "local-lines-v1"
             and report["review_required"] is True, "expected a v1 review-only report")
     require((report["page"], report["width"], report["height"], report["page_sha256"])
@@ -94,7 +95,13 @@ def check_report(report, page, pixels, regions, workers, diagnostics):
     truth = {key: text for key, _, text, _, _ in FIELDS}
     truth["filing"] = "Filed 1863"
     worker_hashes = {engine: launcher_digest(path) for engine, path in workers.items()}
+    runtime_hashes = {host.VISION: None}
+    if any(engine == host.REVCITY for _, engine in expected_calls):
+        require(type(revcity_pin) is str and re.fullmatch(r"[0-9a-fA-F]{64}", revcity_pin),
+                "expected an explicit RevCity runtime pin")
+        runtime_hashes[host.REVCITY] = revcity_pin.lower()
     name_edits = []
+    messages = []
     for reviewed, step in zip(regions, steps):
         key, kind, bbox = reviewed["id"], reviewed["kind"], reviewed["bbox"]
         require(step["region"] == dict(id=key, kind=kind, bbox=bbox)
@@ -105,7 +112,7 @@ def check_report(report, page, pixels, regions, workers, diagnostics):
         require((step["action"], step["engines"], step["missing"]) == expected_route,
                 f"{key}: unexpected line route")
         if missing:
-            print(f"{key}: manual; missing {missing}", file=diagnostics)
+            messages.append(f"{key}: manual; missing {missing}")
             continue
         x, y, w, h = [v // s for v, s in zip(bbox, (10, 20, 10, 20))]
         # Independently confirm the hash of the exact padded crop; don't rerun OCR.
@@ -117,11 +124,12 @@ def check_report(report, page, pixels, regions, workers, diagnostics):
             engine = attempt["engine"]
             require(attempt["worker_sha256"] == worker_hashes[engine],
                     f"{key}/{engine}: wrong worker provenance")
+            require(attempt["runtime_sha256"] == runtime_hashes[engine],
+                    f"{key}/{engine}: wrong runtime provenance")
             require(attempt["status"] == "text", f"{key}/{engine}: {attempt['status']}")
             actual, expected = normalize(attempt["text"]), normalize(truth[key])
             distance = edits(expected, actual)
-            print(f"{key} {engine}: {attempt['text']!r} ({distance} normalized edits)",
-                  file=diagnostics)
+            messages.append(f"{key} {engine}: {attempt['text']!r} ({distance} normalized edits)")
             if key == "name":
                 name_edits.append(distance)
             else:
@@ -130,9 +138,11 @@ def check_report(report, page, pixels, regions, workers, diagnostics):
                         f"{key}: incorrect printed content")
     if name_edits:
         require(min(name_edits) <= 2, "neither candidate resembles the script name")
+    for message in messages:
+        print(message, file=diagnostics)
 
 
-def run(cli, layout_driver, recognizer, workers, *, json_output=False):
+def run(cli, layout_driver, recognizer, workers, *, revcity_pin=None, json_output=False):
     diagnostics = sys.stderr if json_output else sys.stdout
     with Image.open(Path(__file__).with_name("register.png")) as page:
         require(page.mode == "L" and page.size == (1000, 500), "unexpected fixture geometry")
@@ -148,11 +158,11 @@ def run(cli, layout_driver, recognizer, workers, *, json_output=False):
         pixels = page.tobytes()
         report = document.run_page(planner=cli, recognizer=recognizer, workers=workers,
                                    page=1, width=page.width, height=page.height, pixels=pixels,
-                                   regions=regions, enabled=True)
+                                   regions=regions, enabled=True, revcity_pin=revcity_pin)
         require(report is not None, "reviewed page was refused")
+        check_report(report, page, pixels, regions, workers, diagnostics, revcity_pin=revcity_pin)
         if json_output:
             print(json.dumps(report), flush=True)
-        check_report(report, page, pixels, regions, workers, diagnostics)
 
 
 if __name__ == "__main__":
@@ -161,11 +171,18 @@ if __name__ == "__main__":
     parser.add_argument("layout_driver", type=Path)
     parser.add_argument("recognizer", type=Path)
     parser.add_argument("--vision", type=Path)
-    parser.add_argument("--revcity", type=Path)
+    parser.add_argument("--revcity")
     args = parser.parse_args()
-    if args.revcity and not args.vision:
-        parser.error("this comparison requires both Vision and RevCity")
-    workers = {name: path.resolve() for name, path in
-               [(host.VISION, args.vision), (host.REVCITY, args.revcity)] if path}
+    workers = {}
+    if args.vision is not None:
+        workers[host.VISION] = args.vision.resolve()
+    revcity_pin = None
+    if args.revcity is not None:
+        if host.VISION not in workers:
+            parser.error("this comparison requires both Vision and RevCity")
+        # The shell wrapper supplies the physical runtime root. Preserve the
+        # launcher spelling so the host can refuse aliases instead of fixing them.
+        workers[host.REVCITY] = args.revcity
+        revcity_pin = os.environ.get("INKROUTE_REVCITY_PIN")
     run(args.cli.resolve(), args.layout_driver.resolve(), args.recognizer.resolve(), workers,
-        json_output=os.environ.get("INKROUTE_DOCUMENT_JSON") == "1")
+        revcity_pin=revcity_pin, json_output=os.environ.get("INKROUTE_DOCUMENT_JSON") == "1")

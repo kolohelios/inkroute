@@ -10,13 +10,14 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from consumer.document import run_page
+from consumer.document import _padded_crop, run_page
 
 
 VISION, REVCITY = "apple_vision", "revcity"
 FULL = (0, 0, 10000, 10000)
 FRACTIONAL = (1251, 1667, 6250, 6666)
 TEXT = "  Synthetic\tline é\n"
+PIN = "0123456789ABCDEF" * 4
 
 
 def region(id_, kind="print", bbox=FULL, origin="detected"):
@@ -38,12 +39,22 @@ class DocumentTests(unittest.TestCase):
             path.write_bytes(f"#!/bin/sh\n# {engine}\n".encode())
             path.chmod(0o700)
         self.calls = []
+        self.events = []
         self.requests = []
         self.stale = False
         self.responses = {VISION: reply(), REVCITY: reply("no_text", None)}
         invoke = patch("consumer.host.invoke", side_effect=self.dispatch)
         self.invoke = invoke.start()
         self.addCleanup(invoke.stop)
+        verifier = patch("consumer.document.verify_revcity", side_effect=self.verify)
+        self.verifier = verifier.start()
+        self.addCleanup(verifier.stop)
+
+    def verify(self, worker, pin):
+        self.assertEqual(Path(worker), self.workers[REVCITY])
+        self.assertEqual(pin, PIN.lower())
+        self.events.append("verify")
+        return True
 
     def dispatch(self, argv, data, limit, timeout=5):
         if Path(argv[0]) == self.planner:
@@ -77,6 +88,7 @@ class DocumentTests(unittest.TestCase):
         worker = Path(flags["--worker"])
         self.assertEqual(worker, self.workers[worker.name])
         self.calls.append((worker.name, int(flags["--width"]), int(flags["--height"]), data))
+        self.events.append(worker.name)
         response = self.responses[worker.name]
         if isinstance(response, Exception):
             raise response
@@ -85,7 +97,7 @@ class DocumentTests(unittest.TestCase):
     def run_fixture(self, regions, **changes):
         args = dict(planner=self.planner, recognizer=str(self.recognizer), workers=self.workers,
                     page=7, width=8, height=6, pixels=bytes(range(48)), regions=regions,
-                    enabled=True)
+                    enabled=True, revcity_pin=PIN)
         args.update(changes)
         return run_page(**args)
 
@@ -119,19 +131,140 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(compare["padding"], 12)
         self.assertEqual(compare["crop_sha256"], sha256(padded).hexdigest())
         expected = [dict(engine=engine, status=status, text=text,
-                         worker_sha256=sha256(self.workers[engine].read_bytes()).hexdigest())
+                         worker_sha256=sha256(self.workers[engine].read_bytes()).hexdigest(),
+                         runtime_sha256=PIN.lower() if engine == REVCITY else None)
                     for engine, status, text in [(VISION, "text", TEXT), (REVCITY, "no_text", None)]]
         self.assertEqual(compare["attempts"], expected)
         self.assertEqual(recognize["attempts"], expected[:1])
         self.assertNotIn(str(self.planner.parent), json.dumps(report))
 
+    def test_verification_brackets_each_attempt_even_without_text(self):
+        self.responses[REVCITY] = TimeoutError()
+        report = self.run_fixture([region("a", "unknown_line"), region("b", "cursive_line"),
+                                   region("c")])
+        self.assertEqual(self.events, [VISION, "verify", REVCITY, "verify",
+                                       "verify", REVCITY, "verify", VISION])
+        for step in report["steps"][:2]:
+            attempt = step["attempts"][-1]
+            self.assertEqual((attempt["status"], attempt["runtime_sha256"]),
+                             ("failed", PIN.lower()))
+
+    def test_missing_or_bad_pin_refuses_before_planning(self):
+        class PinSubclass(str):
+            pass
+
+        rows = [region("a"), region("b", "unknown_line")]
+        with patch.dict(os.environ, {"INKROUTE_REVCITY_PIN": PIN}):
+            self.assertIsNone(run_page(planner=self.planner, recognizer=self.recognizer,
+                                       workers=self.workers, page=7, width=8, height=6,
+                                       pixels=bytes(48), regions=rows, enabled=True))
+        for pin in (None, True, PIN.encode(), PinSubclass(PIN), PIN[:-1], PIN + "\n",
+                    " " + PIN[1:], "g" + PIN[1:], "０" + PIN[1:]):
+            with self.subTest(pin=pin):
+                self.assertIsNone(self.run_fixture(rows, revcity_pin=pin))
+        self.invoke.assert_not_called()
+        self.verifier.assert_not_called()
+
+    def test_invalid_verification_discards_the_page_and_stops(self):
+        rows = [region("a", "unknown_line"), region("b", "cursive_line"), region("c")]
+        for index, (result, dispatched) in enumerate([
+            (False, [VISION]), (1, [VISION, REVCITY]),
+            (None, [VISION, REVCITY]), ("true", [VISION, REVCITY, REVCITY]),
+        ]):
+            with self.subTest(check=index, result=result):
+                self.calls.clear()
+                self.verifier.reset_mock()
+                self.verifier.side_effect = [True] * index + [result]
+                self.assertIsNone(self.run_fixture(rows))
+                self.assertEqual([item[0] for item in self.calls], dispatched)
+                self.assertEqual(self.verifier.call_count, index + 1)
+
+        self.verifier.side_effect = self.verify
+        self.calls.clear()
+        self.assertIsNotNone(self.run_fixture([region("a", "cursive_line")]))
+        self.assertEqual([item[0] for item in self.calls], [REVCITY])
+
+    def test_changes_during_verification_discard_the_page(self):
+        for check in (1, 2):
+            for target in ("region", "worker mapping", REVCITY, VISION):
+                with self.subTest(check=check, target=target):
+                    rows = [region("a", "unknown_line"), region("b")]
+                    workers = self.workers.copy()
+                    self.events.clear()
+                    self.verifier.reset_mock()
+
+                    def edit_during_verify(worker, pin):
+                        self.verify(worker, pin)
+                        if self.verifier.call_count == check:
+                            if target == "region":
+                                rows[0]["origin"] = "manual"
+                            elif target == "worker mapping":
+                                workers.pop(VISION)
+                            else:
+                                self.workers[target].write_bytes(b"# modified launcher\n")
+                        return True
+
+                    self.verifier.side_effect = edit_during_verify
+                    try:
+                        self.assertIsNone(self.run_fixture(rows, workers=workers))
+                        self.assertEqual(self.events, [VISION, "verify"] +
+                                         ([REVCITY, "verify"] if check == 2 else []))
+                    finally:
+                        if target in self.workers:
+                            self.workers[target].write_bytes(f"#!/bin/sh\n# {target}\n".encode())
+
+    def test_launcher_edit_during_ocr_discards_even_the_last_attempt(self):
+        for engine, kind in ((VISION, "print"), (REVCITY, "cursive_line")):
+            with self.subTest(engine=engine):
+                self.events.clear()
+
+                def edit_during_ocr(argv, *args, **kwargs):
+                    response = self.dispatch(argv, *args, **kwargs)
+                    if Path(argv[0]) == self.recognizer:
+                        self.workers[engine].write_bytes(b"# modified launcher\n")
+                    return response
+
+                self.invoke.side_effect = edit_during_ocr
+                self.assertIsNone(self.run_fixture([region("a", kind)]))
+                self.assertEqual(self.events, [engine] if engine == VISION else
+                                 ["verify", REVCITY, "verify"])
+
+    def test_launcher_edit_between_attempts_prevents_next_dispatch(self):
+        for engine, kind in ((VISION, "print"), (REVCITY, "cursive_line")):
+            with self.subTest(engine=engine):
+                self.calls.clear()
+
+                def edit_on_next_crop(*args):
+                    if self.calls:
+                        self.workers[engine].write_bytes(b"# modified launcher\n")
+                    return _padded_crop(*args)
+
+                with patch("consumer.document._padded_crop", side_effect=edit_on_next_crop):
+                    self.assertIsNone(self.run_fixture([region("a", kind), region("b", kind)]))
+                self.assertEqual([item[0] for item in self.calls], [engine])
+
     def test_manual_skip_and_segment_do_not_dispatch(self):
         report = self.run_fixture([region("a", "unknown_line"), region("b", "non_text"),
-                                   region("c", "mixed")], workers={VISION: self.workers[VISION]})
+                                   region("c", "mixed")], workers={VISION: self.workers[VISION]},
+                                  revcity_pin=None)
         self.assertEqual([(s["action"], s["engines"], s["missing"], s["attempts"])
                           for s in report["steps"]],
                          [("manual", [], [REVCITY], []), ("skip", [], [], []), ("segment", [], [], [])])
         self.assertEqual(self.calls, [])
+        self.verifier.assert_not_called()
+
+    def test_missing_revcity_launcher_is_fatal_only_when_planned(self):
+        self.workers[REVCITY].unlink()
+        self.assertIsNone(self.run_fixture([region("a", "cursive_line"), region("b")]))
+        self.assertEqual(self.calls, [])
+        step, = self.run_fixture([region("a")], revcity_pin=None)["steps"]
+        self.assertEqual(step["attempts"][0]["status"], "text")
+        step, = self.run_fixture([region("a", "unknown_line")], revcity_pin=None,
+                                 workers={REVCITY: self.workers[REVCITY]})["steps"]
+        self.assertEqual((step["action"], step["missing"], step["attempts"]),
+                         ("manual", [VISION], []))
+        self.assertEqual([item[0] for item in self.calls], [VISION])
+        self.verifier.assert_not_called()
 
     def test_failed_comparison_is_not_retried_or_substituted(self):
         self.responses[VISION] = TimeoutError()
@@ -162,6 +295,8 @@ class DocumentTests(unittest.TestCase):
                 self.assertEqual(step["engines"], [VISION, REVCITY])
                 self.assertEqual([(a["engine"], a["status"], a["text"]) for a in step["attempts"]],
                                  [(VISION, "text", TEXT), (REVCITY, "unavailable", None)])
+                self.assertIsNone(step["attempts"][1]["runtime_sha256"])
+                self.assertEqual(self.verifier.call_count, 1)
             finally:
                 release.set()
             step, = first.result(timeout=5)["steps"]
@@ -169,6 +304,7 @@ class DocumentTests(unittest.TestCase):
         step, = self.run_fixture([region("c", "cursive_line")])["steps"]
         self.assertEqual(step["attempts"][0]["status"], "no_text")
         self.assertEqual([call[0] for call in self.calls], [REVCITY, VISION, REVCITY])
+        self.assertEqual(self.verifier.call_count, 4)
 
     def test_revcity_gate_releases_on_unexpected_exception(self):
         rows = [region("a", "cursive_line")]
@@ -184,6 +320,7 @@ class DocumentTests(unittest.TestCase):
         for width, height in ((376, 1), (1, 376), (377, 1), (1, 377)):
             with self.subTest(width=width, height=height):
                 self.calls.clear()
+                self.verifier.reset_mock()
                 admitted = max(width, height) == 376
                 step, = self.run_fixture([region("a", "unknown_line")], width=width,
                                          height=height, pixels=bytes(width * height))["steps"]
@@ -194,6 +331,9 @@ class DocumentTests(unittest.TestCase):
                 self.assertEqual([(e, w, h) for e, w, h, _ in self.calls],
                                  [(e, width + 24, height + 24)
                                   for e in ([VISION, REVCITY] if admitted else [VISION])])
+                self.assertEqual(self.verifier.call_count, 2 if admitted else 0)
+                self.assertEqual(step["attempts"][1]["runtime_sha256"],
+                                 PIN.lower() if admitted else None)
                 if admitted:
                     self.assertEqual(self.calls[0][3], self.calls[1][3])
 
@@ -203,13 +343,26 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual([(a["engine"], a["status"], a["text"]) for a in step["attempts"]],
                          [(REVCITY, "unavailable", None)])
         self.assertEqual(self.calls, [])
+        self.verifier.assert_not_called()
+        self.assertIsNone(step["attempts"][0]["runtime_sha256"])
 
     def test_unreadable_launcher_is_not_dispatched(self):
         self.workers[VISION].unlink()
         step, = self.run_fixture([region("a", "unknown_line")])["steps"]
         self.assertEqual([call[0] for call in self.calls], [REVCITY])
         self.assertEqual(step["attempts"][0], dict(engine=VISION, status="unavailable", text=None,
-                                                  worker_sha256=None))
+                                                  worker_sha256=None, runtime_sha256=None))
+
+    def test_lost_execute_permission_discards_page(self):
+        def revoke_execute(argv, *args, **kwargs):
+            response = self.dispatch(argv, *args, **kwargs)
+            if Path(argv[0]) == self.recognizer:
+                self.workers[VISION].chmod(0o600)
+            return response
+
+        self.invoke.side_effect = revoke_execute
+        self.assertIsNone(self.run_fixture([region("a"), region("b")]))
+        self.assertEqual(self.events, [VISION])
 
     def test_sparse_oversized_launcher_is_not_dispatched(self):
         with self.workers[VISION].open("r+b") as launcher:
@@ -217,7 +370,7 @@ class DocumentTests(unittest.TestCase):
         step, = self.run_fixture([region("a", "unknown_line")])["steps"]
         self.assertEqual([call[0] for call in self.calls], [REVCITY])
         self.assertEqual(step["attempts"][0], dict(engine=VISION, status="unavailable", text=None,
-                                                  worker_sha256=None))
+                                                  worker_sha256=None, runtime_sha256=None))
 
     def test_invalid_responses_never_surface_text(self):
         good = b'{"version":1,"status":"text","text":"partial"}\n'
