@@ -1,9 +1,10 @@
 # Planner consumer contract
 
-Scope: an optional, read-only **planning preview**. The only runtime interface
-covered here is the pinned `inkroute` executable. No OCR, image handling, model
-installation, database writes or Rust library compatibility is implied. Use
-synthetic fixtures for integration tests. This document does not authorize
+The contract below covers an optional, read-only **planning preview** through
+only the pinned `inkroute` executable. No OCR, image handling, model
+installation, database writes or Rust library compatibility is implied. The
+[experimental reference host](#experimental-reviewed-page-host) is separate.
+Use synthetic fixtures for integration tests. This document does not authorize
 processing private material or adopting Inkroute in another project.
 
 ## 1. Pin and probe
@@ -102,3 +103,49 @@ an SDK. It exercises process limits, typed response matching and fallback.
 A real consumer must additionally test its own consent, cancellation, source
 replacement, stale UI generation, refusal, retry and persistence boundaries
 in a separate adoption PR. No worker or private collection is needed.
+
+## Experimental reviewed-page host
+
+[`consumer.document.run_page`](document.py) is a reusable test/reference helper,
+not a production service, SDK or public CLI. It takes one upright synthetic
+page: a positive physical page number, positive width and height, tightly
+packed grayscale bytes, and ordered reviewer-labeled `{id, kind, bbox}` regions
+with `origin` set to `detected` or `manual`. It never labels or segments the page.
+The caller supplies trusted absolute paths for the planner, recognizer and
+allowed workers by engine name. Paths never come from page or region data.
+
+- Off by default. Only `enabled=True` allows execution. The host snapshots
+  the inputs and uses `host.preview` to validate the plan, stripping `origin`
+  from its request. Disabled or invalid input or a stale or rejected plan
+  returns `None`. The host rechecks the reviewed regions (including origins)
+  and worker path mapping after planning, before each attempt and before
+  returning. An observed change, including removal of a worker pin, stops
+  further attempts and returns `None`, even if a worker already ran. Limits
+  are 512 regions, 32 worker attempts and 4,194,304 pixels per page or padded
+  crop. A proposed OCR crop that collapses after inward rounding or exceeds
+  the padded limit refuses the page before the planner is called.
+- Only validated `recognize` and `compare` steps run OCR, sequentially. Each
+  uses inward-rounded, half-open pixel bounds and adds a 12-pixel white border
+  after cropping. Both comparison attempts get the same padded bytes. Missing
+  engine pins leave a step manual with no attempts. An unreadable launcher
+  or one over 64 MiB records `unavailable` without invocation. CLI invocation
+  failures record `failed`; invalid CLI replies record `malformed`. Failures
+  include no partial text and do not prevent other attempts while the review
+  still matches. No retries, fallback, ranking or selection are performed.
+- The review-only report records the physical page and dimensions, SHA-256 of
+  the raw pixels, ordered steps with region origins, and crop bounds, padding
+  and SHA-256 of the exact padded bytes for execution steps. Ordered attempts
+  include engine, status, verbatim text or `null`, and `worker_sha256` (`null`
+  if unavailable). Launcher hashing is capped at 64 MiB and done once per
+  engine per page. The digest identifies only the local launcher/executable,
+  not its interpreter, model or dependencies.
+  No pinned paths are included, and the helper does not persist results or
+  fetch anything.
+
+Process output and deadlines are bounded, but the host is not a sandbox and
+does not provide production containment, live consent or cancellation. The
+snapshot checks are not atomic with dispatch or return and cannot detect changes
+that are reverted between checks. The caller must keep trusted executables stable
+and manage process containment and source or UI state. Keep this helper on
+synthetic material. See the [smoke test](../evaluation/README.md#inspect-the-review-report)
+for inspecting the JSON report and the platform-specific worker paths.

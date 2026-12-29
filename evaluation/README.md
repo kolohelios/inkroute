@@ -5,18 +5,24 @@
 Run `bash evaluation/document.sh` from the repository root. The required CI
 matrix runs this test without Kinledger, model downloads, cloud OCR or API keys.
 The PNG is fixed; there is no input-document option. The `document` Nix shell
-provides Pillow for decoding and cropping. It is not part of the CLI package.
+provides Pillow to decode the fixture and independently verify crop hashes.
+Pillow is not part of the CLI package.
 
 1. The packaged planner must request segmentation for the whole mixed page.
 2. The Rust layout API must locate the title, date and script name in order.
    The faint filing note is deliberately below the detector's ink threshold.
    The test checks that its area remains uncovered. A simulated reviewer adds
    that one manual box and supplies labels. This is **not** automatic recovery.
-3. Replan the reviewed regions. Use the **detected** rectangles for the first
-   three lines and the manual box for the fourth. White padding adds no pixels
-   from adjacent regions. The example driver only does layout in this test;
-   OCR goes through the [opt-in `.#recognition` package](../tools/inkroute/RECOGNITION.md)
-   with explicit worker paths. Never send the full page to a worker.
+3. Pass the reviewed regions and raw page pixels to the experimental
+   [`run_page` reference host](../consumer/README.md#experimental-reviewed-page-host).
+   It replans using the **detected** rectangles for the first three lines and
+   the manual box for the fourth. It crops before adding white padding, never
+   sending the full page or adjoining pixels to a worker. The layout driver
+   does no OCR; the host uses the
+   [opt-in `.#recognition` package](../tools/inkroute/RECOGNITION.md) with pinned
+   local workers. The smoke test checks the returned page, region origins,
+   crop bounds and hashes, worker launcher hashes, and ordered attempts. It
+   does not run OCR again to score the reported text.
 4. Linux exercises the no-engine path: every line remains manual. Hosted macOS
    runs real Vision on the three printed fields. Allow at most one normalized
    character edit per field and require all digits to match. With no RevCity,
@@ -27,11 +33,29 @@ provides Pillow for decoding and cropping. It is not part of the CLI package.
    be within two edits of the fixture name. Both candidates remain visible;
    the test does not select a transcription.
 
+## Inspect the review report
+
+```sh
+set -o pipefail
+INKROUTE_DOCUMENT_JSON=1 bash evaluation/document.sh | jq .
+# For both local workers on Apple Silicon:
+INKROUTE_DOCUMENT_JSON=1 bash evaluation/document.sh "$runtime" | jq .
+```
+
+With this setting the Python driver emits only one JSON report on stdout
+when `run_page` returns a report. Human diagnostics go to stderr; the driver
+writes no report file. Refusal yields no report. A report can contain failed
+attempts and is printed before smoke assertions, so check the exit status as
+well. On Linux, inspect the four manual steps and empty `attempts` arrays. On
+macOS, inspect `pixel_bounds`, `padding`, `crop_sha256` and the attempts on
+executed steps. With both workers, the script-name step lists Vision then
+RevCity for the same crop. `worker_sha256` identifies only the pinned local
+launcher or executable, not its interpreter or model.
+
 `register.png` is an invented 1000 × 500 grayscale page rendered for Inkroute
 with Pillow, Georgia, Georgia Bold and Snell Roundhand. It contains no original
 records or font files. This is a regression fixture, not held-out evidence of
-historical handwriting accuracy. This test-only orchestration is not a
-consumer plan executor.
+historical handwriting accuracy or a production OCR workflow.
 
 # Synthetic line evaluation v1
 
