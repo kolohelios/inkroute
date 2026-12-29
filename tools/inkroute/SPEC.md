@@ -197,7 +197,11 @@ From a trusted checkout, rebuild the native `inkroute-guard-v2`, freshly
 provision it with the matching launcher, Seatbelt profile and worker, then
 record a new trusted pin (see the [build and pin procedure](../../adapters/revcity/README.md#provision-outside-the-checkout)).
 For model-backed checks, `runtime_pin.py` pins the installed guard binary as a
-regular executable, not by source comparison.
+regular executable, not by source comparison. The synthetic reviewed-page
+host requires a separate expected runtime pin for planned RevCity work. It
+verifies the installation before and after each dispatched RevCity attempt,
+records the pin in `runtime_sha256`, and rejects the page on verification
+failure. These checks are not atomic and are not part of raw adapter v1.
 
 The launcher verifies the profile hash and `exec`s the guard with the source
 checkpoint and fixed `/usr/bin/sandbox-exec` invocation, with no unrestricted

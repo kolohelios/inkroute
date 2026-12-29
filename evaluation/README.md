@@ -25,8 +25,8 @@ Pillow is not part of the CLI package.
    does no OCR; the host uses the
    [opt-in `.#recognition` package](../tools/inkroute/RECOGNITION.md) with pinned
    local workers. The smoke test checks the returned page, region origins,
-   crop bounds and hashes, worker launcher hashes, and ordered attempts. It
-   does not run OCR again to score the reported text.
+   crop bounds and hashes, worker launcher hashes, ordered attempts and each
+   attempt's runtime provenance. It does not run OCR again to score the text.
 4. Linux exercises the no-engine path: every line remains manual. Hosted macOS
    runs real Vision on the three printed fields. Allow at most one normalized
    character edit per field and require all digits to match. With no RevCity,
@@ -35,9 +35,16 @@ Pillow is not part of the CLI package.
    `bash evaluation/document.sh "$runtime"` with the trusted external runtime
    and `INKROUTE_REVCITY_PIN` exported from its
    [separately recorded pin](../adapters/revcity/README.md#record-and-verify-a-runtime-pin).
-   Both must return text for the identical script crop, and at least one must
-   be within two edits of the fixture name. Both candidates remain visible;
-   the test does not select a transcription.
+   The shell wrapper uses the physical runtime root and keeps its startup pin
+   check. The Python CLI reads the explicit pin only when RevCity is configured,
+   passes it to `run_page`, and does not resolve a supplied RevCity launcher
+   alias. The host rechecks the runtime before and after each dispatched
+   RevCity attempt (up to 30 seconds per verification, plus repeated launcher
+   hashing and OCR), not just at startup. This adds wall-clock time and is a
+   measured check, not full replacement protection or live user consent.
+   Both workers must return text for the identical script crop, and at least
+   one must be within two edits of the fixture name. Both candidates remain
+   visible; the test does not select a transcription.
 
 ## Inspect the review report
 
@@ -48,15 +55,18 @@ INKROUTE_DOCUMENT_JSON=1 bash evaluation/document.sh | jq .
 INKROUTE_DOCUMENT_JSON=1 bash evaluation/document.sh "$runtime" | jq .
 ```
 
-With this setting the Python driver emits only one JSON report on stdout
-when `run_page` returns a report. Human diagnostics go to stderr; the driver
-writes no report file. Refusal yields no report. A report can contain failed
-attempts and is printed before smoke assertions, so check the exit status as
-well. On Linux, inspect the four manual steps and empty `attempts` arrays. On
-macOS, inspect `pixel_bounds`, `padding`, `crop_sha256` and the attempts on
-executed steps. With both workers, the script-name step lists Vision then
-RevCity for the same crop. `worker_sha256` identifies only the pinned local
-launcher or executable, not its interpreter or model.
+With this setting the Python driver emits one JSON report on stdout, and only
+if `run_page` returns a report and all smoke assertions pass. Refusal or failed
+validation produces no JSON report; check the exit status. Human diagnostics
+go to stderr; the driver writes no report file. On Linux, inspect the four
+manual steps and empty `attempts` arrays. On macOS, inspect `pixel_bounds`,
+`padding`, `crop_sha256` and the attempts on executed steps. With both workers,
+the script-name step lists Vision then RevCity for the same crop.
+`worker_sha256` identifies only the local launcher or executable, not its
+interpreter or model. The driver independently checks `runtime_sha256` against
+the lowercase supplied pin for RevCity and requires JSON `null` for Vision.
+The host can also return non-dispatched attempts with a `null` runtime digest,
+but this smoke test requires text for all configured attempts.
 
 `register.png` is an invented 1000 × 500 grayscale page rendered for Inkroute
 with Pillow, Georgia, Georgia Bold and Snell Roundhand. It contains no original
@@ -82,10 +92,12 @@ For real attempts, provision the [external RevCity runtime](../adapters/revcity/
 on Apple Silicon. Use a trusted checkout and runtime path, and follow the
 [pin instructions](../adapters/revcity/README.md#record-and-verify-a-runtime-pin)
 to inspect the trusted initial installation, verify it and export
-`INKROUTE_REVCITY_PIN` from the separate trusted record. Each model-backed
-script checks the pin once before the smoke run, not at each worker launch.
-It fails closed without fallback or automatic re-pinning. The Mac also needs
-the Swift SDK, the fonts specified in `run.py` and the Nix shell dependencies.
+`INKROUTE_REVCITY_PIN` from the separate trusted record. The line evaluation
+below checks the pin once before the run, not at each worker launch; the
+reviewed-page smoke test above additionally verifies around each RevCity
+invocation. A pin check failure stops the run without fallback or automatic
+re-pinning. The Mac also needs the Swift SDK, the fonts specified in `run.py`
+and the Nix shell dependencies.
 Pass the external runtime directory, not a model file. Run each split separately:
 
 ```sh
