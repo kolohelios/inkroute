@@ -1,0 +1,166 @@
+use crate::Failure;
+use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
+use serde::Deserialize;
+use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+const MAX_REPLY: usize = 64 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reply {
+    version: u8,
+    text: String,
+}
+
+fn decode(bytes: &[u8]) -> Result<Option<String>, Failure> {
+    // Serde also accepts a positional array for a struct.
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(Failure::Malformed);
+    }
+    let reply: Reply = serde_json::from_slice(bytes).map_err(|_| Failure::Malformed)?;
+    if reply.version != 1 {
+        return Err(Failure::Malformed);
+    }
+    Ok((!reply.text.is_empty()).then_some(reply.text))
+}
+
+struct Group(Child);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        // The leader is still ours (waitid uses NOWAIT), so its ID cannot have
+        // been recycled. Kill helpers even when the leader exited successfully.
+        let _ = kill_process_group(Pid::from_child(&self.0), Signal::KILL);
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn cleanup_kills_the_entire_group() {
+    use std::os::unix::process::ExitStatusExt;
+
+    // Make the helper a direct child of the test so we can observe its exit
+    // status without relying on an orphan's PID or the system reaper.
+    let leader = Group(
+        Command::new("sleep")
+            .arg("5")
+            .process_group(0)
+            .spawn()
+            .unwrap(),
+    );
+    let mut helper = Command::new("sleep")
+        .arg("5")
+        .process_group(leader.0.id() as i32)
+        .spawn()
+        .unwrap();
+    drop(leader);
+    assert_eq!(helper.wait().unwrap().signal(), Some(Signal::KILL.as_raw()));
+}
+
+fn nonblocking(fd: impl AsFd) -> rustix::io::Result<()> {
+    fcntl_setfl(&fd, fcntl_getfl(&fd)? | OFlags::NONBLOCK)
+}
+
+fn transient(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
+}
+
+pub(super) fn run(
+    executable: &Path,
+    mut frame: &[u8],
+    timeout: Duration,
+    cancelled: &AtomicBool,
+) -> Result<Option<String>, Failure> {
+    let start = Instant::now();
+    let check = || {
+        if cancelled.load(Ordering::Relaxed) {
+            Err(Failure::Cancelled)
+        } else if start.elapsed() >= timeout {
+            Err(Failure::Timeout)
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    if !executable.is_absolute() {
+        return Err(Failure::Unavailable);
+    }
+    let mut group = Group(
+        Command::new(executable)
+            .arg("--inkroute-worker-v1")
+            .env_clear()
+            .current_dir("/")
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| Failure::Unavailable)?,
+    );
+    let pid = Pid::from_child(&group.0);
+    let mut input = group.0.stdin.take();
+    let mut output = group.0.stdout.take().ok_or(Failure::Failed)?;
+    nonblocking(input.as_ref().ok_or(Failure::Failed)?).map_err(|_| Failure::Failed)?;
+    nonblocking(&output).map_err(|_| Failure::Failed)?;
+
+    // Pump both directions: a worker can fill stdout before reading stdin, or
+    // leave a pipe open in a descendant. Neither may block the deadline check.
+    let mut reply = Vec::new();
+    let mut buffer = [0; 8192];
+    loop {
+        check()?;
+        let mut progress = false;
+        if let Some(pipe) = &mut input {
+            match pipe.write(frame) {
+                Ok(0) => return Err(Failure::Failed),
+                Ok(n) => {
+                    progress = true;
+                    frame = &frame[n..];
+                    if frame.is_empty() {
+                        input = None;
+                    }
+                }
+                Err(e) if transient(&e) => (),
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => input = None,
+                Err(_) => return Err(Failure::Failed),
+            }
+        }
+        match output.read(&mut buffer) {
+            Ok(0) => {
+                let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+                if let Some(status) =
+                    waitid(WaitId::Pid(pid), flags).map_err(|_| Failure::Failed)?
+                {
+                    return match status.exit_status() {
+                        Some(0) if frame.is_empty() => decode(&reply),
+                        Some(3) => Err(Failure::Unavailable),
+                        Some(4) => Err(Failure::Truncated),
+                        _ => Err(Failure::Failed),
+                    };
+                }
+            }
+            Ok(n) => {
+                if reply.len() + n > MAX_REPLY {
+                    return Err(Failure::Truncated);
+                }
+                reply.extend_from_slice(&buffer[..n]);
+                progress = true;
+            }
+            Err(e) if transient(&e) => (),
+            Err(_) => return Err(Failure::Failed),
+        }
+        if !progress {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}

@@ -56,6 +56,35 @@ exit 1 indicates a transport failure. Errors are fixed codes on standard error w
 input excerpts. Never use a partial response from standard output. `--help` and `--version`
 require no input. No per-document logs, network calls or telemetry.
 
+## Experimental adapter v1 (Rust library only, Linux and macOS)
+
+The planner never invokes this API. After permission and cropping, a host can
+call `Crop::recognize` with one trusted, pinned absolute executable, a timeout
+and a cancellation flag. `pixel_bounds` implements the inward rounding below;
+`None` means reject the region, never use the whole page. The host retains the
+page, original bounds and transform. No real recognizer ships yet.
+
+- Invoke with the sole argument `--inkroute-worker-v1`, cleared environment,
+  working directory `/`, private pipes and discarded stderr. No shell.
+- Stdin: ASCII `INK1`, width and height (two unsigned big-endian 32-bit
+  integers), then exactly width × height bytes and EOF. Pixels are upright
+  8-bit grayscale (0 black), rows top to bottom, no stride padding. Both
+  dimensions must be positive and the crop at most 4,194,304 pixels.
+- Exit 0: stdout is exactly one UTF-8 JSON object, e.g.
+  `{"version":1,"text":"Example"}`. No extra or duplicate fields. Empty
+  string means no text. Preserve whitespace and Unicode without normalization.
+  Reject malformed replies and discard partial results. Exit 3 means unavailable,
+  4 means truncated and other nonzero exits or signals mean failure.
+- The host rejects stdout beyond 65,536 bytes as truncated. Nonblocking I/O
+  checks cancellation and the deadline even if either pipe stalls. On return
+  the host kills the worker process group and reaps its leader.
+
+This is a transport for trusted workers, **not a sandbox**. It does not restrict
+filesystem or network access, enforce worker memory or concurrency limits, or
+contain helpers that leave the process group. The host must provide those
+controls before use with real material. Spans, scores and provenance are not
+part of this first text-only exchange. Tests use synthetic pixels only.
+
 ## Proposed execution boundary (not part of v1 planning)
 
 1. The host verifies the exact original and physical page and obtains permission.
@@ -83,8 +112,8 @@ require no input. No per-document logs, network calls or telemetry.
 
 ## Small follow-up PRs
 
-1. **Adapter contract and fake worker.** Test resource bounds, isolation,
-   cancellation, empty text and geometry using synthetic crops on Linux and Mac.
+1. **Adapter contract and fake worker.** The experimental transport above
+   exercises synthetic crops. Add host resource controls before real workloads.
 2. **Apple Vision.** Add an optional Darwin adapter and a native synthetic test
    on the hosted Mac. Verify orientation, non-English labels and dense-page
    truncation. The core must build without Apple frameworks.
