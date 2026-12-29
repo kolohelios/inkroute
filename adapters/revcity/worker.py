@@ -37,7 +37,6 @@ def verified_weights(path):
         data = source.read(SIZE + 1)
     if len(data) != SIZE or hashlib.sha256(data).hexdigest() != SHA256:
         raise ValueError
-    return data
 
 
 def check_runtime():
@@ -50,19 +49,20 @@ def check_runtime():
                 raise ValueError
 
 
-def recognize(weights, width, height, pixels):
+def recognize(model, width, height, pixels):
+    # Torchvision imports Dynamo even for eager inference. Point the unused
+    # compiler cache at existing read-only scratch to avoid a writable temp probe.
+    os.environ["TORCHINDUCTOR_CACHE_DIR"] = str(model.parent)
+    # TorchMetrics asks for a temp path at import. Avoid tempfile's writable
+    # directory search; Seatbelt still denies any actual file creation.
+    tempfile.tempdir = str(model.parent)
     import torch
     from PIL import Image
     from kraken.lib.dataset import ImageInputTransforms
     from kraken.lib.models import load_any
 
     torch.set_num_threads(1)
-    # Kraken requires a pathname. Load a private copy of the exact bytes checked,
-    # never reopen the original after verification.
-    with tempfile.TemporaryDirectory() as directory:
-        model = Path(directory) / MODEL
-        model.write_bytes(weights)
-        net = load_any(str(model), device="cpu")
+    net = load_any(str(model), device="cpu")
     if tuple(net.nn.input) != (1, 1, 120, 0) or net.seg_type != "baselines":
         raise ValueError
     image = Image.frombytes("L", (width, height), pixels)
@@ -84,12 +84,14 @@ def run(stream, output):
     except ValueError:
         return 2
     try:
-        weights = verified_weights(ROOT / MODEL)
+        # The guard stages this private copy before starting the read-only worker.
+        model = Path.cwd() / MODEL
+        verified_weights(model)
         check_runtime()
     except (OSError, ValueError, importlib.metadata.PackageNotFoundError):
         return 3
     try:
-        text = recognize(weights, *line)
+        text = recognize(model, *line)
     except ImportError:
         return 3
     data = json.dumps({"version": 1, "text": text}, ensure_ascii=False).encode()

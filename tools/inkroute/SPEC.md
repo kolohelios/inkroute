@@ -115,9 +115,11 @@ against path replacement.
 - Invoke with the sole argument `--inkroute-worker-v1`, cleared inherited
   environment, working directory `/`, private stdin/stdout pipes and discarded
   stderr. On macOS only, the transport sets `INKROUTE_SCRATCH` to a fresh,
-  canonical, empty mode-0700 directory per call. Its canonical temp parent must
-  be owned by root or the effective user and not group/other-writable unless
-  sticky. No caller-supplied scratch entry is adopted; failure to create one
+  canonical, empty mode-0700 directory per call, and `INKROUTE_HOST_PID` to
+  the decimal PID of the calling process (the launcher's direct parent). The
+  canonical temp parent must be owned by root or the effective user and not
+  group/other-writable unless sticky. No caller-supplied scratch entry is adopted;
+  failure to create one
   yields unavailable. The transport itself does not change cwd, `HOME` or
   `TMPDIR` to scratch.
 - Stdin: ASCII `INK1`, width and height (two unsigned big-endian 32-bit
@@ -128,7 +130,8 @@ against path replacement.
   `{"version":1,"text":"Example"}`. No extra or duplicate fields. Empty
   string means no text. Preserve whitespace and Unicode without normalization.
   Reject malformed replies and discard partial results. Exit 3 means unavailable,
-  4 means truncated and other nonzero exits or signals mean failure.
+  4 means truncated and other nonzero exits or signals mean `failed`, including
+  exit 5 from the RevCity guard for RSS rejection.
 - The host rejects stdout beyond 65,536 bytes as truncated. Nonblocking I/O
   checks cancellation and the deadline even if either pipe stalls. On return
   the adapter kills the worker process group and reaps its leader before
@@ -136,8 +139,10 @@ against path replacement.
   successful cleanup: failure to confirm group disappearance or remove scratch
   yields `failed` instead of a candidate. A brief confirmation window allows
   helpers to exit; the deadline and cancellation are checked again afterward.
-  Hard termination of the host (e.g. `SIGKILL`)
-  skips this cleanup and can leave a worker or scratch behind.
+  Killing the CLI or other calling host (e.g. with `SIGKILL`) skips Rust
+  cleanup and can leave a worker or scratch behind. Group kill is different:
+  a surviving host reaps its direct child, not orphaned grandchildren. The
+  system must reap those; a lingering zombie can obstruct group confirmation.
 
 This is a transport for trusted workers, **not a sandbox**. It does not restrict
 filesystem or network access, enforce worker memory, total scratch usage or
@@ -187,22 +192,50 @@ RevCity coverage is limited to the verified native arm64 macOS configuration:
 provision the CPython 3.11 venv in `nix develop .#revcity`, with its interpreter
 symlink resolving into the Nix store and a user-maintained GC root. The private
 runtime holds only dedicated worker files and the venv, never the wheelhouse.
-Pin the external `revcity.sb` alongside the launcher from the same revision;
-model-backed checks require a separate installation pin (see the
-[provisioning procedure](../../adapters/revcity/README.md#record-and-verify-a-runtime-pin)),
-and the launcher verifies the profile's
-SHA-256 before passing those contents to Seatbelt.
+Provision the Bash launcher, Seatbelt profile, worker and native
+`inkroute-guard` together from the same revision (see the
+[build and pin procedure](../../adapters/revcity/README.md#provision-outside-the-checkout)).
+For model-backed checks, `runtime_pin.py` includes the native guard as a
+regular executable in the trusted initial digest, not by source comparison.
 
-The launcher fails closed without the required Seatbelt profile and scratch.
-It uses scratch for cwd, `HOME` and `TMPDIR`. The profile denies network and
-fork, limits reads to the runtime, interpreter and selected system/library
-paths, and allows scratch writes but not executable mappings there. The
-launcher caps CPU time at 85 seconds, core dumps at zero, open descriptors at
-128 and individual files at 32 MiB; none of these caps worker memory or total
-scratch usage. The [RevCity canaries](../../adapters/revcity/README.md#synthetic-checks)
-check selected denials and limits. Local synthetic smoke tests use identical
-pixels for both engines; a nonempty candidate is not an accuracy result or
-research approval.
+The launcher verifies the profile hash and `exec`s the guard with the source
+checkpoint and fixed `/usr/bin/sandbox-exec` invocation, with no unrestricted
+fallback. The guard requires `INKROUTE_HOST_PID` to identify its actual direct
+parent (PID greater than 1) and the canonical mode-0700 private scratch to match
+cwd. It takes a nonblocking exclusive lock on the regular source checkpoint
+(opened without following a final symlink) until exit, allowing one cooperating
+attempt per source inode. Lock contention or an invalid PID yields unavailable.
+It stages one new mode-0400 `revcity_july_2025.mlmodel` at the scratch root,
+accepting 1–16,156,526 bytes; the worker checks the exact size and digest before
+importing Kraken. The child inherits stdio, environment and process group. The launcher
+uses scratch for cwd, `HOME` and `TMPDIR`; imports and inference work with
+read-only access. Seatbelt denies all writes including scratch, executable
+mappings from scratch, network and fork, and limits reads to scratch, the
+runtime, interpreter and selected system/library paths.
+
+The guard enforces its own monotonic 90-second wall deadline including staging,
+separate from the host timeout and cancellation. It checks its direct child's
+RSS against 1280 MiB about every 20 ms and checks Darwin `wait4` peak RSS after
+exit. Guard RSS rejection is exit 5 (`failed`); sampling and post-exit accounting
+are not a hard RAM guarantee or a process-tree budget. Inherited launcher limits
+are per-process: 85 CPU seconds, zero core dumps, 128 descriptors and 32 MiB per
+file. There is no total scratch or host-wide resource quota. The reviewed-page
+host separately allows one RevCity attempt per host process and caps padded
+aspect ratio at 16:1; the guard lock does not cover different checkpoint inodes.
+
+The guard monitors the actual parent and child, signals only its own unreaped
+child when supervision requires it, reaps it and unlinks the staged file. On
+observed parent death (including a zombie parent) it also attempts to remove
+only the empty validated scratch directory; otherwise scratch removal is the
+host's job. A live Rust host kills the process group on timeout or cancellation.
+If the guard itself is killed, it cannot clean up, though a surviving host can
+attempt group cleanup; orphaned zombies are reaped by the system. If both are
+lost, the system stops, or cleanup fails, scratch may remain. There is no sweep
+or automatic recovery of leftovers. See the
+[RevCity recovery notes](../../adapters/revcity/README.md#runtime-boundary).
+`test_guard.py` and `test_confinement.py` are required macOS CI checks with
+synthetic stand-ins; the local dual-engine smoke test uses identical synthetic
+pixels. A nonempty candidate is not an accuracy result or research approval.
 
 ## Proposed execution boundary (not part of v1 planning)
 

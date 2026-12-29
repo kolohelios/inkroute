@@ -28,6 +28,11 @@ class RuntimePinTests(unittest.TestCase):
             (checkout / name).write_bytes(b"synthetic checkout asset\n")
             (self.root / name).write_bytes((checkout / name).read_bytes())
         (self.root / pin.MATCH[0]).chmod(0o700)
+        self.guard = self.root / pin.GUARD
+        # Thin little-endian arm64 MH_EXECUTE header, followed by mock bytes.
+        self.guard.write_bytes(bytes.fromhex("cffaedfe 0c000001 00000000 02000000")
+                               + bytes(16) + b"mock guard")
+        self.guard.chmod(0o700)
         self.model = self.root / pin.MODEL
         self.model.write_bytes(b"synthetic model")
         (self.root / "venv/bin").mkdir(parents=True)
@@ -91,7 +96,7 @@ class RuntimePinTests(unittest.TestCase):
         differs()
 
     def test_required_assets(self):
-        for name in (*pin.MATCH, pin.MODEL, "venv/pyvenv.cfg", *pin.LINKS):
+        for name in (*pin.MATCH, pin.GUARD, pin.MODEL, "venv/pyvenv.cfg", *pin.LINKS):
             with self.subTest(name=name):
                 path = self.root / name
                 missing = self.root.parent / "missing"
@@ -105,6 +110,36 @@ class RuntimePinTests(unittest.TestCase):
                 path.write_bytes(b"!" + original[1:])
                 self.assert_refused()
                 path.write_bytes(original)
+
+    def test_guard_validation_and_pin(self):
+        code, output, _ = self.cli("inspect", self.root)
+        self.assertEqual(code, 0)
+        expected = output.strip()
+        original = self.guard.read_bytes()
+        self.guard.write_bytes(original[:-1] + b"!")
+        self.assertEqual(self.cli("verify", self.root, expected), (3, "", ""))
+        code, changed, _ = self.cli("inspect", self.root)
+        self.assertEqual(code, 0)
+        self.assertNotEqual(changed, output)
+
+        for unsafe in (0o600, 0o720, 0o702):
+            with self.subTest(mode=oct(unsafe)):
+                self.guard.chmod(unsafe)
+                self.assert_refused()
+        self.guard.chmod(0o700)
+        for malformed in (b"#!xx" + original[4:],
+                          original[:4] + b"\x07" + original[5:],  # not arm64
+                          original[:12] + b"\x06" + original[13:],  # not MH_EXECUTE
+                          original[:31]):
+            with self.subTest(header=malformed):
+                self.guard.write_bytes(malformed)
+                self.assert_refused()
+        self.guard.write_bytes(original)
+        with patch.object(pin, "MAX_GUARD", len(original) - 1):
+            self.assert_refused()
+        self.guard.unlink()
+        self.guard.symlink_to(self.root / pin.MATCH[0])
+        self.assert_refused()
 
     def test_dedicated_safe_tree(self):
         extra = self.root / ".extra"

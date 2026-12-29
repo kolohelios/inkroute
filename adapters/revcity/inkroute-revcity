@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install beside the private venv, worker, lock and separately obtained weights.
+# Install beside the guard, private venv, worker, lock and separately obtained weights.
 exec 2>/dev/null
 set -eu -o pipefail
 umask 077
@@ -8,7 +8,9 @@ case $0 in /*) ;; *) exit 3 ;; esac
 root=$(/bin/realpath "${0%/*}") || exit 3
 python=$root/venv/bin/python
 profile=$root/revcity.sb
+guard=$root/inkroute-guard
 [ "$root" != / ] && [ -x /usr/bin/sandbox-exec ] &&
+    [ -f "$guard" ] && [ -x "$guard" ] && [ ! -L "$guard" ] &&
     [ -x "$python" ] && [ -f "$root/venv/pyvenv.cfg" ] &&
     [ -f "$profile" ] && [ -r "$profile" ] && [ ! -L "$profile" ] &&
     [ -f "$root/worker.py" ] && [ -r "$root/worker.py" ] || exit 3
@@ -18,7 +20,7 @@ profile=$root/revcity.sb
 profile_source=
 if IFS= read -r -d '' profile_source < "$profile"; then exit 3; fi
 profile_digest=$(printf '%s' "$profile_source" | /usr/bin/shasum -a 256) || exit 3
-[ "${profile_digest%% *}" = 502346b9f28e14484bb9ee903965df3ce7a4a803da70a09e9c7571c72a1fbc40 ] || exit 3
+[ "${profile_digest%% *}" = 18a4ed8df4fdd4ed205a743e29c09e7d677f867ed04055604b0936f053251756 ] || exit 3
 
 # Run through the venv link, but authorize only the resolved Nix executable.
 interp=$(/bin/realpath "$python") || exit 3
@@ -48,7 +50,7 @@ export HOME="$scratch" TMPDIR="$scratch"
 # Apple's /bin/bash uses KiB for -f: 32 MiB, enough for the verified checkpoint.
 ulimit -SH -t 85 && ulimit -SH -c 0 && ulimit -SH -n 128 &&
     ulimit -SH -f 32768 || exit 3
-exec /usr/bin/sandbox-exec -p "$profile_source" \
+exec "$guard" "$root/revcity_july_2025.mlmodel" /usr/bin/sandbox-exec -p "$profile_source" \
     -D "RUNTIME=$root" -D "SCRATCH=$scratch" \
     -D "PYTHON=$interp" -D "PYTHON_ROOT=${interp%/bin/python3.11}" \
     "$python" -IB "$root/worker.py" "$@"

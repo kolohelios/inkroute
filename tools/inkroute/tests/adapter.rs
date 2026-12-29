@@ -14,6 +14,16 @@ fn worker() {
     assert_eq!(env::args().count(), 2);
     assert!(env::var_os("INKROUTE_TEST_SECRET").is_none());
     assert!(env::var_os("TMPDIR").is_none());
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        env::var("INKROUTE_HOST_PID").unwrap(),
+        rustix::process::getppid()
+            .unwrap()
+            .as_raw_nonzero()
+            .to_string()
+    );
+    #[cfg(not(target_os = "macos"))]
+    assert!(env::var_os("INKROUTE_HOST_PID").is_none());
     assert_eq!(env::current_dir().unwrap(), Path::new("/"));
     #[cfg(not(target_os = "macos"))]
     assert!(env::var_os("INKROUTE_SCRATCH").is_none());
@@ -57,6 +67,11 @@ fn worker() {
         3 => process::exit(3),
         4 => process::exit(4),
         5 => process::exit(1),
+        14 => {
+            // A post-exit memory check can fail after a complete worker reply.
+            println!(r#"{{"version":1,"text":"must not escape"}}"#);
+            process::exit(5);
+        }
         6 => println!(r#"[1,"x"]"#),
         7 => println!(r#"{{"version":2,"text":"x"}}"#),
         8 => println!(r#"{{"version":1,"text":"x","extra":1}}"#),
@@ -221,6 +236,7 @@ fn main() {
     }
     env::set_var("INKROUTE_TEST_SECRET", "synthetic");
     env::set_var("INKROUTE_SCRATCH", "not-inherited");
+    env::set_var("INKROUTE_HOST_PID", "not-inherited");
     assert_eq!(
         pixel_bounds([101, 97], [100, 200, 9800, 9600]),
         Some([2, 2, 97, 93])
@@ -251,6 +267,7 @@ fn main() {
     assert_eq!(run(3, LIMIT), Err(Failure::Unavailable));
     assert_eq!(run(4, LIMIT), Err(Failure::Truncated));
     assert_eq!(run(5, LIMIT), Err(Failure::Failed));
+    assert_eq!(run(14, LIMIT), Err(Failure::Failed));
     let short = Duration::from_millis(250);
     assert_eq!(run(9, short), Err(Failure::Timeout));
     let pixels = vec![0; 2048 * 2048];

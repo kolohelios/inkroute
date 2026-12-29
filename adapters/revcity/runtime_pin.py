@@ -16,12 +16,13 @@ import sys
 
 CHECKOUT = os.path.dirname(os.path.realpath(__file__))
 MATCH = ("inkroute-revcity", "revcity.sb", "macos-arm64.txt", "worker.py")
+GUARD = "inkroute-guard"
 MODEL = "revcity_july_2025.mlmodel"
 MODEL_PIN = (16_156_526, "b8553455110cc5b4ed871655ea3f1637030423c2a2b7c4c001b3b37a00c72f4b")
 LINKS = ("venv/bin/python", "venv/bin/python3", "venv/bin/python3.11")
-TOP = {*MATCH, MODEL, "venv"}
+TOP = {*MATCH, GUARD, MODEL, "venv"}
 REQUIRED = {
-    **dict.fromkeys((*MATCH, MODEL, "venv/pyvenv.cfg"), b"F"),
+    **dict.fromkeys((*MATCH, GUARD, MODEL, "venv/pyvenv.cfg"), b"F"),
     **dict.fromkeys(("venv", "venv/bin"), b"D"),
     **dict.fromkeys(LINKS, b"L"),
 }
@@ -29,6 +30,8 @@ NIX_STORE = "/nix/store"
 NIX_UID = 0
 # Little-endian Mach-O 64-bit, ARM64 (all subtypes = generic), MH_EXECUTE.
 ARM64_EXEC = bytes.fromhex("cffaedfe 0c000001 00000000 02000000")
+MACH_HEADER_64_SIZE = 32
+MAX_GUARD = 16 << 20
 MAX_ENTRIES = 200_000
 MAX_DEPTH = 40
 MAX_FILE = 2 << 30
@@ -153,13 +156,18 @@ def inspect(root):
         else:
             require(stat.S_ISREG(mode) and required.pop(path, b"F") == b"F"
                     and info.st_nlink == 1)
-            require(path != MATCH[0] or mode & stat.S_IXUSR)
+            require(path not in (MATCH[0], GUARD) or mode & stat.S_IXUSR)
             size += info.st_size
             require(size <= MAX_BYTES)
-            match = expected.get(path)
-            require(match is None or info.st_size == match[0])
-            pin = file_pin(name, parent, info, MAX_FILE)
-            require(match is None or match == pin)
+            if path == GUARD:
+                # Locally built: validate the format and pin the installed bytes.
+                require(info.st_size >= MACH_HEADER_64_SIZE)
+                pin = file_pin(name, parent, info, MAX_GUARD, ARM64_EXEC)
+            else:
+                match = expected.get(path)
+                require(match is None or info.st_size == match[0])
+                pin = file_pin(name, parent, info, MAX_FILE)
+                require(match is None or match == pin)
             record(b"F", path, mode, pin[1].encode("ascii"))
 
     root_info = stat_at(root)

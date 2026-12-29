@@ -62,6 +62,12 @@ jobs:
           nix build --no-update-lock-file --print-build-logs --out-link result-recognition .#recognition
           test ! -e ./result/bin/inkroute-recognize
           test -x ./result-recognition/bin/inkroute-recognize
+      - name: Check RevCity host death, admission and resource thresholds
+        if: runner.os == 'macOS'
+        run: |
+          nix develop --no-update-lock-file .#revcity --command env \
+            INKROUTE_RECOGNIZE_TEST_BIN="$PWD/result-recognition/bin/inkroute-recognize" \
+            python3.11 -IB adapters/revcity/test_guard.py
       - name: Run the recognition contract suite against the opt-in package
         run: |
           nix develop --no-update-lock-file . --command env \
