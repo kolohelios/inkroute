@@ -279,16 +279,15 @@ static int run_inner(char **argv, pid_t outer, pid_t host, uint64_t start)
 cleanup:
     if (staged && unlinkat(dir, MODEL, 0) != 0)
         rc = FAILURE;
-    switch (parent_chain_status(outer, host)) {
+    enum parent_state state = parent_chain_status(outer, host);
+    switch (state) {
     case PARENT_LOST:
-        // rmdir never removes contents; the live host normally owns this cleanup.
+    case PARENT_ERROR:
+        // Lookup can fail before reparenting is visible. rmdir never removes contents.
         if (private_cwd(dir, cwd))
             (void)rmdir(cwd);
-        if (rc == 0)
+        if (state == PARENT_ERROR || rc == 0)
             rc = FAILURE;
-        break;
-    case PARENT_ERROR:
-        rc = FAILURE;
         break;
     case PARENT_ALIVE:
         if (rc == 0 && !within_wall(start))
