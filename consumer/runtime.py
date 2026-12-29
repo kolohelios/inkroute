@@ -53,11 +53,13 @@ def _host_file(path, runtime):
     return current.is_file()
 
 
-def verify_revcity(worker, pin):
+def verify_revcity(worker, pin, *, permit=None):
     """Check a canonical launcher with the trusted host Python and checkout verifier."""
     if type(pin) is not str or not re.fullmatch(r"[0-9a-fA-F]{64}", pin):
         return False
     try:
+        if permit is not None and permit.revoked():
+            return False
         worker = os.fspath(worker)
         if (not _absolute_normal(worker) or os.path.basename(worker) != "inkroute-revcity"
                 or os.path.realpath(worker, strict=True) != worker or not os.path.isfile(worker)):
@@ -67,8 +69,12 @@ def verify_revcity(worker, pin):
         if (not _host_file(executable, runtime) or not _host_file(_VERIFIER, runtime)
                 or os.path.realpath(_VERIFIER, strict=True) != _VERIFIER):
             return False
+        options = {} if permit is None else {"permit": permit}
+        if permit is not None and permit.revoked():
+            return False
         output = host.invoke([executable, "-IB", _VERIFIER, "verify", runtime, pin.lower()],
-                             b"", 0, timeout=30)
-        return type(output) is bytes and output == b""
+                             b"", 0, timeout=30, **options)
+        return (type(output) is bytes and output == b""
+                and (permit is None or not permit.revoked()))
     except (OSError, TypeError, ValueError, subprocess.TimeoutExpired):
         return False

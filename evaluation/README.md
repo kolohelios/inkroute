@@ -19,8 +19,10 @@ Pillow is not part of the CLI package.
    that one manual box and supplies labels. This is **not** automatic recovery.
 3. Pass the reviewed regions and raw page pixels to the experimental
    [`run_page` reference host](../consumer/README.md#experimental-reviewed-page-host).
-   It replans using the **detected** rectangles for the first three lines and
-   the manual box for the fourth. It crops before adding white padding, never
+   The driver simulates consent by creating a host-local, one-shot `PagePermit`
+   for the exact reviewed fixture. This is a host signal, not human consent or
+   approval for real material. The host replans using the **detected** rectangles
+   for the first three lines and the manual box for the fourth. It crops before adding white padding, never
    sending the full page or adjoining pixels to a worker. The layout driver
    does no OCR; the host uses the
    [opt-in `.#recognition` package](../tools/inkroute/RECOGNITION.md) with pinned
@@ -45,6 +47,15 @@ Pillow is not part of the CLI package.
    Both workers must return text for the identical script crop, and at least
    one must be within two edits of the fixture name. Both candidates remain
    visible; the test does not select a transcription.
+
+For revocation cases use the [portable host tests](../consumer/README.md#experimental-reviewed-page-host),
+not this smoke run. The host caller owns revocation before dispatch or during
+active work. Observed revocation withholds the whole report; OCR revocation
+or a host deadline uses [stdout disconnect](../tools/inkroute/RECOGNITION.md)
+with a sole host reader for cooperative cancellation, not atomic publication.
+It cannot recall bytes already delivered or guarantee termination after a hard
+kill. A caller must still recheck consent and review state before display or
+separately approved persistence.
 
 ## Inspect the review report
 

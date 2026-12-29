@@ -117,19 +117,22 @@ Use a trusted host Python (3.11+ on Linux or macOS) outside the measured
 runtime. Run the portable checks without a model:
 
 ```sh
-nix develop .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime
+nix develop --offline --no-update-lock-file .#revcity --command \
+  python3.11 -B -m unittest consumer.test_permit consumer.test_document consumer.test_runtime
 ```
 
-- Off by default. Only `enabled=True` allows execution. The host snapshots
-  the inputs and uses `host.preview` to validate the plan, stripping `origin`
-  from its request. Disabled or invalid input or a stale or rejected plan
-  returns `None`. The host rechecks the reviewed regions (including origins)
-  and worker path mapping after planning, before each attempt and before
-  returning. An observed change, including removal of a worker pin, stops
-  further attempts and returns `None`, even if a worker already ran. Limits
-  are 512 regions, 32 worker attempts and 4,194,304 pixels per page or padded
-  crop. A proposed OCR crop that collapses after inward rounding or exceeds
-  the padded limit refuses the page before the planner is called.
+- Off by default. `run_page` requires both `enabled=True` and a matching,
+  unrevoked [`PagePermit`](permit.py), claimed once before even probing the
+  planner. The permit binds the page number, dimensions, pixel digest, ordered
+  regions (including origins), normalized absolute worker path strings,
+  planner and recognizer paths, and the supplied RevCity pin, if any. Neither
+  the permit nor caller identity goes on the wire; the host also strips
+  `origin` from the planner request. Disabled or invalid input, a missing,
+  mismatched, revoked or already claimed permit, or a stale or rejected plan
+  returns `None`. Limits are 512 regions, 32 worker attempts and 4,194,304
+  pixels per page or padded crop. A proposed OCR crop that collapses after
+  inward rounding or exceeds the padded limit refuses the page before the
+  planner is called.
 - Only validated `recognize` and `compare` steps run OCR, sequentially. Each
   uses inward-rounded, half-open pixel bounds and adds a 12-pixel white border
   after cropping. Both comparison attempts get the same padded bytes. Missing
@@ -167,11 +170,12 @@ nix develop .#revcity --command python3.11 -B -m unittest consumer.test_document
   other callers of the CLI.
 - Each dispatched RevCity attempt requires successful full runtime verification
   immediately before and after recognition, even if the attempt returns no
-  text. The verifier runs the trusted checkout's `adapters/revcity/runtime_pin.py`
-  with the host Python, not the runtime's interpreter. Each pass can take up
-  to 30 seconds, so a dispatched attempt can spend up to 60 seconds verifying
-  in addition to recognition and repeated launcher hashing. These are per-call
-  limits, not a page deadline; runtime verification is not cached across attempts.
+  text, unless revocation cancels the page. The verifier runs the trusted
+  checkout's `adapters/revcity/runtime_pin.py` with the host Python, not the
+  runtime's interpreter. Each pass can take up to 30 seconds, so a dispatched
+  attempt can spend up to 60 seconds verifying in addition to recognition and
+  repeated launcher hashing. These are per-call limits, not a page deadline;
+  runtime verification is not cached across attempts.
 - The review-only report records the physical page and dimensions, SHA-256 of
   the raw pixels, ordered steps with region origins, and crop bounds, padding
   and SHA-256 of the exact padded bytes for execution steps. Ordered attempts
@@ -184,21 +188,52 @@ nix develop .#revcity --command python3.11 -B -m unittest consumer.test_document
   when the report is presented. No pinned paths are included,
   and the helper does not persist results or fetch anything.
 
-The recognizer is spawned directly by `host.invoke` via `subprocess.Popen`,
-without a shell or wrapper. Each recognition call passes `--parent-pid` with
-this Python process's PID so the CLI can detect host death and trigger
-cancellation. Opt in only with a matching recognizer binary that supports
-this flag and remains a direct child. An older binary that rejects the flag
-fails the attempt; the host does not retry without it. The planner is unchanged.
+### Grant and revoke on the host
 
-Process output and deadlines are bounded, but parent-death cancellation is
-not a sandbox or a guarantee of descendant cleanup. Runtime verification is a
-measured integrity check, not full anti-replacement protection: it is not an
-atomic filesystem snapshot, does not cover the whole Nix closure or OS, and
-cannot detect a replacement reverted between checks. Neither the pin nor the
-review snapshot constitutes live consent or UI cancellation. The caller must
-keep the checkout, runtime, pin record, path ancestors and host tooling trusted
-and stable and manage process containment and source or UI state.
-Keep this helper on synthetic material. See the
-[smoke test](../evaluation/README.md#inspect-the-review-report) for inspecting
-the JSON report and the platform-specific worker paths.
+A permit is a host-local signal, not evidence of human consent. The caller
+checks consent and review state before granting and dispatching, and owns
+revocation on withdrawal, cancel, edits or navigation. For example, with a
+host-owned thread executor:
+
+```python
+from consumer.document import run_page
+from consumer.permit import PagePermit
+
+# After explicit consent and review of this synthetic page:
+reviewed = dict(page=page, width=width, height=height, pixels=pixels,
+                regions=regions, workers=workers, planner=planner,
+                recognizer=recognizer, revcity_pin=revcity_pin)
+permit = PagePermit(**reviewed)
+# Host hook: register before dispatch; may fire while the job is queued or active.
+on_cancel_or_invalidate(permit.revoke)  # Thread-safe, irreversible, idempotent.
+future = executor.submit(run_page, **reviewed, enabled=True, permit=permit)
+```
+
+`run_page` rechecks the permit, reviewed regions and worker mapping during
+execution and before return. Revocation gates new launches and stdin writes,
+cancels active planning, verification or recognition, skips any remaining
+work (including RevCity post-verification), and discards the whole report
+when observed. There is no retry; a new run needs a fresh grant. Revocation
+serializes with process creation and each nonblocking input write, so a stalled
+spawn can delay `revoke()`. Run these operations off the UI thread. Cancellation
+is cooperative, not atomic with publication or a way to recall bytes already
+delivered. Even a completed future can be stale. Recheck consent, permit and
+current source/review state before showing results and again before any
+separately approved persistence.
+
+The host must have PID greater than 1. It spawns the recognizer directly with
+`--parent-pid` and
+[`--cancel-on-disconnect`](../tools/inkroute/RECOGNITION.md). On revocation or
+host deadline, it closes its sole stdout reader and stdin and gives the CLI
+up to two seconds for worker-group and scratch cleanup before killing its own
+CLI group if still running. Do not duplicate or pass on the stdout reader.
+An older binary that rejects the flags fails the attempt without fallback.
+The planner is unchanged. A hard kill can bypass cleanup; this is neither a
+sandbox nor a guarantee that descendants stop. The caller owns containment.
+Runtime verification is not an atomic filesystem snapshot: it does not cover
+the whole Nix closure or OS or detect changes reverted between checks. Keep the
+checkout, runtime, pin, path ancestors and host tooling trusted and stable.
+
+Synthetic only; no new approval for real, private or research material. See
+[the smoke test](../evaluation/README.md#inspect-the-review-report) for the
+JSON report and platform-specific worker paths.
