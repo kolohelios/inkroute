@@ -43,6 +43,17 @@ nonzero exit, including write failure, which may leave partial output.
 
 The host manages consent, the trusted worker path, source mapping, separate
 storage of results, and approval. Set the host deadline longer than the
-worker timeout. Hard termination of the CLI can bypass child cleanup, so the
-host must provide containment. This is not a sandbox or ready for private
-material.
+worker timeout. A live CLI kills the worker process group on timeout or
+cancellation; hard termination bypasses Rust cleanup. The optional RevCity
+launcher execs `inkroute-guard-v2`, whose outer guard exits on CLI loss. If the
+inner reaper survives CLI or outer-guard death, it can kill and reap its own
+sandbox child, unlink the staged checkpoint and attempt identity-checked,
+empty-only scratch removal. This does not cover loss of the inner as well or
+of the whole process group; there is no sweep.
+
+Rebuild the guard from trusted source, freshly provision the matching runtime
+and record a fresh pin for model-backed checks; see the
+[RevCity instructions](../../adapters/revcity/README.md#provision-outside-the-checkout).
+The CLI transport is not a sandbox, and guard RSS checks are not a hard memory
+boundary. Recognition remains synthetic-only, not approved for private or
+research material.

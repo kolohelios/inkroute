@@ -101,7 +101,7 @@ def compile_guard(adapter, runtime):
     # Use Apple's toolchain and SDK, not Nix's compiler wrappers or flags.
     subprocess.run(
         ["/usr/bin/xcrun", "--sdk", "macosx", "clang", "-std=c11", "-Wall", "-Wextra",
-         "-Werror", "-O2", str(adapter / "guard.c"), "-o", str(runtime / "inkroute-guard")],
+         "-Werror", "-O2", str(adapter / "guard.c"), "-o", str(runtime / "inkroute-guard-v2")],
         cwd=runtime,
         env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(runtime.parent),
              "TMPDIR": str(runtime.parent)},

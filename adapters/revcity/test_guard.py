@@ -8,6 +8,7 @@ from pathlib import Path
 import select
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -16,6 +17,7 @@ import time
 MODEL = "revcity_july_2025.mlmodel"
 CHECKPOINT = b"synthetic guard checkpoint\n"
 READY = b"ready\n"
+STAGING = b"stage\n"
 DEADLINE = 8
 
 WORKER = f'''\
@@ -81,27 +83,69 @@ int mask_sampled_rss(int pid, int flavor, uint64_t arg, void *buf, int size)
 }
 '''
 
+# Pause the first checkpoint read after the stage file has been created.
+PAUSE_STAGING = r'''
+#undef read
+#include <errno.h>
+#include <poll.h>
+#include <unistd.h>
+
+ssize_t pause_staging(int fd, void *buf, size_t size)
+{
+    static int paused;
+    if (!paused) {
+        paused = 1;
+        struct pollfd input = {.fd = STDIN_FILENO, .events = POLLIN};
+        char command;
+        if (write(STDOUT_FILENO, "stage\n", 6) != 6 || poll(&input, 1, 20000) != 1 ||
+            read(STDIN_FILENO, &command, 1) != 1 || command != 'G') {
+            errno = EIO;
+            return -1;
+        }
+    }
+    return read(fd, buf, size);
+}
+'''
+
 PARENT = '''\
 import os
+import select
+import signal
 import subprocess
 import sys
 
+control = int(sys.argv[1])
 env = dict(os.environ, INKROUTE_HOST_PID=str(os.getpid()))
-sys.exit(subprocess.call(sys.argv[1:], cwd="/", env=env))
+signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+child = subprocess.Popen(sys.argv[2:], cwd="/", env=env, close_fds=True)
+if control < 0:
+    sys.exit(child.wait())
+# Either handshake proves the launcher has execed the guard.
+command = os.read(control, 1) if select.select([control], [], [], 20)[0] else b""
+if command not in (b"K", b"S") or child.poll() is not None:
+    sys.exit(42)
+# Signal only our unreaped direct child, never the process group.
+os.kill(child.pid, signal.SIGKILL)
+# No wait between signals during inference. During staging, confirm outer
+# death before the harness lets the paused checkpoint read proceed.
+if command == b"S" and child.wait(timeout=5) != -signal.SIGKILL:
+    sys.exit(42)
+os.kill(os.getpid(), signal.SIGKILL)
 '''
 
 
 @contextmanager
-def launch(runtime, scratch, *, via_parent=False):
+def launch(runtime, scratch, *, via_parent=False, control_fd=-1):
     scratch.mkdir(mode=0o700)
     args = [str(runtime / "inkroute-revcity"), "--inkroute-worker-v1"]
     env = {"INKROUTE_SCRATCH": str(scratch)}
-    if via_parent:
-        args = [sys.executable, "-IB", "-c", PARENT, *args]
+    if via_parent or control_fd >= 0:
+        args = [sys.executable, "-IB", "-c", PARENT, str(control_fd), *args]
     else:
         env["INKROUTE_HOST_PID"] = str(os.getpid())
     proc = subprocess.Popen(args, cwd="/", env=env, stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE)
+                            stdout=subprocess.PIPE,
+                            pass_fds=(control_fd,) if control_fd >= 0 else ())
     try:
         yield proc
     finally:
@@ -167,6 +211,38 @@ def check_parent_death(runtime, scratch):
         while scratch.exists() and remaining(deadline):
             time.sleep(min(0.02, remaining(deadline)))
         assert not scratch.exists(), "guard left scratch after parent death"
+
+
+def check_dual_death(runtime, scratch, *, staging=False):
+    listener, trigger = socket.socketpair()
+    stage = scratch / MODEL
+    with listener, trigger, launch(runtime, scratch, control_fd=listener.fileno()) as parent:
+        listener.close()
+        expect_output(parent, STAGING if staging else READY, time.monotonic() + DEADLINE)
+        assert stage.read_bytes() == (b"" if staging else CHECKPOINT)
+        assert model_locked(runtime), "guard did not hold checkpoint lock at handshake"
+        assert not select.select([parent.stdout], [], [], 0)[0], "guard did not stay busy"
+
+        deadline = time.monotonic() + DEADLINE
+        trigger.sendall(b"S" if staging else b"K")
+        expect_exit(parent, -signal.SIGKILL, deadline)
+        if staging:
+            # The paused inner must still hold the source lease even though
+            # both its outer parent and the requesting host have died.
+            assert model_locked(runtime), "checkpoint lock lost before recovery"
+            parent.stdin.write(b"G")
+            parent.stdin.flush()
+        # Keep stdin open: the only acceptable output after the handshake is EOF.
+        expect_output(parent, b"", deadline)
+        while remaining(deadline):
+            if not scratch.exists() and not model_locked(runtime):
+                break
+            time.sleep(min(0.02, remaining(deadline)))
+        else:
+            raise AssertionError("reaper left scratch/stage or checkpoint lock after dual death")
+        assert not stage.exists(), "reaper left staged checkpoint after dual death"
+    if not staging:
+        check_completion(runtime, scratch, 0)
 
 
 def check_completion(runtime, scratch, expected, *, command=b""):
@@ -288,12 +364,19 @@ def main():
                  "-o", str(output)],
                 cwd=root, env=env, check=True, timeout=30,
             )
-            output.replace(runtime / "inkroute-guard")
+            output.replace(runtime / "inkroute-guard-v2")
 
         build()
         check_lock(runtime, root)
         check_parent_death(runtime, root / "orphaned")
+        check_dual_death(runtime, root / "dual-loss")
         check_completion(runtime, root / "child-exit-5", 1, command=b"5")
+
+        gate = root / "pause_staging.c"
+        gate.write_text(PAUSE_STAGING, encoding="utf-8")
+        build("-Dread=pause_staging", str(gate))
+        check_dual_death(runtime, root / "staging-loss", staging=True)
+
         low_rss = "-DRSS_LIMIT_BYTES=1048576"
         build(low_rss)
         check_limit(runtime, root / "rss", 5)

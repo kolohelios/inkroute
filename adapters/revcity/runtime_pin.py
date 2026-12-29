@@ -16,7 +16,7 @@ import sys
 
 CHECKOUT = os.path.dirname(os.path.realpath(__file__))
 MATCH = ("inkroute-revcity", "revcity.sb", "macos-arm64.txt", "worker.py")
-GUARD = "inkroute-guard"
+GUARD = "inkroute-guard-v2"
 MODEL = "revcity_july_2025.mlmodel"
 MODEL_PIN = (16_156_526, "b8553455110cc5b4ed871655ea3f1637030423c2a2b7c4c001b3b37a00c72f4b")
 LINKS = ("venv/bin/python", "venv/bin/python3", "venv/bin/python3.11")
