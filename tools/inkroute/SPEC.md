@@ -56,6 +56,44 @@ exit 1 indicates a transport failure. Errors are fixed codes on standard error w
 input excerpts. Never use a partial response from standard output. `--help` and `--version`
 require no input. No per-document logs, network calls or telemetry.
 
+## Experimental segmentation (Rust library only)
+
+`Crop::segment(page_dimensions, bbox, layout, manual)` proposes geometry for
+review after a `segment` step. It never calls a worker, guesses a text kind,
+changes the plan or treats coverage as approval. The host supplies a tightly
+packed, unscaled grayscale crop of the inward-rounded planner rectangle on the
+upright page. The host must verify the source and position; dimensions alone
+cannot prove provenance. The crop limit is 4,194,304 pixels.
+
+All manual boxes, proposed lines, cells and gaps are `[left, top, width, height]`
+in **original pixels**, with right and bottom excluded. Invalid scope, a size
+mismatch, or any empty, overflowing or out-of-scope manual box rejects the
+request. At most 512 manual boxes are accepted.
+
+- `Mixed` assumes one horizontal-text column. Pixels below 128 count as ink.
+  Consecutive rows containing ink form one tight box, ordered top to bottom.
+- `RuledTable` needs full-span dark outer borders and at least one full-span
+  internal divider. Group adjacent rule pixels, then scan each cell separately
+  in row-major order, top to bottom inside each cell. Keep empty cells and
+  associate every proposed line with its zero-based cell index.
+- `manual()` preserves caller order, duplicates and overlaps. IDs and labels
+  remain with the caller. A positive-area intersection suppresses the entire
+  automatic line, not just the overlapping part. `suppressed` counts those
+  lines. No combined reading order is inferred for manual and automatic boxes.
+- `uncovered()` yields disjoint rectangles outside the union of manual boxes
+  and line proposals, including rules, margins and possible missed content.
+  It does not classify pixels as blank. A cell by itself supplies no coverage.
+- `UnresolvedGrid` means no usable grid. `Unsplit` means the line detector
+  proposed the entire parent. `LimitReached` means more than 512 cells or more
+  than 512 manual boxes plus detected bands (including suppressed ones). All
+  three discard automatic results, retain manual boxes and expose the gaps.
+  `Scanned` can still have zero proposals or missed text.
+
+This is a synthetic baseline, not a general page detector. Faint strokes,
+noise, adjacent columns, touching lines, broken rules and merged cells can
+cause omissions, splits or merges. Inspect the original, correct the boxes and
+supply explicit labels before any subsequent planning or recognition.
+
 ## Experimental adapter v1 (Rust library only, Linux and macOS)
 
 The planner never invokes this API. After permission and cropping, a host can
@@ -158,8 +196,8 @@ engines; a nonempty candidate is not an accuracy result.
    The portable core builds without Apple frameworks.
 3. **Historical lines.** The optional RevCity worker above has an Apple Silicon
    runtime lock. Additional targets require their own verified wheels and tests.
-4. **Layout and routing evaluation.** Split table cells before assigning lines.
-   Keep manual labels as an override. Compare automatic labels with reviewed
+4. **Layout and routing evaluation.** Evaluate the review-only segmentation
+   baseline above. Compare future automatic labels with reviewed
    labels, and each engine alone against planned and actual outcomes. Report
    missing/split/merged regions, order, names, dates, raw and normalized error,
    review time, latency and memory. Hold out entire hands and volumes. Publish

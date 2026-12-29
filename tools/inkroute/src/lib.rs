@@ -1,7 +1,8 @@
-//! Experimental local adapter boundary. Not invoked by `inkroute plan`.
+//! Experimental local layout and adapter APIs. Not invoked by `inkroute plan`.
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+pub mod layout;
 mod worker;
 
 use std::path::Path;
