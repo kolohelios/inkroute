@@ -1,24 +1,28 @@
 """One synthetic page through the packaged planner, layout API and packaged OCR CLI."""
 
 import argparse
+from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 
 from PIL import Image, ImageOps
 
-from consumer import host
+from consumer import document, host
 from evaluation.metrics import edits, normalize
 
 
-# Simulate a reviewer labeling proposals in page order. These row intervals
-# check layout; they must never be used as the OCR crops.
+# Simulate a reviewer labeling proposals in page order. The row intervals
+# and inset horizontal landmarks check layout; neither defines OCR crops.
 FIELDS = [
-    ("title", "print", "PARISH REGISTER", 30, 145),
-    ("date", "print", "17 April 1842", 146, 260),
-    ("name", "unknown_line", "Nora Vale", 261, 370),
+    ("title", "print", "PARISH REGISTER", (30, 145), (260, 740)),
+    ("date", "print", "17 April 1842", (146, 260), (365, 635)),
+    ("name", "unknown_line", "Nora Vale", (261, 370), (360, 645)),
 ]
 FAINT = [370, 386, 260, 65]  # Only the missed annotation has a manual box.
+MAX_LAUNCHER_BYTES = 64 * 1024 * 1024
 
 
 def require(condition, message):
@@ -26,16 +30,9 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def plan(cli, workers, regions):
-    request = dict(version=1, page=1, available=list(workers), regions=regions)
-    preview = host.preview(cli, request, enabled=True)
-    require(preview is not None, "planner unavailable or response failed validation")
-    return preview["steps"]
-
-
-def run_image(binary, image, *args):
+def run_layout(binary, image):
     return json.loads(subprocess.check_output(
-        [binary, *map(str, args)], input=image.tobytes(), timeout=100))
+        [binary, str(image.width), str(image.height)], input=image.tobytes(), timeout=100))
 
 
 def region(key, kind, bounds):
@@ -47,15 +44,15 @@ def review(layout):
     require(layout["status"] == "Scanned", "layout was incomplete")
     require(len(layout["lines"]) == len(FIELDS), "unexpected missing, split or extra line")
     regions = []
-    for (key, kind, _, top, bottom), bounds in zip(FIELDS, layout["lines"]):
-        _, y, _, h = bounds
+    for (key, kind, _, (top, bottom), (left, right)), bounds in zip(FIELDS, layout["lines"]):
+        x, y, w, h = bounds
         require(top <= y < y + h <= bottom, f"wrong order or merged line: {key}")
-        regions.append(region(key, kind, bounds))
+        require(x <= left < right <= x + w, f"insufficient horizontal coverage: {key}")
+        regions.append(dict(region(key, kind, bounds), origin="detected"))
     x, y, w, h = FAINT
     require(any(a <= x and b <= y and x + w <= a + c and y + h <= b + d
                 for a, b, c, d in layout["uncovered"]), "missed annotation not exposed")
-    print("Layout: 3 detected; 1 missed (filing note), supplied by simulated reviewer")
-    regions.append(region("filing", "print", FAINT))
+    regions.append(dict(region("filing", "print", FAINT), origin="manual"))
     return regions
 
 
@@ -63,51 +60,99 @@ def digits(text):
     return "".join(ch for ch in text if ch.isdigit())
 
 
-def run(cli, layout_driver, recognizer, workers):
+def launcher_digest(path):
+    digest = sha256()
+    remaining = MAX_LAUNCHER_BYTES
+    with path.open("rb") as launcher:
+        while remaining:
+            chunk = launcher.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                break
+            digest.update(chunk)
+            remaining -= len(chunk)
+        require(remaining or not launcher.read(1), f"launcher exceeds 64 MiB: {path}")
+    return digest.hexdigest()
+
+
+def check_report(report, page, pixels, regions, workers, diagnostics):
+    require(report["version"] == 1 and report["policy"] == "local-lines-v1"
+            and report["review_required"] is True, "expected a v1 review-only report")
+    require((report["page"], report["width"], report["height"], report["page_sha256"])
+            == (1, *page.size, sha256(pixels).hexdigest()), "wrong page provenance")
+    steps = report["steps"]
+    require(len(steps) == len(regions), "wrong number of reviewed steps")
+    expected_calls = []
+    if host.VISION in workers:
+        expected_calls = [("title", host.VISION), ("date", host.VISION)]
+        if host.REVCITY in workers:
+            expected_calls.extend([("name", host.VISION), ("name", host.REVCITY)])
+        expected_calls.append(("filing", host.VISION))
+    calls = [(step["region"]["id"], attempt["engine"])
+             for step in steps for attempt in step["attempts"]]
+    require(calls == expected_calls, "substitution, omission or out-of-order attempts")
+
+    truth = {key: text for key, _, text, _, _ in FIELDS}
+    truth["filing"] = "Filed 1863"
+    worker_hashes = {engine: launcher_digest(path) for engine, path in workers.items()}
+    name_edits = []
+    for reviewed, step in zip(regions, steps):
+        key, kind, bbox = reviewed["id"], reviewed["kind"], reviewed["bbox"]
+        require(step["region"] == dict(id=key, kind=kind, bbox=bbox)
+                and step["origin"] == reviewed["origin"], f"{key}: wrong region provenance")
+        action, required = host.RULES[kind]
+        missing = [engine for engine in required if engine not in workers]
+        expected_route = ("manual", [], missing) if missing else (action, required, [])
+        require((step["action"], step["engines"], step["missing"]) == expected_route,
+                f"{key}: unexpected line route")
+        if missing:
+            print(f"{key}: manual; missing {missing}", file=diagnostics)
+            continue
+        x, y, w, h = [v // s for v, s in zip(bbox, (10, 20, 10, 20))]
+        # Independently confirm the hash of the exact padded crop; don't rerun OCR.
+        crop = ImageOps.expand(page.crop((x, y, x + w, y + h)), 12, fill=255)
+        require((step["pixel_bounds"], step["padding"], step["crop_sha256"])
+                == ([x, y, w, h], 12, sha256(crop.tobytes()).hexdigest()),
+                f"{key}: wrong crop provenance")
+        for attempt in step["attempts"]:
+            engine = attempt["engine"]
+            require(attempt["worker_sha256"] == worker_hashes[engine],
+                    f"{key}/{engine}: wrong worker provenance")
+            require(attempt["status"] == "text", f"{key}/{engine}: {attempt['status']}")
+            actual, expected = normalize(attempt["text"]), normalize(truth[key])
+            distance = edits(expected, actual)
+            print(f"{key} {engine}: {attempt['text']!r} ({distance} normalized edits)",
+                  file=diagnostics)
+            if key == "name":
+                name_edits.append(distance)
+            else:
+                # Real OCR may vary across macOS releases; never tolerate changed digits.
+                require(distance <= 1 and digits(actual) == digits(expected),
+                        f"{key}: incorrect printed content")
+    if name_edits:
+        require(min(name_edits) <= 2, "neither candidate resembles the script name")
+
+
+def run(cli, layout_driver, recognizer, workers, *, json_output=False):
+    diagnostics = sys.stderr if json_output else sys.stdout
     with Image.open(Path(__file__).with_name("register.png")) as page:
         require(page.mode == "L" and page.size == (1000, 500), "unexpected fixture geometry")
-        parent, = plan(cli, workers, [region("page", "mixed", [0, 0, *page.size])])
+        request = dict(version=1, page=1, available=list(workers),
+                       regions=[region("page", "mixed", [0, 0, *page.size])])
+        preview = host.preview(cli, request, enabled=True)
+        require(preview is not None, "planner unavailable or response failed validation")
+        parent, = preview["steps"]
         require(parent["action"] == "segment" and not parent["engines"], "unsafe page route")
-        regions = review(run_image(layout_driver, page, *page.size))
-        steps = plan(cli, workers, regions)
-        truth = {key: text for key, _, text, _, _ in FIELDS}
-        truth["filing"] = "Filed 1863"
-        calls = []
-        name_edits = []
-        for step in steps:
-            key = step["region"]["id"]
-            if step["action"] == "manual":
-                print(f"{key}: manual; missing {step['missing']}")
-                continue
-            require(step["action"] in ("recognize", "compare"), "unexpected line route")
-            x, y, w, h = [v // s for v, s in zip(step["region"]["bbox"], (10, 20, 10, 20))]
-            # Add white pixels, never expand into neighboring text. Comparisons
-            # use the very same image, not engine-specific reference crops.
-            crop = ImageOps.expand(page.crop((x, y, x + w, y + h)), 12, fill=255)
-            for engine in step["engines"]:
-                result = run_image(recognizer, crop, "--worker", workers[engine],
-                                   "--width", crop.width, "--height", crop.height)
-                calls.append((key, engine))
-                require(result["status"] == "text", f"{key}/{engine}: {result['status']}")
-                actual, expected = normalize(result["text"]), normalize(truth[key])
-                distance = edits(expected, actual)
-                print(f"{key} {engine}: {result['text']!r} ({distance} normalized edits)")
-                if key == "name":
-                    name_edits.append(distance)
-                else:
-                    # Real OCR may vary across macOS releases. Check content,
-                    # not just nonempty output; never tolerate changed digits.
-                    require(distance <= 1 and digits(actual) == digits(expected),
-                            f"{key}: incorrect printed content")
-        expected_calls = []
-        if host.VISION in workers:
-            expected_calls = [("title", host.VISION), ("date", host.VISION)]
-            if host.REVCITY in workers:
-                expected_calls.extend([("name", host.VISION), ("name", host.REVCITY)])
-            expected_calls.append(("filing", host.VISION))
-        require(calls == expected_calls, "substitution, omission or partial comparison")
-        if name_edits:
-            require(min(name_edits) <= 2, "neither candidate resembles the script name")
+        regions = review(run_layout(layout_driver, page))
+        print("Layout: 3 detected; 1 missed (filing note), supplied by simulated reviewer",
+              file=diagnostics)
+        pixels = page.tobytes()
+        report = document.run_page(planner=cli, recognizer=recognizer, workers=workers,
+                                   page=1, width=page.width, height=page.height, pixels=pixels,
+                                   regions=regions, enabled=True)
+        require(report is not None, "reviewed page was refused")
+        if json_output:
+            print(json.dumps(report), flush=True)
+        check_report(report, page, pixels, regions, workers, diagnostics)
 
 
 if __name__ == "__main__":
@@ -122,4 +167,5 @@ if __name__ == "__main__":
         parser.error("this comparison requires both Vision and RevCity")
     workers = {name: path.resolve() for name, path in
                [(host.VISION, args.vision), (host.REVCITY, args.revcity)] if path}
-    run(args.cli.resolve(), args.layout_driver.resolve(), args.recognizer.resolve(), workers)
+    run(args.cli.resolve(), args.layout_driver.resolve(), args.recognizer.resolve(), workers,
+        json_output=os.environ.get("INKROUTE_DOCUMENT_JSON") == "1")
