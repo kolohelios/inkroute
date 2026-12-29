@@ -12,6 +12,9 @@ adapter on macOS. Neither is part of the default package.
 nix run . -- plan < tools/inkroute/examples/sections.json
 ```
 
+The experimental Rust library also [proposes lines and ruled table cells](tools/inkroute/SPEC.md#experimental-segmentation-rust-library-only)
+for manual review. It reports uncovered areas and never sends proposals to OCR.
+
 See the [wire contract and roadmap](tools/inkroute/SPEC.md) and the
 [CLI example](tools/inkroute/README.md). Only synthetic inputs belong in this
 repository. No research collection, models or cloud credentials are required.

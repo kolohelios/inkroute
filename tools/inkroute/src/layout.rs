@@ -1,0 +1,248 @@
+//! Review-only projection baseline for upright synthetic crops. No OCR or labeling.
+use crate::{pixel_bounds, Crop};
+use std::ops::Range;
+
+/// Half-open `[left, top, width, height]` in upright original pixels.
+pub type Rect = [u32; 4];
+const LIMIT: usize = 512;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Mixed,
+    RuledTable,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Invalid {
+    Scope,
+    Manual,
+}
+
+/// `Scanned` describes detector execution, not completeness or text presence.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Status {
+    Scanned,
+    UnresolvedGrid,
+    Unsplit,
+    LimitReached,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub bounds: Rect,
+    /// Index in `Review::cells` for table lines, otherwise absent.
+    pub cell: Option<usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Review {
+    pub status: Status,
+    pub cells: Vec<Rect>,
+    pub suppressed: usize,
+    scope: Rect,
+    manual: Vec<Rect>,
+    lines: Vec<Line>,
+}
+
+impl Review {
+    /// Caller order is retained so the host can keep its original IDs and labels.
+    pub fn manual(&self) -> &[Rect] {
+        &self.manual
+    }
+
+    /// Proposed order only. Manual boxes are not spliced into this sequence.
+    pub fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+
+    fn propose(&mut self, bounds: Rect, cell: Option<usize>) -> Result<(), Status> {
+        if bounds == self.scope {
+            return Err(Status::Unsplit);
+        }
+        if self.manual.len() + self.lines.len() + self.suppressed >= LIMIT {
+            return Err(Status::LimitReached);
+        }
+        if self.manual.iter().any(|&r| overlaps(r, bounds)) {
+            self.suppressed += 1;
+        } else {
+            self.lines.push(Line { bounds, cell });
+        }
+        Ok(())
+    }
+
+    /// Exact complement of the union of manual and proposed boxes. Sweep only
+    /// rectangle edges, not pixels. A table cell alone never counts as covered.
+    pub fn uncovered(&self) -> impl Iterator<Item = Rect> + '_ {
+        let [x, y, w, h] = self.scope;
+        let boxes = self
+            .manual
+            .iter()
+            .chain(self.lines.iter().map(|l| &l.bounds));
+        let mut edges = vec![y, y + h];
+        for &[_, top, _, height] in boxes.clone() {
+            edges.extend([top, top + height]);
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        let mut top = y;
+        edges.into_iter().skip(1).flat_map(move |bottom| {
+            let mut spans: Vec<_> = boxes
+                .clone()
+                .filter(|r| r[1] <= top && top < r[1] + r[3])
+                .map(|r| (r[0], r[0] + r[2]))
+                .collect();
+            spans.sort_unstable();
+            let mut gaps = Vec::new();
+            let mut left = x;
+            for (start, end) in spans.into_iter().chain([(x + w, x + w)]) {
+                if left < start {
+                    gaps.push([left, top, start - left, bottom - top]);
+                }
+                left = left.max(end);
+            }
+            top = bottom;
+            gaps
+        })
+    }
+}
+
+fn overlaps([x, y, w, h]: Rect, [a, b, c, d]: Rect) -> bool {
+    x < a + c && a < x + w && y < b + d && b < y + h
+}
+
+impl Crop<'_> {
+    /// The crop must match the inward-rounded planner bbox on `page` exactly.
+    /// Manual rectangles are already in original pixels, not local coordinates.
+    ///
+    /// ```
+    /// use inkroute::{Crop, layout::{Layout, Status}};
+    /// let pixels = [255, 0, 0, 255, 255, 255, 255, 255];
+    /// let crop = Crop::new(4, 2, &pixels).unwrap();
+    /// let review = crop.segment([8, 4], [2500, 5000, 5000, 5000], Layout::Mixed, &[]).unwrap();
+    /// assert_eq!(review.status, Status::Scanned);
+    /// assert_eq!(review.lines()[0].bounds, [3, 2, 2, 1]);
+    /// ```
+    pub fn segment(
+        &self,
+        page: [u32; 2],
+        bbox: [u16; 4],
+        layout: Layout,
+        manual: &[Rect],
+    ) -> Result<Review, Invalid> {
+        let scope @ [x, y, w, h] = pixel_bounds(page, bbox).ok_or(Invalid::Scope)?;
+        if (w, h) != (self.width, self.height) {
+            return Err(Invalid::Scope);
+        }
+        if manual.len() > LIMIT
+            || manual.iter().any(|&[a, b, c, d]| {
+                c == 0
+                    || d == 0
+                    || a < x
+                    || b < y
+                    || a.checked_add(c).is_none_or(|end| end > x + w)
+                    || b.checked_add(d).is_none_or(|end| end > y + h)
+            })
+        {
+            return Err(Invalid::Manual);
+        }
+        let mut review = Review {
+            status: Status::Scanned,
+            cells: Vec::new(),
+            suppressed: 0,
+            scope,
+            manual: manual.to_vec(),
+            lines: Vec::new(),
+        };
+        if let Err(status) = self.scan(layout, &mut review) {
+            // Never present a detector prefix as if later cells had been visited.
+            review.status = status;
+            review.cells.clear();
+            review.lines.clear();
+            review.suppressed = 0;
+        }
+        Ok(review)
+    }
+
+    fn ink(&self, x: u32, y: u32) -> bool {
+        self.pixels[(y * self.width + x) as usize] < 128
+    }
+
+    fn scan(&self, layout: Layout, review: &mut Review) -> Result<(), Status> {
+        let [ox, oy, w, h] = review.scope;
+        if layout == Layout::Mixed {
+            return self.bands(review, review.scope, None);
+        }
+        let rows = interiors(h, |y| (0..w).all(|x| self.ink(x, y)))?;
+        let columns = interiors(w, |x| (0..h).all(|y| self.ink(x, y)))?;
+        match rows.len() * columns.len() {
+            1 => return Err(Status::UnresolvedGrid),
+            n if n > LIMIT => return Err(Status::LimitReached),
+            _ => (),
+        }
+        for row in rows {
+            for col in &columns {
+                let bounds = [
+                    ox + col.start,
+                    oy + row.start,
+                    col.end - col.start,
+                    row.end - row.start,
+                ];
+                let index = review.cells.len();
+                review.cells.push(bounds);
+                self.bands(review, bounds, Some(index))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn bands(
+        &self,
+        review: &mut Review,
+        [x, y, w, h]: Rect,
+        cell: Option<usize>,
+    ) -> Result<(), Status> {
+        let [ox, oy, ..] = review.scope;
+        let mut band: Option<Rect> = None;
+        for row in y..y + h {
+            let mut ink = (x..x + w).filter(|&col| self.ink(col - ox, row - oy));
+            if let Some(first) = ink.next() {
+                let end = ink.next_back().unwrap_or(first) + 1;
+                let [left, top, span, depth] = band.get_or_insert([first, row, 1, 1]);
+                let right = (*left + *span).max(end);
+                *left = (*left).min(first);
+                *span = right - *left;
+                *depth = row - *top + 1;
+            } else if let Some(bounds) = band.take() {
+                review.propose(bounds, cell)?;
+            }
+        }
+        if let Some(bounds) = band {
+            review.propose(bounds, cell)?;
+        }
+        Ok(())
+    }
+}
+
+/// Maximal non-rule runs between full-span rules, excluding thick borders.
+fn interiors(size: u32, rule: impl Fn(u32) -> bool) -> Result<Vec<Range<u32>>, Status> {
+    if !rule(0) || !rule(size - 1) {
+        return Err(Status::UnresolvedGrid);
+    }
+    let mut runs = Vec::new();
+    let mut start = None;
+    for i in 1..size {
+        if !rule(i) {
+            start.get_or_insert(i);
+        } else if let Some(begin) = start.take() {
+            if runs.len() == LIMIT {
+                return Err(Status::LimitReached);
+            }
+            runs.push(begin..i);
+        }
+    }
+    if runs.is_empty() {
+        Err(Status::UnresolvedGrid)
+    } else {
+        Ok(runs)
+    }
+}
