@@ -94,12 +94,16 @@ fn route(region: Region, available: &BTreeSet<Engine>) -> Step {
 }
 
 pub(super) fn build(bytes: &[u8]) -> Result<String, &'static str> {
-    // Serde structs also accept positional sequences. Only named objects are a
-    // wire contract; decode the original bytes again to catch duplicate fields.
+    // Serde also accepts positional structs and externally tagged unit variants
+    // like {"print":null}. Require the v1 shapes before typed decoding. Decode
+    // the original bytes again below so duplicate fields are still rejected.
     let shape: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "invalid_json")?;
-    if !shape["regions"]
+    if !shape["available"]
         .as_array()
-        .is_some_and(|rows| rows.iter().all(|r| r.is_object()))
+        .is_some_and(|engines| engines.iter().all(|engine| engine.is_string()))
+        || !shape["regions"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(|r| r.is_object() && r["kind"].is_string()))
     {
         return Err("invalid_request");
     }

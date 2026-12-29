@@ -7,7 +7,9 @@ fn request() -> Value {
 }
 
 fn invoke(bytes: &[u8]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_inkroute"))
+    let binary = std::env::var_os("INKROUTE_TEST_BIN")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_inkroute").into());
+    let mut child = Command::new(binary)
         .arg("plan")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -66,6 +68,42 @@ fn never_substitutes_a_missing_engine() {
         assert_eq!(out["steps"][i]["missing"][0], "revcity");
         assert!(out["steps"][i]["engines"].as_array().unwrap().is_empty());
     }
+}
+
+#[test]
+fn requires_string_engine_and_kind_labels() {
+    let mut bad_engine = request();
+    bad_engine["available"][0] = serde_json::json!({"apple_vision": null});
+    let mut bad_kind = request();
+    bad_kind["regions"][0]["kind"] = serde_json::json!({"print": null});
+    for input in [bad_engine, bad_kind] {
+        let output = invoke(&serde_json::to_vec(&input).unwrap());
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, b"inkroute: invalid_request\n");
+    }
+}
+
+#[test]
+fn accepts_exact_limits_and_rejects_an_extra_region() {
+    let mut input = request();
+    let mut region = input["regions"][2].clone();
+    let regions = input["regions"].as_array_mut().unwrap();
+    regions.clear();
+    for index in 0..512 {
+        region["id"] = format!("{index:064}").into();
+        regions.push(region.clone());
+    }
+    let mut bytes = serde_json::to_vec(&input).unwrap();
+    bytes.resize(256 * 1024, b' ');
+    let output = invoke(&bytes);
+    assert!(output.status.success());
+    let plan: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(plan["steps"].as_array().unwrap().len(), 512);
+    assert_eq!(plan["steps"][511]["region"], region);
+    region["id"] = "extra".into();
+    input["regions"].as_array_mut().unwrap().push(region);
+    reject(&serde_json::to_vec(&input).unwrap());
 }
 
 #[test]

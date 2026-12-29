@@ -20,7 +20,8 @@ selected examples with a single reader, not a representative validation set.
 
 One UTF-8 JSON object on standard input, terminated by EOF, at most 256 KiB. No filenames,
 text, image bytes, remote endpoints or commands. Unknown fields and duplicate keys
-are errors. See [a complete request](examples/sections.json).
+are errors. Every `available` entry and every region `kind` must be a JSON
+string, not an object such as `{"print":null}`. See [a complete request](examples/sections.json).
 
 | Input | Contract |
 | --- | --- |
