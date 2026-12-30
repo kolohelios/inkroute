@@ -169,10 +169,31 @@ page still missed a date. Overall edits stayed at 19/681 characters and 4/114
 words. This single development grid tests neither general table recovery nor
 historical handwriting.
 
+## Faint-line recovery beside a dark mark
+
+On the degraded notice, `print-grid-v5` proposed a 1×1 dark mark instead
+of the faint date. A second, lighter speck two rows away kept that mark
+through the isolated-pixel filter. The primary band then blocked faint-line
+recovery across the page. `print-grid-v6` suppresses this kind of mark on
+the layout copy only when there is independent evidence of a faint line.
+
+Paired native Vision runs matched the worker and page pixel hashes. The
+notice went from 5/6 to 6/6 localized and from 18/168 to 0/168 character
+edits. The other four font pages were unchanged. The five-page total went
+from 19/681 to 1/681 character edits and 4/114 to 1/114 word edits. All 35
+regions were localized; all eight names and eight dates were exact. The
+separate pen suite retained 48/284 character edits. This is a development
+regression check, not a general accuracy estimate. The older deliberately
+paler document smoke example still misses a line.
+
+The optional modes share this layout change (`script-slant-v2` and
+`compare-lines-v2`). Routing and scoring rules are unchanged. The historical
+observations below used the prior layout.
+
 ## Slant-routing experiment
 
-`script-slant-v1` is a negative result on this development set. Keep the
-`print-grid-v5` Vision baseline. Reuse one packaged binary and one native
+`script-slant-v1` was a negative result against the `print-grid-v5` Vision
+baseline. Keep the default Vision route. Reuse one packaged binary and one native
 Vision worker from the [draft instructions](../consumer/DRAFT.md) for both
 runs. The optional second route requires an independently pinned RevCity
 installation. No model or new downloads are required by ordinary CI.

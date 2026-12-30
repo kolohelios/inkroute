@@ -111,7 +111,7 @@ discards all proposals with `LimitReached`; the [draft host](../../consumer/READ
 separately refuses OCR above 32 lines. A second detection pass is not an OCR
 retry. It does not change the reviewed register or ruled-table detector.
 
-`Crop::segment_print_page()` (`print-grid-v5`) first looks for one ruled
+`Crop::segment_print_page()` (`print-grid-v6`) first looks for one ruled
 rectangle. Horizontal runs below gray 208 must span at least half the page
 width, with aligned ends (one pixel tolerance). Group adjacent strokes;
 require at least three rules in each direction, continuous sides and vertical
@@ -145,9 +145,21 @@ columns; `LimitReached` also discards all proposals.
 After grid or gutter selection on the original, run `segment_print` on a
 layout-only copy of each area (including each cell separately). A pixel
 below 208 becomes paper in this copy if no other pixel below 208 is within its
-area-clipped 5×5 neighborhood. Decisions use the original, never an iteratively
-filtered image. Work is linear in pixel count and the copy is at most one page.
-Isolated punctuation may be missed and clustered noise may still produce boxes.
+area-clipped 5×5 neighborhood. This first filter uses original neighbors.
+
+In the filtered copy, a single dark pixel can still split the gap in which
+we search for faint lines. Inspect each contiguous group of rows with ink
+below 208. Clear its only pixel below 128 **only** if:
+
+- It has no ink among its eight immediate neighbors and clearing it would
+  not split the group into two fragments.
+- The group passes the existing faint-line test. The pixel is at least three
+  columns from the nearest edge pixel of the supported faint box, horizontally
+  outside it and within its row span or one row above or below.
+
+Then run the normal primary and faint passes. These scans are linear in pixel
+count and the copy is at most one page. Detached punctuation may be missed
+and clustered noise may still produce boxes.
 This does not alter OCR input pixels, `Mixed`, `RuledTable`, or direct calls to
 `segment_print`. Existing layout and attempt limits apply after filtering.
 

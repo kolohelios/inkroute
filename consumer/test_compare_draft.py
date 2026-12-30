@@ -40,7 +40,7 @@ class CompareDraftTests(unittest.TestCase):
         args = self.args
         if argv[0] == args["layout"]:
             self.assertIs(permit, self.parent)
-            self.assertEqual(argv[1:], ["13", "35", "--draft-print-v5"])
+            self.assertEqual(argv[1:], ["13", "35", "--draft-print-v6"])
             self.assertIs(data, args["pixels"])
             self.events.append("layout")
             reply = layout_reply(13, 35, self.boxes, faint=self.boxes[-1:])
@@ -81,7 +81,7 @@ class CompareDraftTests(unittest.TestCase):
         report = self.draft()
         self.assertEqual(self.events, ["layout", "version", "plan", VISION, REVCITY, VISION, REVCITY])
         self.assertEqual((report["baseline"], report["layout_status"], report["reason"]),
-                         ("compare-lines-v1", "Scanned", None))
+                         ("compare-lines-v2", "Scanned", None))
         self.assertEqual(report["detected"], self.boxes)
         self.assertEqual(report["uncovered"], layout_reply(13, 35, self.boxes)["uncovered"])
         self.assertEqual(report["faint"], self.boxes[-1:])

@@ -13,11 +13,8 @@ from PIL import __version__ as pillow_version
 from consumer.document import _worker_digest
 from evaluation.compare_scores import score_comparison, summarize_comparisons
 from evaluation.page_fixtures import pages
-from evaluation.page_runner import BASELINE, invoke
+from evaluation.page_runner import BASELINE, COMPARE_BASELINE, SCRIPT_BASELINE, invoke
 from evaluation.page_scores import localized_alignment, score_page, summarize
-
-
-_SCRIPT_BASELINE = "script-slant-v1"
 
 
 def _routing_counts():
@@ -57,11 +54,11 @@ def benchmark(binary, vision=None, *, classify_script=False, compare_lines=False
     mode, baseline = ("vision" if vision else "portable_layout_only"), BASELINE
     score, aggregate = score_page, summarize
     if compare_lines:
-        mode, baseline = "comparison", "compare-lines-v1"
+        mode, baseline = "comparison", COMPARE_BASELINE
         score, aggregate = score_comparison, summarize_comparisons
         options["compare_lines"] = True
     elif classify_script:
-        mode, baseline = "script_routing", _SCRIPT_BASELINE
+        mode, baseline = "script_routing", SCRIPT_BASELINE
         options["classify_script"] = True
     if native_mode:
         options.update(revcity=revcity, revcity_pin=revcity_pin)

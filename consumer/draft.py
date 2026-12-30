@@ -265,7 +265,7 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         return None
     page, width, height, pixels = snapshot.page, snapshot.width, snapshot.height, snapshot.pixels
     try:
-        argv = [snapshot.layout, str(width), str(height), "--draft-print-v5"]
+        argv = [snapshot.layout, str(width), str(height), "--draft-print-v6"]
         data = host.invoke(argv, pixels, _LAYOUT_LIMIT, permit=permit)
         status, detected, uncovered, faint, gutter, columns, grid, cells = _validate_layout(
             data, width, height, pixels)
@@ -293,8 +293,8 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
 
     result = dict(page=page, width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
                   review_required=True,
-                  baseline=("compare-lines-v1" if compare_lines else
-                            "script-slant-v1" if classify_script else "print-grid-v5"),
+                  baseline=("compare-lines-v2" if compare_lines else
+                            "script-slant-v2" if classify_script else "print-grid-v6"),
                   layout_status=status,
                   detected=detected, faint=faint, uncovered=uncovered, gutter=gutter, grid=grid,
                   reason=reason, lines=[])

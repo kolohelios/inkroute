@@ -83,7 +83,7 @@ class DraftCLITests(unittest.TestCase):
             report = json.loads(r.stdout)
             self.assertIs(report["review_required"], True)
             self.assertEqual((report["draft_version"], report["page"], report["detected"]), (1, 7, BOXES))
-            self.assertEqual(report["baseline"], "print-grid-v5")
+            self.assertEqual(report["baseline"], "print-grid-v6")
             lines = report["lines"]
             self.assertTrue(all("classification" not in line for line in lines))
             self.assertEqual([(line["column"], line["pixel_bounds"]) for line in lines],
@@ -105,7 +105,7 @@ class DraftCLITests(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertIs(report["review_required"], True)
         self.assertEqual((report["draft_version"], report["baseline"], report["detected"]),
-                         (1, "script-slant-v1", BOXES))
+                         (1, "script-slant-v2", BOXES))
         lines = report["lines"]
         self.assertEqual([line["pixel_bounds"] for line in lines], BOXES)
         for line in lines:
@@ -190,6 +190,34 @@ class DraftCLITests(unittest.TestCase):
         expected = bytearray()
         for x, y, w, h in boxes:
             # Crop the unfiltered source and add white, not neighboring page pixels.
+            tile = ImageOps.expand(page.crop((x, y, x + w, y + h)), 12, fill=255)
+            expected += struct.pack(">4sII", b"INK1", *tile.size) + tile.tobytes()
+        self.assertEqual((self.root / "frames").read_bytes(), expected)
+
+    def test_draft_recovers_faint_band_beside_a_singleton_dark_mark(self):
+        page = Image.new("L", (44, 22), 255)
+        for x in (7, 14, 21):
+            page.paste(207, (x, 5, x + 2, 8))
+        page.putpixel((11, 6), 55)  # Isolated inside the faint crop.
+        mark_x, mark_y = 34, 6
+        page.putpixel((mark_x, mark_y), 35)
+        page.putpixel((32, 7), 207)  # The mark's only neighbor within radius two.
+        page.paste(40, (8, 13, 30, 16))
+        boxes = [[7, 5, 16, 3], [8, 13, 22, 3]]
+
+        stream = io.BytesIO()
+        page.save(stream, format="PNG")
+        r = self.invoke(*DRAFT, *self.worker_args, data=stream.getvalue())
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        report = json.loads(r.stdout)
+        self.assertEqual((report["gutter"], report["detected"], report["faint"]), (None, boxes, boxes[:1]))
+        self.assertTrue(any(x <= mark_x < x + w and y <= mark_y < y + h
+                            for x, y, w, h in report["uncovered"]))
+        self.assertEqual([(line["pixel_bounds"], line["status"], len(line["attempts"]))
+                          for line in report["lines"]], [(box, "text", 1) for box in boxes])
+
+        expected = bytearray()
+        for x, y, w, h in boxes:
             tile = ImageOps.expand(page.crop((x, y, x + w, y + h)), 12, fill=255)
             expected += struct.pack(">4sII", b"INK1", *tile.size) + tile.tobytes()
         self.assertEqual((self.root / "frames").read_bytes(), expected)
@@ -302,7 +330,7 @@ class DraftCLITests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, b""))
         report = json.loads(result.stdout)
         self.assertEqual((report["baseline"], report["layout_status"], report["reason"]),
-                         ("compare-lines-v1", "Scanned", "attempt_limit"))
+                         ("compare-lines-v2", "Scanned", "attempt_limit"))
         self.assertEqual((report["detected"], report["lines"]), (boxes, []))
         self.assertFalse((self.root / "frames").exists())
 

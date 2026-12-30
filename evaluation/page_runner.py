@@ -19,7 +19,9 @@ from consumer.draft_cli import _REPORT_LIMIT
 from consumer.host import POLICY, REVCITY, VISION, unique
 from consumer.permit import MAX_PIXELS, PADDING
 
-BASELINE = "print-grid-v5"
+BASELINE = "print-grid-v6"
+SCRIPT_BASELINE = "script-slant-v2"
+COMPARE_BASELINE = "compare-lines-v2"
 _TIMEOUT = 200
 _TERM_GRACE = 2
 
@@ -114,8 +116,8 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
     width, height = page.size
     header = dict(draft_version=1, page=1, width=width, height=height,
                   page_sha256=sha256(pixels).hexdigest(), review_required=True,
-                  baseline=("compare-lines-v1" if compare_lines else
-                            "script-slant-v1" if classify_script else BASELINE))
+                  baseline=(COMPARE_BASELINE if compare_lines else
+                            SCRIPT_BASELINE if classify_script else BASELINE))
     layout_fields = {"detected", "uncovered", "faint", "gutter", "grid"}
     _check(type(report) is dict and
            report.keys() == header.keys() | layout_fields | {"layout_status", "reason", "lines"})

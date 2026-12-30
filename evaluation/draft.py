@@ -149,7 +149,7 @@ def dispatch(page, planner, layout, recognizer, vision):
 
 def check_report(report, page, reference, gutter, *, worker_sha=None):
     require(isinstance(report, dict), "draft was refused")
-    require(report["review_required"] is True and report["baseline"] == "print-grid-v5",
+    require(report["review_required"] is True and report["baseline"] == "print-grid-v6",
             "expected a review-only draft")
     require(report["grid"] is None and report["gutter"] == gutter, "unexpected table or gutter")
     require((report["page"], report["width"], report["height"], report["page_sha256"])
