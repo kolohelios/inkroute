@@ -1,5 +1,12 @@
 # Standalone synthetic page draft
 
+**Separate public benchmark mode:** `inkroute draft --allow-public-layout --page N`
+accepts the same bounded PNG and emits the same worker-free v1 report.
+It accepts no other flags, not even the synthetic grant. It permits layout
+assessment on authorized public benchmark pages only, with no OCR, routing
+experiments or annotations. See the [POPP pilot](../evaluation/POPP.md).
+The synthetic instructions below do not authorize private document processing.
+
 `.#draft` is an experimental, opt-in package/app, separate from the default
 planner and `.#recognition`. It runs one local, review-only draft per process.
 Use invented fixtures only: no private, research or production pages. No cloud,

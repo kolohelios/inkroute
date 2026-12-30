@@ -84,6 +84,7 @@ jobs:
         run: |
           nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_page_scores evaluation.test_pages evaluation.test_script_runner evaluation.test_compare_runner evaluation.test_compare_scores evaluation.test_pen evaluation.test_skew_fixtures evaluation.test_skew evaluation.test_paragraph_fixtures evaluation.test_paragraph_runner evaluation.test_paragraph_scores evaluation.test_paragraph_benchmark evaluation.test_field_runner evaluation.test_field_pairs evaluation.test_side_runner evaluation.test_side_fields
           nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_demo evaluation.test_cursive
+          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_public_layout evaluation.test_popp_data evaluation.test_popp_scores evaluation.test_popp
           bash evaluation/demo.sh --layout-only > /dev/null
           bash evaluation/pages.sh
           bash evaluation/pages.sh --pen

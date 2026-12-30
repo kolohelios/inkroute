@@ -30,6 +30,8 @@ compares both workers on identical reference crops.
 See the [wire contract](tools/inkroute/SPEC.md) and the
 [CLI example](tools/inkroute/README.md). Only synthetic inputs belong in this
 repository. No research collection, models or cloud credentials are required.
+An optional [historical census layout pilot](evaluation/POPP.md) uses an
+external cache of public POPP training pages without running OCR.
 
 ## Try a synthetic page draft
 

@@ -1,4 +1,4 @@
-"""Invoke and validate the packaged review-only draft on a synthetic page."""
+"""Validate packaged synthetic drafts or worker-free public benchmark layouts."""
 
 from hashlib import sha256
 from io import BytesIO
@@ -359,7 +359,7 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
            revcity: Path | None = None, revcity_pin: str | None = None,
            compare_lines: bool = False, deskew: bool = False, paragraphs: bool = False,
            field_pairs: bool = False, side_fields: bool = False,
-           allow_missing_value: bool = False) -> tuple[dict, int]:
+           allow_missing_value: bool = False, public_layout: bool = False) -> tuple[dict, int]:
     """Return a validated report and subprocess wall time in ms, or raise RuntimeError.
 
     Comparison requires both workers and excludes script routing. RevCity requires a runtime pin.
@@ -369,7 +369,11 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
     try:
         _check(all(type(flag) is bool for flag in
                    (classify_script, compare_lines, deskew, paragraphs, field_pairs, side_fields,
-                    allow_missing_value)))
+                    allow_missing_value, public_layout)))
+        if public_layout:
+            _check(vision is None and revcity is None and revcity_pin is None
+                   and not any((classify_script, compare_lines, deskew, paragraphs,
+                                field_pairs, side_fields, allow_missing_value)))
         _check(not allow_missing_value or side_fields)
         _check(not deskew or not (compare_lines or classify_script))
         if compare_lines:
@@ -382,7 +386,8 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
         page = Image.frombytes("L", page.size, pixels)  # Do not forward image metadata.
         png = BytesIO()
         page.save(png, "PNG")
-        argv = [str(binary.absolute()), "draft", "--allow-synthetic-draft", "--page", "1"]
+        grant = "--allow-public-layout" if public_layout else "--allow-synthetic-draft"
+        argv = [str(binary.absolute()), "draft", grant, "--page", "1"]
         digest = None
         if vision is not None:
             worker = os.path.abspath(vision)
