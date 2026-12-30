@@ -148,6 +148,12 @@ requests RevCity, and `unknown` stays manual (`mixed` / `segment` in the v1
 planner, **not** a request to compare workers). This is not a confidence score.
 Italic print can appear cursive and upright handwriting can appear printed.
 
+The [Rust classifier](../tools/inkroute/src/script.rs) measures stroke paths
+at two scales. The launcher sends the trusted layout helper a batch of
+unpadded grayscale lines, not OCR candidates or labels. It recomputes the
+routes from the same pixels before granting OCR. A failed helper or route
+mismatch discards the draft; neither is treated as an `unknown` reading.
+
 ## Compare two independent readings
 
 Use `--compare-lines` **instead of** `--classify-script` to request two

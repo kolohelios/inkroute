@@ -28,8 +28,8 @@ class CompareDraftTests(unittest.TestCase):
         self.ocr = {engine: dict(version=1, status="text", text="same") for engine in self.workers}
         self.plan_change = {}
         self.revoke_on = None
-        self.enterContext(patch("consumer.draft._classify_line", side_effect=AssertionError))
-        self.enterContext(patch("consumer.draft_permit._classify_line", side_effect=AssertionError))
+        self.enterContext(patch("consumer.draft._classify_lines", side_effect=AssertionError))
+        self.enterContext(patch("consumer.draft_permit._classify_lines", side_effect=AssertionError))
         self.enterContext(patch("consumer.document._worker_digest", side_effect=self.digests.get))
         self.invoke = self.enterContext(patch("consumer.host.invoke", side_effect=self.dispatch))
         self.verify = self.enterContext(patch("consumer.document.verify_revcity", return_value=True))

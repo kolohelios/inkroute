@@ -81,19 +81,11 @@ def _review_key(snapshot):
                         snapshot.revcity_pin)
 
 
-def _classify_line(pixels, width, box):
+def _classify_lines(pixels, width, boxes, *, layout, permit):
     # Load the optional classifier only in script mode.
     from consumer.script import classify
 
-    label = classify(pixels, width, list(box))
-    if type(label) is not dict or label.keys() != {"kind", "reason", "slant"}:
-        raise ValueError("invalid script classification")
-    kind, reason, slant = label["kind"], label["reason"], label["slant"]
-    if (type(kind) is not str or kind not in ("print", "cursive_line", "unknown")
-            or type(reason) is not str or not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", reason)
-            or (slant is not None and type(slant) is not int)):
-        raise ValueError("invalid script classification")
-    return dict(kind=kind, reason=reason, slant=slant)
+    return classify(pixels, width, boxes, layout=layout, permit=permit)
 
 
 def _planner_kind(label):
@@ -102,8 +94,8 @@ def _planner_kind(label):
     return "mixed" if label["kind"] == "unknown" else label["kind"]
 
 
-def _matches_detected(reviewed, detected, *, pixels, classify_script, compare_lines):
-    limit = _COMPARE_LINE_LIMIT if compare_lines else 32
+def _matches_detected(reviewed, detected, *, pixels, draft, permit):
+    limit = _COMPARE_LINE_LIMIT if draft.compare_lines else 32
     if type(detected) is not list or not 1 <= len(detected) <= limit:
         return False
     boxes = detected[:limit + 1]
@@ -121,14 +113,18 @@ def _matches_detected(reviewed, detected, *, pixels, classify_script, compare_li
         try:
             if _pixel_bounds(bbox, reviewed.width, reviewed.height) != box:
                 return False
-            expected = "unknown_line" if compare_lines else "print"
-            if classify_script:
-                expected = _planner_kind(_classify_line(pixels, reviewed.width, box))
-        except (ImportError, ValueError):
+        except ValueError:
             return False
-        if kind != expected:
+        boxes[index - 1] = box  # Recompute only from the checked copies.
+        if not draft.classify_script and kind != ("unknown_line" if draft.compare_lines else "print"):
             return False
-    return True
+    if not draft.classify_script:
+        return True
+    try:
+        labels = _classify_lines(pixels, reviewed.width, boxes, layout=draft.layout, permit=permit)
+    except (ImportError, ValueError):
+        return False
+    return all(row[1] == _planner_kind(label) for row, label in zip(reviewed.rows, labels, strict=True))
 
 
 class DraftPermit(_OneShotGrant):
@@ -176,9 +172,7 @@ class DraftPermit(_OneShotGrant):
                 or reviewed.height != draft.height or reviewed.page_sha256 != draft.page_sha256
                 or reviewed.planner != draft.planner or reviewed.recognizer != draft.recognizer
                 or reviewed.pins != pins or reviewed.revcity_pin != draft.revcity_pin
-                or not _matches_detected(reviewed, detected, pixels=pixels,
-                                         classify_script=draft.classify_script,
-                                         compare_lines=draft.compare_lines)):
+                or not _matches_detected(reviewed, detected, pixels=pixels, draft=draft, permit=self)):
             return None
         with state.lock:
             if not self._claimed or state.revoked or self._derived:

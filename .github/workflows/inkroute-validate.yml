@@ -51,7 +51,7 @@ jobs:
         if: runner.os == 'macOS'
         run: nix develop --no-update-lock-file .#revcity --command python3.11 -IB adapters/revcity/test_confinement.py
       - name: Test the opt-in reviewed-page consumer
-        run: nix develop --no-update-lock-file .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime consumer.test_permit consumer.test_draft consumer.test_script consumer.test_script_draft consumer.test_compare_draft
+        run: nix develop --no-update-lock-file .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime consumer.test_permit consumer.test_draft consumer.test_script evaluation.test_script_reference consumer.test_script_draft consumer.test_compare_draft
       - name: Verify held-out splits and evaluation metrics
         run: python3 -B evaluation/test_metrics.py
       - name: Exercise Apple Vision with synthetic crops
@@ -69,7 +69,7 @@ jobs:
       - name: Exercise standalone synthetic PNG drafts outside the checkout
         env:
           INKROUTE_DRAFT_BIN: ${{ github.workspace }}/result-draft/bin/inkroute
-        run: nix develop --no-update-lock-file .#document --command python3 -B -m unittest consumer.test_draft_png consumer.test_deskew evaluation.test_deskew_reference evaluation.test_draft_cli evaluation.test_deskew_cli evaluation.test_paragraph_cli
+        run: nix develop --no-update-lock-file .#document --command python3 -B -m unittest consumer.test_draft_png consumer.test_deskew evaluation.test_deskew_reference evaluation.test_draft_cli evaluation.test_deskew_cli evaluation.test_paragraph_cli evaluation.test_script_cli
       - name: Score complete synthetic pages with the packaged draft (layout only)
         env:
           INKROUTE_DRAFT_BIN: ${{ github.workspace }}/result-draft/bin/inkroute

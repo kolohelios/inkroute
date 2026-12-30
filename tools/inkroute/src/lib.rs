@@ -5,6 +5,7 @@
 pub mod deskew;
 pub mod layout;
 pub mod paragraphs;
+pub mod script;
 mod worker;
 
 use std::path::Path;

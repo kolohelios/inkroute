@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from consumer.script import classify
+from evaluation.script_reference import classify
 from evaluation import page_runner
 from evaluation.test_pages import report_for, wire
 
@@ -84,7 +84,7 @@ class ScriptRunnerTests(unittest.TestCase):
 
     def test_routes_and_classifies_original_boxes(self):
         page, report = self.fixture()
-        with patch("consumer.script.classify", wraps=classify) as classify_line:
+        with patch("evaluation.script_reference.classify", wraps=classify) as classify_line:
             self.invoke(page, report)
         self.assertEqual([call.args for call in classify_line.call_args_list],
                          [(page.tobytes(), page.width, box) for box in report["detected"]])
@@ -154,7 +154,7 @@ class ScriptRunnerTests(unittest.TestCase):
             line["region"]["kind"] = "print"
             line.update(action="manual", missing=[VISION])
         self.capture.return_value = wire(report)
-        with patch("consumer.script.classify") as classify_line:
+        with patch("evaluation.script_reference.classify") as classify_line:
             self.assertEqual(page_runner.invoke(self.binary, page, None)[0], report)
             report["lines"][0]["classification"] = dict(kind="print", reason="upright_strokes", slant=0)
             self.capture.return_value = wire(report)
