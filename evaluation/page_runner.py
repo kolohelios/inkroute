@@ -223,7 +223,7 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
 
 
 def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False):
-    from consumer.deskew import correct
+    from evaluation.deskew_reference import correct
 
     _check(raw.endswith(b"\n") and raw.count(b"\n") == 1)
     report = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)

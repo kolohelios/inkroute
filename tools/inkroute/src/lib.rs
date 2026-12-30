@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+pub mod deskew;
 pub mod layout;
 pub mod paragraphs;
 mod worker;

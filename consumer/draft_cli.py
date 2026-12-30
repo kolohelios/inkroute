@@ -204,7 +204,8 @@ def main(argv, *, planner, layout, recognizer) -> int:
         if deskew:
             from consumer.deskew import correct, source_bounds
 
-            corrected_pixels, corrected_height, slope, reason = correct(pixels, width, height, check)
+            corrected_pixels, corrected_height, slope, reason = correct(
+                layout, pixels, width, height, check, deadline - monotonic())
             inputs.update(pixels=corrected_pixels, height=corrected_height)
         permit = DraftPermit(**inputs)
         check()
@@ -233,8 +234,8 @@ def main(argv, *, planner, layout, recognizer) -> int:
                     draft_version=2, baseline="deskew-v1", review_required=True,
                     page=page, width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
                     transform=dict(slope_per_mille=slope, reason=reason),
-                    source_detected=[source_bounds(box, width, height, slope)
-                                     for box in report["detected"]],
+                    source_detected=source_bounds(layout, report["detected"], width, height,
+                                                  slope, permit, deadline - monotonic()),
                     draft=report,
                 )
             _write_report(report, check)

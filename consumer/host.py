@@ -27,18 +27,22 @@ def _check_revoked(permit):
         raise PermissionError("page permit revoked")
 
 
-def invoke(argv, data, limit, timeout=5, *, permit=None, disconnect=False):
+def invoke(argv, data, limit, timeout=5, *, permit=None, disconnect=False, check=None):
     """Drain while writing, bound output, and discard replies on revocation."""
     deadline = time.monotonic() + timeout
     authorize = nullcontext if permit is None else permit.authorized
 
     def poll_timeout():
+        if check is not None:
+            check()
         _check_revoked(permit)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError
         return min(0.02, remaining)
 
+    if check is not None:
+        check()
     with authorize():
         child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, env={}, cwd="/", start_new_session=True,
@@ -85,6 +89,8 @@ def invoke(argv, data, limit, timeout=5, *, permit=None, disconnect=False):
                 except subprocess.TimeoutExpired:
                     continue
             _check_revoked(permit)
+            if check is not None:
+                check()
         except BaseException:
             try:
                 if disconnect:

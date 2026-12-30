@@ -1,141 +1,49 @@
-"""Conservative, integer-only deskew for admitted grayscale pages."""
+"""Bounded transport to the packaged Rust deskew helper."""
 
-import re
+import json
 
-_MAX_HEIGHT = 10_000
-_MAX_PIXELS = 4_194_304
-_MAX_SLOPE = 120
-_MAX_COLUMNS = 128
-_MAX_EDGES = 32_768
-_INK_RUN = re.compile(rb"[\x00-\xcf]+")
+from consumer.host import invoke, unique
+from consumer.permit import MAX_PIXELS
 
 
-def _q(slope, x):
-    return (slope * x + 500) // 1000
-
-
-def _estimate(pixels, width, height, check):
-    # One vote per vertical run, at its bottom edge. This emphasizes baselines
-    # rather than the area of thick glyphs, rules or dark blocks.
-    columns = min(width, _MAX_COLUMNS)
-    if columns < 24:
-        return 0, "insufficient_evidence"
-    samples = []
-    edges = 0
-    for i in range(columns):
-        if i % 8 == 0:
-            check()
-        left, right = i * width // columns, (i + 1) * width // columns
-        # Vary the offset within each stratum to avoid locking onto a
-        # repeated stroke/gap spacing on wide pages.
-        x = left + (right - left) * ((73 * i + 37) % 128) // 128
-        rows = []
-        for run in _INK_RUN.finditer(pixels[x::width]):
-            if edges == _MAX_EDGES:
-                return 0, "insufficient_evidence"
-            rows.append(run.end() - 1)
-            edges += 1
-        if rows:
-            samples.append((x, rows))
-    if len(samples) < columns // 4 or edges < columns // 2:
-        return 0, "insufficient_evidence"
-
-    def profile(slope):
-        end = _q(slope, width - 1)
-        counts = [0] * (height + abs(end))
-        base = max(0, end)
-        for x, rows in samples:
-            shift = base - _q(slope, x)
-            for y in rows:
-                counts[y + shift] += 1
-        return counts
-
-    scores = {}
-    for slope in range(-_MAX_SLOPE, _MAX_SLOPE + 1):
-        check()
-        counts = profile(slope)
-        # Include adjacent-row pairs, without allowing a one-row rounding
-        # difference to look as good as exact alignment.
-        previous = score = 0
-        for count in counts:
-            score += count * (count + previous)
-            previous = count
-        scores[slope] = score
-    best = max(scores, key=lambda s: (scores[s], -abs(s), -s))
-
-    end = _q(best, width - 1)
-    tilted = abs(best) > 12 and abs(end) > 1
-    if tilted:
-        # Do not treat neighboring slopes as competing fits; also require
-        # at least three pixels' difference over the page width.
-        separation = max(12, (3000 + width - 2) // (width - 1))
-        if (100 * scores[best] < 112 * scores[0]
-                or any(100 * scores[best] < 104 * score for slope, score in scores.items()
-                       if abs(slope - best) >= separation)):
-            return 0, "insufficient_evidence"
-
-    # Require several separated rows with substantial horizontal support.
-    # For a tilted fit, reject peaks whose voters largely shared a source
-    # row already: one strong tilted rule must not decide for upright text.
-    counts = profile(best)
-    peaks = {y: {} for y, n in enumerate(counts) if n >= max(5, columns // 9)}
-    if tilted:
-        for x, rows in samples:
-            shift = max(0, end) - _q(best, x)
-            for y in rows:
-                votes = peaks.get(y + shift)
-                if votes is not None:
-                    votes[shift] = votes.get(shift, 0) + 1
-    bands = []
-    for y in sorted(peaks, key=counts.__getitem__, reverse=True):
-        if tilted and 5 * max(peaks[y].values()) > 4 * counts[y]:
-            continue
-        if all(abs(y - other) >= 6 for other in bands):
-            bands.append(y)
-            if len(bands) == 3:
-                return (best, "corrected") if tilted else (0, "no_skew")
-    return 0, "insufficient_evidence"
-
-
-def correct(pixels, width, height, check):
-    """Return (pixels, height, slope per 1000 columns, reason); poll check()."""
-    check()
-    if height > _MAX_HEIGHT or width * height > _MAX_PIXELS:
-        return pixels, height, 0, "size_limit"
-    slope, reason = _estimate(pixels, width, height, check)
-    check()
-    if not slope:
+def correct(layout, pixels, width, height, check, timeout):
+    # Preprocessing precedes the grant for the resulting analysis raster.
+    raw = invoke([layout, str(width), str(height), "--deskew-v1"], pixels,
+                 MAX_PIXELS + 128, timeout=timeout, check=check)
+    header, lf, raster = raw.partition(b"\n")
+    if not lf or len(header) > 128:
+        raise ValueError("invalid deskew frame")
+    meta = json.loads(header.decode("ascii"), object_pairs_hook=unique)
+    if type(meta) is not dict or meta.keys() != {"slope", "reason"}:
+        raise ValueError("invalid deskew metadata")
+    slope, reason = meta["slope"], meta["reason"]
+    if type(slope) is not int or abs(slope) > 120:
+        raise ValueError("invalid deskew slope")
+    if slope == 0:
+        if raster or reason not in ("no_skew", "insufficient_evidence", "size_limit"):
+            raise ValueError("invalid unchanged frame")
         return pixels, height, slope, reason
-    end = _q(slope, width - 1)
-    output_height = height + abs(end)
-    if output_height > _MAX_HEIGHT or width * output_height > _MAX_PIXELS:
-        return pixels, height, 0, "size_limit"
-    output = bytearray(b"\xff") * (width * output_height)
-    base = max(0, end)
-    for x in range(width):
-        if x % 32 == 0:
-            check()
-        start = (base - _q(slope, x)) * width + x
-        output[start:start + height * width:width] = pixels[x::width]
-    check()
-    return bytes(output), output_height, slope, reason
+    extra = abs((slope * (width - 1) + 500) // 1000)
+    rows = height + extra
+    if (reason != "corrected" or abs(slope) <= 12 or extra <= 1 or rows > 10_000
+            or len(raster) != rows * width or len(raster) > MAX_PIXELS):
+        raise ValueError("invalid corrected frame")
+    return raster, rows, slope, reason
 
 
-def source_bounds(box, width, height, slope):
-    """Map a half-open [x, y, w, h] box to its tight original-pixel bounds."""
-    x, y, w, h = box
-    if not (0 <= x < x + w <= width and h > 0):
-        raise ValueError("invalid box")
-    base = max(0, _q(slope, width - 1))
-    left, top, right, bottom = x + w, height, x, 0
-    for col in range(x, x + w):
-        source_y = y - (base - _q(slope, col))
-        lo, hi = max(0, source_y), min(height, source_y + h)
-        if lo < hi:
-            left = min(left, col)
-            right = col + 1
-            top = min(top, lo)
-            bottom = max(bottom, hi)
-    if left >= right:
-        raise ValueError("box has no contributing source pixels")
-    return [left, top, right - left, bottom - top]
+def source_bounds(layout, boxes, width, height, slope, permit, timeout):
+    if not slope or not boxes:
+        return boxes
+    request = dict(width=width, height=height, slope=slope, boxes=boxes)
+    raw = invoke([layout, "--source-bounds-v1"], json.dumps(request).encode("ascii"),
+                 32 * 1024, timeout=timeout, permit=permit)
+    mapped = json.loads(raw.decode("ascii"))
+    if type(mapped) is not list or len(mapped) != len(boxes):
+        raise ValueError("invalid source box count")
+    for box, (left, _, span, _) in zip(mapped, boxes):
+        if type(box) is not list or len(box) != 4 or any(type(n) is not int for n in box):
+            raise ValueError("invalid source box")
+        x, y, w, h = box
+        if not (left <= x < x + w <= left + span and 0 <= y < y + h <= height):
+            raise ValueError("invalid source bounds")
+    return mapped
