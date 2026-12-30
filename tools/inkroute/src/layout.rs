@@ -23,7 +23,7 @@ pub enum Invalid {
 }
 
 /// `Scanned` describes detector execution, not completeness or text presence.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Status {
     Scanned,
     UnresolvedGrid,

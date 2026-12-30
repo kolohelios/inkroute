@@ -2,17 +2,46 @@
 
 from hashlib import sha256
 import json
+import os
 import unittest
 from unittest.mock import patch
 
 from consumer import host
 from consumer.draft import DraftPermit, _planner_bounds, draft_page
 from consumer.permit import PADDING, PagePermit
-from consumer.test_draft import layout_reply
+from consumer.test_draft import layout_reply, prepared_reply
 
 
 VISION, REVCITY = host.VISION, host.REVCITY
 PIN = "Ab" * 32
+
+
+@unittest.skipUnless(os.environ.get("INKROUTE_PREPARE_BIN"), "run via evaluation/document.sh")
+class NativeCompareTests(unittest.TestCase):
+    def test_prepared_regions_reach_the_real_planner_without_selecting_text(self):
+        pixels = bytearray([255]) * (103 * 61)
+        boxes = [[7, 3, 49, 5], [10, 30, 57, 7]]
+        for x, y, w, h in boxes:
+            for row in range(y, y + h):
+                start = row * 103 + x
+                pixels[start:start + w] = bytes(w)
+        args = dict(page=1, width=103, height=61, pixels=bytes(pixels),
+                    planner=os.environ["INKROUTE_PLANNER_BIN"], layout=os.environ["INKROUTE_PREPARE_BIN"],
+                    recognizer="/synthetic/recognizer", vision="/synthetic/vision",
+                    revcity="/synthetic/revcity", revcity_pin=PIN, compare_lines=True)
+        with (patch("consumer.document._worker_digest", return_value="a" * 64),
+              patch("consumer.document.verify_revcity", return_value=True) as verify,
+              patch("consumer.document._recognize", return_value=("text", "same")) as recognize):
+            report = draft_page(**args, enabled=True, permit=DraftPermit(**args))
+        self.assertEqual(report["detected"], boxes)
+        self.assertEqual([call.args[1] for call in recognize.call_args_list],
+                         [args["vision"], args["revcity"]] * 2)
+        self.assertEqual(verify.call_count, 4)
+        self.assertEqual(len(report["lines"]), 2)
+        for line in report["lines"]:
+            self.assertEqual((line["region"]["kind"], line["status"], line["text"]),
+                             ("unknown_line", "comparison", None))
+            self.assertEqual([a["engine"] for a in line["attempts"]], [VISION, REVCITY])
 
 
 class CompareDraftTests(unittest.TestCase):
@@ -28,7 +57,6 @@ class CompareDraftTests(unittest.TestCase):
         self.ocr = {engine: dict(version=1, status="text", text="same") for engine in self.workers}
         self.plan_change = {}
         self.revoke_on = None
-        self.enterContext(patch("consumer.draft._classify_lines", side_effect=AssertionError))
         self.enterContext(patch("consumer.draft_permit._classify_lines", side_effect=AssertionError))
         self.enterContext(patch("consumer.document._worker_digest", side_effect=self.digests.get))
         self.invoke = self.enterContext(patch("consumer.host.invoke", side_effect=self.dispatch))
@@ -40,10 +68,12 @@ class CompareDraftTests(unittest.TestCase):
         args = self.args
         if argv[0] == args["layout"]:
             self.assertIs(permit, self.parent)
-            self.assertEqual(argv[1:], ["13", "35", "--draft-print-v6"])
+            width, height = args["width"], args["height"]
+            self.assertEqual(argv[1:], [str(width), str(height), "--prepare-compare-v1"])
             self.assertIs(data, args["pixels"])
             self.events.append("layout")
-            reply = layout_reply(13, 35, self.boxes, faint=self.boxes[-1:])
+            reply = prepared_reply(layout_reply(width, height, self.boxes, faint=self.boxes[-1:]),
+                                   width, height, mode="compare")
         elif argv[0] == args["planner"]:
             self.assertIs(type(permit), PagePermit)
             if argv[1:] == ["--version"]:
@@ -70,7 +100,7 @@ class CompareDraftTests(unittest.TestCase):
                 self.parent.revoke()
                 self.assertTrue(permit.revoked())
             reply = self.ocr[engine]
-        return json.dumps(reply).encode()
+        return reply if isinstance(reply, bytes) else json.dumps(reply).encode()
 
     def draft(self, **changes):
         args = self.args | changes

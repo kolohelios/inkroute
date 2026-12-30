@@ -149,10 +149,11 @@ planner, **not** a request to compare workers). This is not a confidence score.
 Italic print can appear cursive and upright handwriting can appear printed.
 
 The [Rust classifier](../tools/inkroute/src/script.rs) measures stroke paths
-at two scales. The launcher sends the trusted layout helper a batch of
-unpadded grayscale lines, not OCR candidates or labels. It recomputes the
-routes from the same pixels before granting OCR. A failed helper or route
-mismatch discards the draft; neither is treated as an `unknown` reading.
+at two scales. Rust first classifies unpadded lines during page preparation.
+Before granting OCR the launcher sends a separate batch of the same unpadded
+pixels to the trusted helper, without supplying the proposed labels. A failed
+helper or any mismatch in kind, reason or slant discards the draft; neither
+is treated as an `unknown` reading.
 
 ## Compare two independent readings
 

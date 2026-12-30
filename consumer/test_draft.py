@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from consumer.draft import DraftPermit, _validate_layout, draft_page
-from consumer.permit import PagePermit
+from consumer.permit import MAX_PIXELS, PADDING, PagePermit
 
 
 VISION = "apple_vision"
@@ -33,6 +33,48 @@ def layout_reply(width, height, lines=(), status="Scanned", faint=(), gutter=Non
                 gutter=gutter, grid=grid)
 
 
+def prepared_reply(layout, width, height, mode="print", labels=None):
+    """Build a synthetic private-helper reply without validating the inner layout."""
+    baseline = {"print": "print-grid-v6", "script": "script-slant-v2",
+                "compare": "compare-lines-v2"}[mode]
+    boxes = layout.get("lines")
+    boxes = boxes if isinstance(boxes, list) else []
+    # Keep the outer region schema usable even for malformed inner rectangles.
+    boxes = [box if (isinstance(box, list) and len(box) == 4
+                     and all(type(v) is int for v in box)
+                     and 0 <= box[0] < box[0] + box[2] <= width
+                     and 0 <= box[1] < box[1] + box[3] <= height)
+             else [0, 0, 1, 1] for box in boxes]
+    status = layout.get("status")
+    blocking_statuses = {"Unsplit": "unsplit", "LimitReached": "layout_limit",
+                         "UnresolvedColumns": "unresolved_columns", "UnresolvedGrid": "unresolved_grid"}
+    reason = blocking_statuses.get(status) if isinstance(status, str) else None
+    if reason is None:
+        if not boxes:
+            reason = "no_lines"
+        elif len(boxes) > (16 if mode == "compare" else 32):
+            reason = "attempt_limit"
+        elif any((w + 2 * PADDING) * (h + 2 * PADDING) > MAX_PIXELS for _, _, w, h in boxes):
+            reason = "crop_limit"
+    regions, labels = [], labels or []
+    if reason is not None:
+        labels = []
+    else:
+        for i, (x, y, w, h) in enumerate(boxes, 1):
+            kind = "unknown_line" if mode == "compare" else "print"
+            if mode == "script":
+                kind = labels[i - 1]["kind"] if i <= len(labels) else "unknown"
+                if kind == "unknown":
+                    kind = "mixed"
+            left, top = x * 10_000 // width, y * 10_000 // height
+            right = ((x + w) * 10_000 + width - 1) // width
+            bottom = ((y + h) * 10_000 + height - 1) // height
+            regions.append(dict(id=f"line-{i}", kind=kind, origin="detected",
+                                bbox=[left, top, right - left, bottom - top]))
+    return dict(layout=layout, baseline=baseline, reason=reason, regions=regions,
+                classifications=labels)
+
+
 class DraftTests(unittest.TestCase):
     def setUp(self):
         self.inputs = dict(page=7, width=13, height=11, pixels=bytes(range(143)),
@@ -52,7 +94,10 @@ class DraftTests(unittest.TestCase):
 
     def layout_argv(self):
         args = self.inputs
-        return [args["layout"], str(args["width"]), str(args["height"]), "--draft-print-v6"]
+        return [args["layout"], str(args["width"]), str(args["height"]), "--prepare-print-v1"]
+
+    def prepare(self, layout):
+        return prepared_reply(layout, self.inputs["width"], self.inputs["height"])
 
     def assert_layout_only(self, invoke):
         invoke.assert_called_once()
@@ -79,7 +124,7 @@ class DraftTests(unittest.TestCase):
             self.assertEqual(argv, self.layout_argv())
             self.assertEqual(data, args["pixels"])
             self.layout_hook()
-            reply = self.layout
+            reply = self.layout if isinstance(self.layout, bytes) else self.prepare(self.layout)
         elif stage == args["planner"]:
             if argv[1:] == ["--version"]:
                 return b"inkroute 0.1.0\n"
@@ -259,7 +304,8 @@ class DraftTests(unittest.TestCase):
         ):
             with self.subTest(case=label):
                 self.assert_invalid_layout(valid | dict(grid=bad))
-        raw = json.dumps(valid).replace('"horizontal":', f'"horizontal": {h}, "horizontal":', 1)
+        raw = json.dumps(self.prepare(valid))
+        raw = raw.replace('"horizontal":', f'"horizontal": {h}, "horizontal":', 1)
         self.assert_invalid_layout(raw.encode())
         self.assert_invalid_layout(valid | dict(gutter=[24, 48]))
         for status in ("Unsplit", "LimitReached", "UnresolvedColumns", "UnresolvedGrid"):
@@ -335,7 +381,9 @@ class DraftTests(unittest.TestCase):
                                             vertical=[[18, 21], [2100, 2103], [4070, 4073]]))
         gaps = [[x, 0, 1, 38] for x in range(4097)]
         valid = self.layout | dict(uncovered=[[0, 0, 2, 38], *gaps[2:]])
-        raw = json.dumps(valid).encode().ljust(128 * 1024)
+        payload = json.dumps(self.prepare(valid)).encode()
+        self.assertLess(len(payload), 128 * 1024)
+        raw = payload.ljust(128 * 1024)
         self.layout = raw
         report = self.draft()
         self.layout = valid
@@ -413,15 +461,16 @@ class DraftTests(unittest.TestCase):
     def test_invalid_layout_replies_fail_closed(self):
         valid = self.layout
         first, second = valid["lines"]
+        raw = json.dumps(self.prepare(valid))
         for label, reply in (
-            ("utf8", b"\xff"), ("trailing", json.dumps(valid).encode() + b" {}"),
-            ("duplicate", b'{"status":"Scanned","lines":[],"lines":[],'
-                          b'"uncovered":[[0,0,13,11]],"faint":[],"gutter":null,"grid":null}'),
-            *((f"duplicate {key} key", (json.dumps(valid)[:-1] + "," + json.dumps({key: valid[key]})[1:]).encode())
-              for key in ("faint", "gutter", "grid")),
+            ("utf8", b"\xff"), ("trailing", raw.encode() + b" {}"),
+            *((f"duplicate {key} key",
+               raw.replace(f'"{key}":', f'"{key}": {json.dumps(valid[key])}, "{key}":', 1).encode())
+              for key in ("lines", "faint", "gutter", "grid")),
             *((f"missing {key}", {k: v for k, v in valid.items() if k != key})
               for key in ("faint", "gutter", "grid")),
             ("unknown field", valid | dict(extra=0)), ("status", valid | dict(status="Other")),
+            ("status type", valid | dict(status=[])), ("lines type", valid | dict(lines=None)),
             ("partial scan", valid | dict(status="LimitReached")),
             ("unsplit proposals", valid | dict(status="Unsplit")),
             ("whole page", layout_reply(13, 11, [[0, 0, 13, 11]])),
@@ -438,10 +487,38 @@ class DraftTests(unittest.TestCase):
                 uncovered=[[0, 0, 13, 1], [0, 1, 2, 2], [9, 1, 3, 2], [0, 3, 13, 8]])),
         ):
             with self.subTest(case=label):
-                self.layout = reply
-                self.invoke.reset_mock()
-                self.assertIsNone(self.draft())
-                self.assert_layout_only(self.invoke)
+                self.assert_invalid_layout(reply)
+
+    def test_tampered_prepared_replies_fail_closed_before_planning(self):
+        ready = self.prepare(self.layout)
+        blocked = self.prepare(layout_reply(13, 11, status="Unsplit"))
+        first, second = ready["regions"]
+        moved, = self.prepare(layout_reply(13, 11, [[3, 1, 8, 2]]))["regions"]
+        x, y, w, h = first["bbox"]
+        # This still rounds inward to the same pixel rectangle, but is not canonical.
+        noncanonical = [x - 1, y, w + 1, h]
+        labels = [dict(kind="print", reason="upright_strokes", slant=0) for _ in ready["regions"]]
+        for label, reply in (
+            ("unexpected envelope status", ready | dict(status="Scanned")),
+            ("status disagrees with reason", blocked | dict(layout=layout_reply(13, 11))),
+            ("unexpected reason", ready | dict(reason="no_lines")),
+            ("invalid reason type", ready | dict(reason=False)),
+            ("omitted blocking reason", blocked | dict(reason=None)),
+            ("wrong baseline", ready | dict(baseline="script-slant-v2")),
+            ("moved region", ready | dict(regions=[moved, second])),
+            ("reordered regions", ready | dict(regions=[second, first])),
+            ("extra region", ready | dict(regions=[first, second, moved | dict(id="line-3")])),
+            ("noncanonical bbox", ready | dict(regions=[first | dict(bbox=noncanonical), second])),
+            ("wrong kind", ready | dict(regions=[first | dict(kind="unknown_line"), second])),
+            ("unexpected labels in print mode", ready | dict(classifications=labels)),
+            ("invalid labels type", ready | dict(classifications=None)),
+            ("blocked with regions", blocked | dict(regions=[first])),
+            ("blocked with labels", blocked | dict(classifications=labels)),
+        ):
+            with self.subTest(case=label):
+                self.assert_invalid_layout(json.dumps(reply).encode())
+        self.assertEqual(self.plans, [])
+        self.assertEqual(self.crops, [])
 
     def test_invalid_two_column_replies_fail_closed(self):
         self.set_columns()
@@ -644,6 +721,20 @@ class DraftTests(unittest.TestCase):
             self.assertEqual(attempt["status"], line["status"])
             self.assertIsNone(attempt["text"])
             self.assertIsNone(line["text"])
+
+    def test_revocation_during_column_validation_stops_before_planning(self):
+        self.set_columns()
+        permit = DraftPermit(**self.inputs)
+        from consumer.draft import _band_ink
+
+        def revoke(*args):
+            permit.revoke()
+            return _band_ink(*args)
+
+        with patch("consumer.draft._band_ink", side_effect=revoke):
+            self.assertIsNone(draft_page(**self.inputs, enabled=True, permit=permit))
+        self.assertTrue(permit.revoked())
+        self.assert_layout_only(self.invoke)
 
     def test_revocation_during_layout_or_ocr_discards_report_and_stops(self):
         for during in ("layout", "ocr"):

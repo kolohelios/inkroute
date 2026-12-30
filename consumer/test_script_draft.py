@@ -10,7 +10,7 @@ from unittest.mock import Mock, call, patch
 from consumer import host
 from consumer.draft import DraftPermit, _planner_bounds, draft_page
 from consumer.permit import PagePermit
-from consumer.test_draft import layout_reply
+from consumer.test_draft import layout_reply, prepared_reply
 
 
 VISION, REVCITY = host.VISION, host.REVCITY
@@ -29,6 +29,7 @@ class ScriptDraftTests(unittest.TestCase):
                            recognizer="/synthetic-script/recognize", vision="/synthetic-script/vision",
                            classify_script=True, revcity="/synthetic-script/revcity", revcity_pin=PIN)
         self.parent = None
+        self.mode = "script"
         self.request = None
         self.events = []
         self.ocr_status = "text"
@@ -67,10 +68,13 @@ class ScriptDraftTests(unittest.TestCase):
                     labels.append(self.classify([x, y, w, h]))
                     data = data[8+w*h:]
                 return json.dumps(labels).encode()
-            self.assertEqual(argv[1:], ["13", "11", "--draft-print-v6"])
+            width, height = args["width"], args["height"]
+            self.assertEqual(argv[1:], [str(width), str(height), f"--prepare-{self.mode}-v1"])
             self.assertIs(data, args["pixels"])
             self.events.append("layout")
-            reply = layout_reply(13, 11, self.boxes, faint=[self.boxes[-1]])
+            labels = [self.classify(box) for box in self.boxes] if self.mode == "script" else None
+            reply = prepared_reply(layout_reply(width, height, self.boxes, faint=self.boxes[-1:]),
+                                   width, height, mode=self.mode, labels=labels)
         elif stage == args["planner"]:
             self.assertIs(type(permit), PagePermit)
             if argv[1:] == ["--version"]:
@@ -102,10 +106,11 @@ class ScriptDraftTests(unittest.TestCase):
                 self.assertTrue(permit.revoked())
             status = self.ocr_status if engine == REVCITY else "text"
             reply = dict(version=1, status=status, text="synthetic" if status == "text" else None)
-        return json.dumps(reply).encode()
+        return reply if isinstance(reply, bytes) else json.dumps(reply).encode()
 
     def draft(self, **options):
         args = self.inputs | options
+        self.mode = "script" if args["classify_script"] else "print"
         self.parent = DraftPermit(**args)
         return draft_page(**args, enabled=True, permit=self.parent)
 
@@ -125,6 +130,9 @@ class ScriptDraftTests(unittest.TestCase):
         self.assertEqual((lines[2]["status"], lines[2]["text"]), ("manual", None))
         self.assertEqual(self.classify.call_args_list,
                          [call(box) for box in self.boxes] * 2)
+        layout = self.inputs["layout"]
+        self.assertEqual([inv.args[0] for inv in self.invoke.call_args_list if inv.args[0][0] == layout],
+                         [[layout, "13", "11", "--prepare-script-v1"], [layout, "--script-slant-v2"]])
 
     def test_default_shape_and_no_classifier_call(self):
         report = self.draft(classify_script=False, revcity=None, revcity_pin=None)
@@ -218,24 +226,45 @@ class ScriptDraftTests(unittest.TestCase):
         self.assertIsNone(self.draft())
         self.assertEqual(self.events, ["layout"])
         self.assertEqual(self.classify.call_count, 6)
-        self.assertEqual(self.invoke.call_count, 3)  # Layout plus two classification batches.
+        self.assertEqual(self.invoke.call_count, 2)  # Preparation plus independent recomputation.
 
-    def test_classification_failure_or_revocation_blocks_planning(self):
-        for failure in (PermissionError(), TimeoutError(), dict(PRINT, slant=True)):
-            with self.subTest(failure=failure):
+    def test_same_kind_with_changed_label_details_stops_before_planning(self):
+        for changed in ([PRINT, dict(CURSIVE, slant=-25), UNKNOWN],
+                        [PRINT, CURSIVE, dict(UNKNOWN, reason="few_strokes")]):
+            with self.subTest(changed=changed):
                 self.events.clear()
-                self.classify.side_effect = [PRINT, CURSIVE, UNKNOWN, failure, CURSIVE, UNKNOWN]
+                self.invoke.reset_mock()
+                self.classify.side_effect = self.labels + changed
                 self.assertIsNone(self.draft())
                 self.assertEqual(self.events, ["layout"])
-        self.events.clear()
+                self.assertEqual(self.invoke.call_count, 2)
+        self.verify.assert_not_called()
 
-        def revoke(box):
-            self.parent.revoke()
-            return self.classify_line(box)
+    def test_classification_failure_or_revocation_blocks_planning(self):
+        for prior in ([], self.labels):
+            for failure in (PermissionError(), TimeoutError(), dict(PRINT, slant=True)):
+                with self.subTest(recompute=bool(prior), failure=failure):
+                    self.events.clear()
+                    self.invoke.reset_mock()
+                    self.classify.side_effect = prior + [failure, CURSIVE, UNKNOWN]
+                    self.assertIsNone(self.draft())
+                    self.assertEqual(self.events, ["layout"])
+                    self.assertEqual(self.invoke.call_count, 1 + bool(prior))
 
-        self.classify.side_effect = revoke
-        self.assertIsNone(self.draft())
-        self.assertEqual(self.events, ["layout"])
+        for revoke_on in (1, len(self.boxes) + 1):
+            with self.subTest(revoke_on=revoke_on):
+                self.events.clear()
+                self.classify.reset_mock()
+
+                def revoke(box):
+                    if self.classify.call_count == revoke_on:
+                        self.parent.revoke()
+                    return self.classify_line(box)
+
+                self.classify.side_effect = revoke
+                self.assertIsNone(self.draft())
+                self.assertTrue(self.parent.revoked())
+                self.assertEqual(self.events, ["layout"])
         self.verify.assert_not_called()
 
     def test_child_recomputes_kinds_and_rejects_tampered_binding(self):
@@ -247,7 +276,8 @@ class ScriptDraftTests(unittest.TestCase):
                       bbox=_planner_bounds(box, 13, 11))
         review = {k: args[k] for k in ("page", "width", "height", "pixels", "planner", "recognizer",
                                       "revcity_pin")}
-        review.update(regions=[region], workers={VISION: args["vision"], REVCITY: args["revcity"]})
+        review.update(regions=[region], workers={VISION: args["vision"], REVCITY: args["revcity"]},
+                      classifications=[CURSIVE])
         for change in (dict(pixels=bytes(143)), dict(revcity_pin="0" * 64),
                        dict(workers={VISION: args["vision"], REVCITY: "/other/revcity"}),
                        *(dict(regions=[region | dict(kind=kind)])
@@ -259,6 +289,7 @@ class ScriptDraftTests(unittest.TestCase):
         self.assertIsNone(parent._derive(detected=[box], **review))
         parent.revoke()
         self.assertTrue(child.revoked())
+        review.pop("classifications")
         self.assertFalse(child.claim(**review))
 
 
