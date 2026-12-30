@@ -36,6 +36,32 @@ pixel hashes. Script typography does not simulate the variation of real hands.
 These fixed development examples are neither a held-out set nor evidence of
 historical accuracy. Keep future test documents, templates and hands separate.
 
+## Paragraph development suite
+
+```sh
+bash evaluation/pages.sh --paragraphs
+bash evaluation/pages.sh --paragraphs --vision  # macOS
+```
+
+`synthetic-paragraphs-v1` uses [three separate print pages](paragraph_fixtures.py):
+a spaced letter, aligned columns and first-line indentation with uniform
+leading. Only the image enters the [packaged draft](../consumer/DRAFT.md#paragraph-candidates).
+The [scorer](paragraph_scores.py) attributes lines by the same one-to-one
+localization as the ordinary suite. `exact_groups` requires identical ordered
+membership; page-level inversions measure order between groups separately.
+`join_tp`, `join_fp` and `join_fn` count directed adjacent line pairs within
+groups. Unmatched joins cost false positives; refusals retain all reference
+groups and joins. Vision-only `text_exact_groups` also requires a non-null
+normalized text match. Page edits still use the original line stream.
+
+On Apple Silicon, portable and native runs each localized 28/28 lines with
+zero inversions in 117 pairs, grouped 12/12 blocks exactly (5, 4, 3), and
+recovered 16/16 joins with no extras. Vision matched 12/12 normalized group
+texts and had 0/951 character and 0/182 word edits. With the same pixels and
+worker, removing the two new fields reproduced each ordinary line report.
+These are synthetic development results, not a measure of historical accuracy
+or time saved in review. Do not pool them with the five-page suite.
+
 ## Tilted print development suite
 
 ```sh

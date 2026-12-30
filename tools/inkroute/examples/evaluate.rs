@@ -1,5 +1,6 @@
 //! Evaluation driver and private layout helper for the opt-in draft package.
 use inkroute::layout::Layout;
+use inkroute::paragraphs::{group_lines, DraftLine};
 use inkroute::Crop;
 use serde_json::json;
 use std::io::{self, Read};
@@ -9,7 +10,28 @@ use std::time::{Duration, Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let width = args.next().ok_or("missing width")?.parse()?;
+    let first = args.next().ok_or("missing width")?;
+    if first == "--paragraphs-v1" && args.next().is_none() {
+        // No raster, worker configuration or alternative readings enter this pass.
+        let mut bytes = Vec::new();
+        const LIMIT: u64 = 4 * 1024 * 1024;
+        io::stdin().take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > LIMIT as usize {
+            return Err("oversized draft".into());
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Draft {
+            lines: Vec<DraftLine>,
+            grid_top: Option<u32>,
+        }
+        let draft: Draft = serde_json::from_slice(&bytes)?;
+        let groups =
+            group_lines(&draft.lines, draft.grid_top).map_err(|_| "invalid draft lines")?;
+        println!("{}", serde_json::to_string(&groups)?);
+        return Ok(());
+    }
+    let width = first.parse()?;
     let height = args.next().ok_or("missing height")?.parse()?;
     let mut bytes = Vec::new();
     io::stdin()

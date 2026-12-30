@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 pub mod layout;
+pub mod paragraphs;
 mod worker;
 
 use std::path::Path;

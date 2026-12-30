@@ -12,6 +12,7 @@ from time import monotonic
 
 from consumer.draft import DraftPermit, draft_page
 from consumer.draft_png import decode_png
+from consumer.host import invoke, unique
 from consumer.permit import _absolute
 from consumer.runtime import _absolute_normal
 
@@ -20,14 +21,15 @@ _ALLOW = "--allow-synthetic-draft"
 _CLASSIFY = "--classify-script"
 _COMPARE = "--compare-lines"
 _DESKEW = "--deskew"
-_USAGE = (f"usage: inkroute draft {_ALLOW} --page N "
+_PARAGRAPHS = "--paragraphs"
+_USAGE = (f"usage: inkroute draft {_ALLOW} --page N [{_PARAGRAPHS}] "
           "[--vision-worker /absolute/operator/trusted/executable] "
           f"[{_CLASSIFY} [--revcity-worker /canonical/runtime/inkroute-revcity "
           "--revcity-pin 64-hex]]\n"
-          f"       inkroute draft {_ALLOW} --page N {_COMPARE} "
+          f"       inkroute draft {_ALLOW} --page N {_COMPARE} [{_PARAGRAPHS}] "
           "--vision-worker /absolute/operator/trusted/executable "
           "--revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex\n"
-          f"       inkroute draft {_ALLOW} --page N {_DESKEW} "
+          f"       inkroute draft {_ALLOW} --page N {_DESKEW} [{_PARAGRAPHS}] "
           "[--vision-worker /absolute/operator/trusted/executable]")
 _INPUT_LIMIT = 8 * 1024 * 1024
 _REPORT_LIMIT = 16 * 1024 * 1024
@@ -42,7 +44,7 @@ class _InvalidImage(Exception):
 def _parse(argv):
     values = {}
     args = iter(argv)
-    flags = (_ALLOW, _CLASSIFY, _COMPARE, _DESKEW)
+    flags = (_ALLOW, _CLASSIFY, _COMPARE, _DESKEW, _PARAGRAPHS)
     for arg in args:
         if arg in values or arg not in (*flags, "--page", "--vision-worker",
                                          "--revcity-worker", "--revcity-pin"):
@@ -78,7 +80,7 @@ def _parse(argv):
     if classify or compare:
         mode_inputs.update(revcity=revcity, revcity_pin=pin)
         mode_inputs["compare_lines" if compare else "classify_script"] = True
-    return number, vision, mode_inputs, deskew
+    return number, vision, mode_inputs, deskew, _PARAGRAPHS in values
 
 
 def _error(reason, status):
@@ -157,7 +159,7 @@ def main(argv, *, planner, layout, recognizer) -> int:
         print(_USAGE)
         return 0
     try:
-        page, vision, mode_inputs, deskew = _parse(argv)
+        page, vision, mode_inputs, deskew, paragraphs = _parse(argv)
     except ValueError:
         return _error("usage", 2)
 
@@ -210,6 +212,22 @@ def main(argv, *, planner, layout, recognizer) -> int:
         check()
         if report is not None:
             report = dict(report, draft_version=1)
+            if paragraphs:
+                # Only selected line text crosses the private Rust helper boundary.
+                lines = [dict(pixel_bounds=line["pixel_bounds"], column=line["column"],
+                              cell=line["cell"], text=line["text"] if line["status"] == "text" else None)
+                         for line in report["lines"]]
+                grid = report["grid"]
+                request = dict(lines=lines, grid_top=grid["horizontal"][0][0] if grid else None)
+                data = json.dumps(request, ensure_ascii=False).encode("utf-8")
+                raw = invoke([layout, "--paragraphs-v1"], data, 4 * 1024 * 1024, permit=permit)
+                groups = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+                if (type(groups) is not list or any(not group["line_ids"] for group in groups)
+                        or [key for group in groups for key in group["line_ids"]]
+                        != [line["id"] for line in report["lines"]]):
+                    raise ValueError("paragraph line mismatch")
+                report.update(paragraphs_version=1, paragraphs=groups)
+                check()
             if deskew:
                 report = dict(
                     draft_version=2, baseline="deskew-v1", review_required=True,
