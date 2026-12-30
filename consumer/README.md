@@ -138,11 +138,15 @@ Refusal, invalid replies from layout or planning, and observed revocation
 discard the draft (`None`). No acceptance, saving or automatic retry.
 
 - Input: tightly packed 8-bit grayscale `bytes`, at most 4,194,304 pixels,
-  each side 1–10,000. Projection detects top-to-bottom bands. The
-  `single-column-print-v1` baseline assumes print; it cannot classify script,
+  each side 1–10,000. `single-column-print-v2` preserves the primary print
+  bands and checks gaps for faint strokes before dispatch. Use the matching
+  `evaluate` build: `--draft-print` is an internal layout mode, not a planner
+  flag. The baseline assumes print; it cannot classify script,
   correct rotation, separate columns or infer table structure.
 - Output: `review_required`, page geometry and digest, `layout_status`,
-  `detected`, `uncovered` and ordered `lines`. Use each line's verbatim `text`
+  `detected`, `uncovered` and ordered `lines`. `faint` is an ordered subset of
+  `detected`, not additional work. Each line's `detection` is `primary` or
+  `faint`, a proposal source rather than confidence. Use its verbatim `text`
   or show its unresolved `status` in place. `pixel_bounds` are half-open
   `[left, top, width, height]` in original pixels. Lines retain planner steps,
   policy, attempts and, for OCR, padding and crop digest. Vision is the only

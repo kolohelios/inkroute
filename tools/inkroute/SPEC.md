@@ -94,7 +94,22 @@ request. At most 512 manual boxes are accepted.
 This is a synthetic baseline, not a general page detector. Faint strokes,
 noise, adjacent columns, touching lines, broken rules and merged cells can
 cause omissions, splits or merges. Inspect the original, correct the boxes and
-supply explicit labels before any subsequent planning or recognition.
+supply explicit labels when using the reviewed-region workflow.
+
+`Crop::segment_print()` is a separate, automatic draft path for a whole
+upright, single-column synthetic print page. It keeps the `Mixed` proposals
+and scans only full-width row gaps on a successful scan. Pixels below 208
+form candidate bands separated from primary lines by at least one paper row.
+A stroke pixel needs a vertical neighbor. At least three rows must each have
+three supported runs spaced by at least two columns. Supported ink must occupy
+at most 75% of a wider-than-tall box. These heuristics can miss short or pale
+text and mistake patterns for print. They are not calibrated confidence.
+
+The method returns the merged top-down review plus the additional boxes as
+an ordered subset. It never proposes the whole page. Over 512 combined bands
+discards all proposals with `LimitReached`; the [draft host](../../consumer/README.md#experimental-page-draft)
+separately refuses OCR above 32 lines. A second detection pass is not an OCR
+retry. It does not change the reviewed register or ruled-table detector.
 
 ## Experimental adapter v1 (Rust library only, Linux and macOS)
 
