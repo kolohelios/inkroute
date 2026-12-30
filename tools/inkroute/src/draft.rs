@@ -180,7 +180,10 @@ impl Crop<'_> {
     }
 
     // The planner round trip has already established that the box fits the page.
-    fn classify_draft_line(&self, [x, y, w, h]: Rect) -> Result<Classification, Invalid> {
+    pub(crate) fn classify_draft_line(
+        &self,
+        [x, y, w, h]: Rect,
+    ) -> Result<Classification, Invalid> {
         let stride = self.width as usize;
         let mut pixels = Vec::with_capacity((w * h) as usize);
         for row in y..y + h {

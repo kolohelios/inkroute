@@ -62,7 +62,7 @@ pub struct Step {
 #[derive(Debug, Serialize)]
 pub struct Plan {
     version: u16,
-    policy: &'static str,
+    pub(crate) policy: &'static str,
     pub page: u32,
     review_required: bool,
     pub steps: Vec<Step>,
