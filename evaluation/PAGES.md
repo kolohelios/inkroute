@@ -1,0 +1,90 @@
+# Whole-page development benchmark
+
+Does an unassisted draft preserve enough of a document to review? Run the
+[packaged draft](../consumer/DRAFT.md) once on each of five invented pages,
+without supplying labels, regions, order, transcription or template ID.
+This measures the current print baseline, not a handwriting classifier.
+
+```sh
+# Portable: layout and manual routing only, no OCR engine or system fonts.
+bash evaluation/pages.sh
+# macOS 14+ with the native SDK, Arial and Apple Chancery installed:
+bash evaluation/pages.sh --vision
+```
+
+Run from the Inkroute root with Nix. The script builds `.#draft` or uses a
+trusted `INKROUTE_DRAFT_BIN` override. The native run compiles the local
+Vision adapter once. Neither mode accepts external documents or requires a
+model download, credentials or network inference. CI runs portable mode and
+scorer tests, not the native font benchmark. The regular register smoke test
+still checks native Vision independently.
+
+## What enters the draft
+
+[Rendering](page_fixtures.py) produces a 960×1120 grayscale image and a
+separate ordered list of reference regions. Each box encloses the pixels
+changed by an individual text layer, accounting for contrast and skew.
+The [runner](page_runner.py) receives only the image and trusted executables.
+It sends a metadata-free PNG through stdin from an empty working directory
+with a cleared environment and the same page number for every invocation.
+References are used only by the [scorer](page_scores.py). No rescue boxes,
+manual reordering, alternative selection or retries.
+
+The native pages use installed print and script fonts. The portable set uses
+Pillow's default face throughout; compare results only for matching modes and
+pixel hashes. Script typography does not simulate the variation of real hands.
+These fixed development examples are neither a held-out set nor evidence of
+historical accuracy. Keep future test documents, templates and hands separate.
+
+## Reading `synthetic-pages-v1` JSON
+
+- `pages` and `totals` report counts without images or transcriptions. Divide
+  total edits by total reference units for micro-averaged error rates. Do not
+  average page percentages. Portable mode omits OCR scores entirely.
+- `char` and `word` compare all reference text in reading order against all
+  returned nonblank text in **emitted** order. Apply NFKC, case folding and
+  whitespace collapse, joining lines with a single space. Extra text counts;
+  an empty draft costs the full reference. A merge may preserve every word
+  yet lose structure. The scorer refuses comparisons above 100,000 normalized
+  characters per side or four million character pairs; it never truncates.
+- `geometry` counts reference regions and proposals. Positive-area contact
+  determines misses, splits, merges and spurious boxes. Attribution requires
+  a one-to-one intersection covering at least half the **union** of the boxes.
+  Smaller one-to-one intersections count as `weak_overlap`. Inversions use only
+  pairs of attributed regions on the same page. Zero pairs means no evidence.
+- `fields` credits a name or date only for an exact normalized reading on its
+  own attributed region. The denominator includes every target, even omissions.
+  `cell_localization_proxy` counts individually localized census values, not
+  recovered row/column identities. No table structure is inferred by scoring.
+- `styles` scores each reference slot separately by rendered style, treating
+  unattributed text as missing. These diagnostics do not sum to the page edit
+  score. `unresolved_text` counts regions without attributable geometry;
+  `missing_text` also includes attributable regions without a reading.
+- Keep valid refusals such as `attempt_limit` in the denominator. Inspect
+  `reasons`, `statuses` and `attempt_failures`. A broken invocation, invalid
+  provenance or malformed report stops the run rather than dropping a page.
+- `elapsed_ms` is observed subprocess wall time including layout, startup,
+  transport and any OCR, not just model inference. Rendering, compilation and
+  scoring are excluded. `review_seconds` is null: no human time was measured.
+
+## First native observation
+
+Apple Silicon macOS 27.0, Pillow 13.0.0, `print-columns-v3`, packaged command
+from `19c1035c`. One run, not a CI threshold. Times vary with the machine.
+
+| Synthetic page | Localized / reference | Character edits | Word edits | ms |
+| --- | ---: | ---: | ---: | ---: |
+| Birth certificate, print labels and script values | 6/6 | 0/103 | 0/17 | 1,255 |
+| Ruled census, three script name/date rows | 1/9 | 0/127 | 0/22 | 1,149 |
+| Script letter | 7/7 | 1/167 | 1/31 | 1,440 |
+| Mixed parish register | 7/7 | 0/116 | 0/17 | 1,341 |
+| Degraded print, 1.4° skew, uneven contrast and specks | 3/6 | 168/168 | 27/27 | 117 |
+| **Total** | **24/35** | **169/681** | **28/114** | **5,302** |
+
+The census produced four merged boxes (the headers and three rows). Its
+flattened text was exact, but **0/6** values could be linked to individual
+cells. Across all pages, **4/8** names and **4/8** dates were individually
+correct. There were no inversions among 60 comparable pairs. The degraded
+page yielded 78 proposals, 73 spurious, so the 32-attempt guard blocked OCR.
+Reducing false proposals and preserving table cells are distinct from fixing
+recognizer errors. Do not raise the guard or omit the page to improve scores.

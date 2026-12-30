@@ -43,7 +43,9 @@ nix build --no-update-lock-file --out-link result-draft .#draft
 ```
 
 Use synthetic fixtures only. This print baseline does not classify handwriting.
-The default planner package is unchanged.
+The default planner package is unchanged. Run `bash evaluation/pages.sh` for
+the [five-page development benchmark](evaluation/PAGES.md), or add `--vision`
+on macOS to measure recognition as well as layout.
 
 ## Opt-in local recognition
 
