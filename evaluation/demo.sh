@@ -11,7 +11,7 @@ esac
 
 if "$native"; then
   [[ $(uname -s) == Darwin ]] || fail 'Vision requires macOS; use --layout-only instead'
-  command -v xcrun >/dev/null || fail 'Vision requires xcrun and the macOS SDK'
+  [[ -x /usr/bin/xcrun ]] || fail 'Vision requires xcrun and the macOS SDK'
 fi
 command -v nix >/dev/null || fail 'Nix is required for the document development shell'
 
@@ -26,7 +26,7 @@ set -- "$binary"
 if "$native"; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  xcrun swiftc -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$tmp/vision" ||
+  bash adapters/vision/swiftc.sh -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$tmp/vision" ||
     fail 'Could not compile the Vision worker; check the Swift toolchain and macOS SDK'
   set -- "$@" --vision "$tmp/vision"
 fi

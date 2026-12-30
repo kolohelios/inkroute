@@ -19,7 +19,7 @@ INKROUTE_PLANNER_BIN="$1" INKROUTE_PREPARE_BIN="$2" \
   nix develop --no-update-lock-file .#document --command python3 -B -m unittest \
     consumer.test_compare_draft.NativeCompareTests
 if [[ $(uname -s) == Darwin ]]; then
-  xcrun swiftc -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
+  bash adapters/vision/swiftc.sh -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
   set -- "$@" --vision "$out/vision"
 fi
 # Unassisted print uses the same binaries, but never the reviewed fixture labels.

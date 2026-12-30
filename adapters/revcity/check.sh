@@ -8,7 +8,7 @@ trap 'rm -rf "$out"' EXIT
 export INKROUTE_LINE_TEST_DIR
 INKROUTE_LINE_TEST_DIR=$(cd "$out" && pwd -P)
 export INKROUTE_REVCITY="$root/inkroute-revcity"
-xcrun swiftc adapters/vision/{VisionWorker,main}.swift -o "$out/inkroute-vision"
+bash adapters/vision/swiftc.sh adapters/vision/{VisionWorker,main}.swift -o "$out/inkroute-vision"
 "$root/venv/bin/python" -IB - > "$out/line" <<'PY'
 import sys
 from PIL import Image, ImageDraw, ImageFont

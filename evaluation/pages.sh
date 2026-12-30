@@ -39,7 +39,7 @@ if "$recovery"; then
   set -- "$@" --allow-missing-value
 fi
 if "$native"; then
-  xcrun swiftc -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
+  bash adapters/vision/swiftc.sh -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
   set -- "$@" --vision "$out/vision"
 fi
 nix develop --no-update-lock-file .#document --command python3 -B -m "$module" "$@"

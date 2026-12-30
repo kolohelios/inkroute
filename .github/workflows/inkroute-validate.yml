@@ -54,9 +54,9 @@ jobs:
         run: nix develop --no-update-lock-file .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime consumer.test_permit consumer.test_draft consumer.test_script evaluation.test_script_reference consumer.test_script_draft consumer.test_compare_draft
       - name: Verify held-out splits and evaluation metrics
         run: python3 -B evaluation/test_metrics.py
-      - name: Exercise Apple Vision with synthetic crops
+      - name: Exercise Apple Vision with synthetic crops inside the Nix shell
         if: runner.os == 'macOS'
-        run: bash adapters/vision/check.sh
+        run: nix develop --no-update-lock-file . --command bash adapters/vision/check.sh
       - name: Check the flake and build the planner and opt-in packages
         run: |
           nix flake check --no-update-lock-file .

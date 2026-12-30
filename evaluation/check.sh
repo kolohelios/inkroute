@@ -6,7 +6,7 @@ shift
 bash adapters/revcity/verify.sh "$root"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-xcrun swiftc adapters/vision/{VisionWorker,main}.swift -o "$out/inkroute-vision"
+bash adapters/vision/swiftc.sh adapters/vision/{VisionWorker,main}.swift -o "$out/inkroute-vision"
 nix develop --no-update-lock-file --command cargo build --locked --manifest-path tools/inkroute/Cargo.toml \
   --target-dir "$out/target" --bin inkroute --example evaluate >&2
 "$root/venv/bin/python" -B evaluation/run.py "${1:?choose development or held_out}" \
