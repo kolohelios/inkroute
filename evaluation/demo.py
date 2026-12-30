@@ -5,6 +5,7 @@ from itertools import chain
 from pathlib import Path
 
 from consumer.document import _worker_digest
+from evaluation.cursive import cursive_page
 from evaluation.demo_view import render
 from evaluation.metrics import normalize
 from evaluation.page_fixtures import pages
@@ -17,7 +18,8 @@ _TITLES = {
     "birth_certificate": "Birth certificate",
     "census": "Ruled census",
     "letter": "Letter (font)",
-    "pen_slanted_joined": "Letter (joined pen strokes)",
+    "pen_slanted_joined": "Letter (individual glyphs with lowercase joins)",
+    "cursive_letter": "Same letter (continuous word strokes)",
 }
 
 
@@ -50,7 +52,7 @@ def walkthrough(binary, vision):
     mode = "local Apple Vision" if native else "layout only, no OCR"
     yield f"Inkroute | Synthetic drafts for review | {mode}"
     seen = []
-    for key, image, reference in chain(pages(native=native), pen_pages()):
+    for key, image, reference in chain(pages(native=native), pen_pages(), [cursive_page()]):
         if key not in _TITLES:
             continue
         seen.append(key)

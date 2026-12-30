@@ -41,8 +41,9 @@ bash evaluation/demo.sh
 ```
 
 This builds the experimental draft command and a temporary Apple Vision
-worker. It prints a birth certificate, census and two letters in reading
-order, with proposed links, cell positions and normalized text mismatches
+worker. It prints a birth certificate, census, font letter and two renderings
+of a pen letter, including [continuous cursive](evaluation/cursive.png).
+Drafts appear in reading order, with proposed links, cell positions and normalized text mismatches
 shown against [known synthetic references](evaluation/README.md#terminal-walkthrough).
 No worker setup, image paths or API keys are needed. For layout without OCR
 on Linux or macOS, run `bash evaluation/demo.sh --layout-only`.
