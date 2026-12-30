@@ -48,6 +48,32 @@ seven deskewed rotations, four pen variants with script classification and
 three pages with paragraph grouping. These are checks of the same synthetic
 inputs, not additional accuracy samples.
 
+## Field pair development suite
+
+```sh
+bash evaluation/pages.sh --field-pairs
+bash evaluation/pages.sh --field-pairs --vision  # macOS
+```
+
+[`synthetic-field-pairs-v1`](field_pairs.py) runs the [opt-in command](../consumer/DRAFT.md#field-pair-candidates)
+on the five original pages plus a second certificate, a note with one isolated
+indent and two indented couplets. The original benchmark is unchanged. Only
+PNG pixels and trusted invocation options enter the CLI. The ordered target
+links stay with the scorer. Each end must match a distinct reference line
+through the existing one-to-one alignment and IoU ≥ 0.5 gate. A correct
+label → value link earns credit once. Extra, reversed and unattributed links
+count as false positives; missing links count as false negatives even on
+refused pages. `text_exact_pairs` additionally requires both normalized
+readings to match and is omitted in layout-only mode.
+
+On Apple Silicon both portable and Vision runs localized 54/54 lines and
+proposed seven links. Five were correct (two birth certificate, three lantern
+certificate); none were missed. **Both false links were in the poem.** The
+other four original pages and isolated-indent note produced no links. Vision
+read both lines exactly after normalization on all five correct links. These
+are two development forms, not held-out evidence of field semantics,
+historical handwriting accuracy or reduced review time.
+
 ## Paragraph development suite
 
 ```sh

@@ -1,4 +1,5 @@
 //! Assemble review-only wire reports from a private preparation and its execution.
+mod fields;
 mod lines;
 
 use crate::authorization::{DraftOptions, Report};
@@ -48,6 +49,16 @@ pub(crate) fn assemble(
         "gutter": layout.gutter, "grid": layout.grid, "reason": draft.reason,
     });
     inner["lines"] = Value::Array(lines);
+    if options.field_pairs {
+        // Never infer a form across table rows, cells or an empty grid.
+        let pairs = if layout.grid.is_none() {
+            fields::pairs(&grouping)
+        } else {
+            Vec::new()
+        };
+        inner["field_pairs_version"] = json!(1);
+        inner["field_pairs"] = serde_json::to_value(pairs).map_err(|_| Abort::InvalidReport)?;
+    }
     if options.paragraphs {
         let grid_top = layout
             .grid

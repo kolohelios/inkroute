@@ -144,9 +144,40 @@ def _validate_paragraphs(paragraphs, lines, grid=None):
     _check(offset == len(lines))
 
 
+def _validate_field_pairs(field_pairs, lines, grid=None):
+    """Validate references and geometry, not the heuristic that selected the pairs."""
+    _check(type(field_pairs) is list and len(field_pairs) <= len(lines) // 2)
+    _check(grid is None or not field_pairs)
+    indices = {line["id"]: index for index, line in enumerate(lines)}
+    last_value, starts = -1, {}
+    for number, pair in enumerate(field_pairs, 1):
+        _check(type(pair) is dict)
+        label_id = pair.get("label_line_id")
+        _check(type(label_id) is str and label_id in indices)
+        index = indices[label_id]
+        _check(last_value < index < len(lines) - 1)
+        last_value = index + 1
+        label, value = lines[index], lines[last_value]
+        column = label["column"]
+        _check(value["column"] == column)
+        x, y, w, h = label["pixel_bounds"]
+        a, b, c, d = value["pixel_bounds"]
+        _check(x < a < x + w and y + h <= b)
+        # Both member boxes are already validated against the page.
+        bounds = [x, y, max(x + w, a + c) - x, b + d - y]
+        expected = dict(id=f"field-{number}", label_line_id=label_id, value_line_id=value["id"],
+                        column=column, pixel_bounds=bounds, reason="repeated_indent")
+        _check(json.dumps(pair, sort_keys=True) == json.dumps(expected, sort_keys=True))
+        starts[index] = column
+    # A pair needs an immediate supporting pair, not merely a second
+    # indentation somewhere else on the page. Do not rerun the detector.
+    for index, column in starts.items():
+        _check(starts.get(index - 2) == column or starts.get(index + 2) == column)
+
+
 def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
-              revcity_digest=None, revcity_pin=None, compare_lines=False, paragraphs=False):
-    _check(type(compare_lines) is bool and type(paragraphs) is bool)
+              revcity_digest=None, revcity_pin=None, compare_lines=False, paragraphs=False, field_pairs=False):
+    _check(all(type(flag) is bool for flag in (compare_lines, paragraphs, field_pairs)))
     if compare_lines:
         _check(not classify_script and configured and digest is not None
                and revcity_digest is not None and _valid_pin(revcity_pin))
@@ -161,6 +192,9 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
     if paragraphs:
         header["paragraphs_version"] = 1
         fields.add("paragraphs")
+    if field_pairs:
+        header["field_pairs_version"] = 1
+        fields.add("field_pairs")
     _check(type(report) is dict and report.keys() == header.keys() | fields)
     _check(all(type(report[k]) is type(v) and report[k] == v for k, v in header.items()))
     layout = dict(status=report["layout_status"], lines=report["detected"],
@@ -219,10 +253,12 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
         _check(json.dumps(line, sort_keys=True) == json.dumps(expected, sort_keys=True))
     if paragraphs:
         _validate_paragraphs(report["paragraphs"], lines, report["grid"])
+    if field_pairs:
+        _validate_field_pairs(report["field_pairs"], lines, report["grid"])
     return report
 
 
-def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False):
+def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False, field_pairs=False):
     from evaluation.deskew_reference import correct
 
     _check(raw.endswith(b"\n") and raw.count(b"\n") == 1)
@@ -250,7 +286,8 @@ def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False)
 
     inner = json.dumps(report["draft"], separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     corrected = Image.frombytes("L", (width, rows), raster)
-    draft = _validate((inner + "\n").encode(), corrected, raster, configured, digest, paragraphs=paragraphs)
+    draft = _validate((inner + "\n").encode(), corrected, raster, configured, digest,
+                      paragraphs=paragraphs, field_pairs=field_pairs)
     expected = dict(draft_version=2, baseline="deskew-v1", review_required=True, page=1,
                     width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
                     transform=dict(slope_per_mille=slope, reason=reason),
@@ -262,14 +299,15 @@ def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False)
 
 def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_script: bool = False,
            revcity: Path | None = None, revcity_pin: str | None = None,
-           compare_lines: bool = False, deskew: bool = False, paragraphs: bool = False) -> tuple[dict, int]:
+           compare_lines: bool = False, deskew: bool = False, paragraphs: bool = False,
+           field_pairs: bool = False) -> tuple[dict, int]:
     """Return a validated report and subprocess wall time in ms, or raise RuntimeError.
 
     Comparison requires both workers and excludes script routing. RevCity requires a runtime pin.
-    Paragraph grouping is opt-in and, with deskew, appears only in the corrected draft.
+    Paragraphs and field pairs are opt-in and, with deskew, appear only in the corrected draft.
     """
     try:
-        _check(all(type(flag) is bool for flag in (classify_script, compare_lines, deskew, paragraphs)))
+        _check(all(type(flag) is bool for flag in (classify_script, compare_lines, deskew, paragraphs, field_pairs)))
         _check(not deskew or not (compare_lines or classify_script))
         if compare_lines:
             _check(not classify_script and vision is not None and isinstance(revcity, Path))
@@ -306,6 +344,9 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
         if paragraphs:
             argv.append("--paragraphs")
             options["paragraphs"] = True
+        if field_pairs:
+            argv.append("--field-pairs")
+            options["field_pairs"] = True
         with TemporaryDirectory(prefix="inkroute-page-") as cwd:
             start = monotonic()
             raw = _capture(argv, png.getvalue(), cwd)

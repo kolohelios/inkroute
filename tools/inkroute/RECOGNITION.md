@@ -161,7 +161,9 @@ before publication.
 Use `DraftGrant::new(&page, options)` only for a synthetic page already
 approved for local processing. `page` is the complete upright grayscale
 `Crop`, not an operator-selected line. `DraftOptions` owns the page number,
-mode, deskew and paragraph flags, trusted recognizer and optional workers.
+mode, deskew, paragraph and field-pair flags, trusted recognizer and optional
+workers. Set `field_pairs: false` in existing experimental `DraftOptions`
+literals to keep the prior report shape.
 `RevCity` bundles a launcher, pin, host interpreter and verifier. Missing
 engines do not trigger discovery. Comparison requires both engines; deskew
 is print-only. No caller-supplied proposals, routing labels or answers are
@@ -178,7 +180,10 @@ Success is one compact UTF-8 JSON report with a trailing LF (16 MiB maximum),
 following the [draft contract](../../consumer/DRAFT.md). A blocked layout is
 still reviewable and runs no workers. Manual lines omit crop provenance;
 comparisons retain both attempts without selecting text. Optional paragraphs
-belong to the analysis report. Deskew wraps it with source geometry and hash,
+and [stacked field links](../../consumer/DRAFT.md#field-pair-candidates)
+belong to the analysis report. Field links reference line IDs without copying
+text or changing authorization, crops, routing or attempts. Deskew wraps the
+analysis report with source geometry and hash,
 even at zero slope. An abort returns no report. Unlike the Python reference,
 a recognizer killed by a signal withholds the page rather than continuing
 with a failed attempt.

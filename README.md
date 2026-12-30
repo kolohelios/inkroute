@@ -46,8 +46,10 @@ nix build --no-update-lock-file --out-link result-draft .#draft
 Use synthetic fixtures only. For mildly tilted print, the opt-in
 [`--deskew` mode](consumer/DRAFT.md#automatic-deskew-for-tilted-print) reports
 both source and corrected coordinates. Add
-[`--paragraphs`](consumer/DRAFT.md#paragraph-candidates) to group lines for
-review without changing OCR. The print baseline does not classify handwriting.
+[`--paragraphs`](consumer/DRAFT.md#paragraph-candidates) to group lines or
+[`--field-pairs`](consumer/DRAFT.md#field-pair-candidates) to suggest links
+between stacked labels and values. Neither changes OCR. The print baseline
+does not classify handwriting.
 The default planner package is unchanged. Run `bash evaluation/pages.sh` for
 the [five-page development benchmark](evaluation/PAGES.md), or add `--vision`
 on macOS to measure recognition as well as layout.
