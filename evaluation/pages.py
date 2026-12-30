@@ -17,6 +17,16 @@ from evaluation.page_runner import BASELINE, COMPARE_BASELINE, SCRIPT_BASELINE, 
 from evaluation.page_scores import localized_alignment, score_page, summarize
 
 
+def layout_only(counts):
+    """Don't publish deletion rates as if an engine were tested."""
+    result = {key: counts[key] for key in ("pages", "geometry", "cell_localization_proxy",
+                                           "layout_statuses", "layout_failures",
+                                           "attempt_blocked_pages", "reasons", "statuses")}
+    result["cell_structure"] = {key: counts["cell_structure"][key]
+                                for key in ("total", "correct", "spurious")}
+    return result
+
+
 def _routing_counts():
     return {style: dict.fromkeys(("print", "cursive_line", "unknown", "unmatched"), 0)
             for style in ("print", "script")}
@@ -108,15 +118,6 @@ def benchmark(binary, vision=None, *, classify_script=False, compare_lines=False
             attempts.update(counts["attempts_by_engine"])
         totals.update(routing=routing, attempts_by_engine=dict(attempts))
     if vision is None:
-        # No worker: don't publish deletion rates as if an engine were tested.
-        def layout_only(counts):
-            result = {key: counts[key] for key in ("pages", "geometry", "cell_localization_proxy",
-                                                  "layout_statuses", "layout_failures",
-                                                  "attempt_blocked_pages", "reasons", "statuses")}
-            result["cell_structure"] = {key: counts["cell_structure"][key]
-                                        for key in ("total", "correct", "spurious")}
-            return result
-
         for result in results:
             result["counts"] = layout_only(result["counts"])
         totals = layout_only(totals)

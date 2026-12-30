@@ -69,14 +69,15 @@ jobs:
       - name: Exercise standalone synthetic PNG drafts outside the checkout
         env:
           INKROUTE_DRAFT_BIN: ${{ github.workspace }}/result-draft/bin/inkroute
-        run: nix develop --no-update-lock-file .#document --command python3 -B -m unittest consumer.test_draft_png evaluation.test_draft_cli
+        run: nix develop --no-update-lock-file .#document --command python3 -B -m unittest consumer.test_draft_png consumer.test_deskew evaluation.test_draft_cli evaluation.test_deskew_cli
       - name: Score complete synthetic pages with the packaged draft (layout only)
         env:
           INKROUTE_DRAFT_BIN: ${{ github.workspace }}/result-draft/bin/inkroute
         run: |
-          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_page_scores evaluation.test_pages evaluation.test_script_runner evaluation.test_compare_runner evaluation.test_compare_scores evaluation.test_pen
+          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_page_scores evaluation.test_pages evaluation.test_script_runner evaluation.test_compare_runner evaluation.test_compare_scores evaluation.test_pen evaluation.test_skew_fixtures evaluation.test_skew
           bash evaluation/pages.sh
           bash evaluation/pages.sh --pen
+          bash evaluation/pages.sh --skew
       - name: Exercise live cancellation with packaged binaries and a synthetic worker
         env:
           INKROUTE_PLANNER_BIN: ${{ github.workspace }}/result/bin/inkroute

@@ -89,6 +89,7 @@
             "runtime"
             "draft_cli"
             "draft_png"
+            "deskew"
             "script"
           ];
           # Byte-for-byte reference files used by runtime_pin.py, not a worker runtime.
