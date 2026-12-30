@@ -30,10 +30,10 @@ Manual (no OCR):
   < evaluation/register.png > "$out/manual.json"
 ```
 
-Direct Vision run (macOS, outside the Nix shell):
+Direct Vision run (macOS, with or without the Nix shell):
 
 ```sh
-xcrun swiftc -O adapters/vision/VisionWorker.swift adapters/vision/main.swift \
+bash adapters/vision/swiftc.sh -O adapters/vision/VisionWorker.swift adapters/vision/main.swift \
   -o "$out/inkroute-vision" &&
 "$draft/bin/inkroute" draft --allow-synthetic-draft --page 1 \
   --vision-worker "$out/inkroute-vision" \

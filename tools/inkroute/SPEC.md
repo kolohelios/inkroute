@@ -230,8 +230,8 @@ research approval.
 
 ## Apple Vision worker
 
-On macOS 14+ with the Apple developer tools, run from the repository root
-outside the Nix shell:
+On macOS 14+ with the Apple developer tools, run from the repository root.
+The Swift wrapper selects the host SDK even inside the Nix shell:
 
 ```sh
 bash adapters/vision/check.sh
@@ -245,7 +245,7 @@ particular spelling or confidence score is required. To build only the worker:
 
 ```sh
 out=$(mktemp -d)
-xcrun swiftc -O adapters/vision/{VisionWorker,main}.swift -o "$out/inkroute-vision"
+bash adapters/vision/swiftc.sh -O adapters/vision/{VisionWorker,main}.swift -o "$out/inkroute-vision"
 ```
 
 For synthetic testing only. The host must pin a trusted executable in a private

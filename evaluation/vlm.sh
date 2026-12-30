@@ -11,7 +11,7 @@ if [[ ${1:-} == --qwen && $# == 2 && $2 == /* ]]; then args+=(--qwen "$2"); shif
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 if "$vision"; then
-  xcrun swiftc -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
+  bash adapters/vision/swiftc.sh -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
   args+=(--vision "$out/vision")
 fi
 package=$(nix build --no-update-lock-file --no-link --print-out-paths .#draft)
