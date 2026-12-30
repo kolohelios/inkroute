@@ -54,11 +54,13 @@ files for inspection; remove your temporary directory when finished.
   text; keep it out of logs and telemetry. Keep stderr separate. Accept only
   exit 0, EOF and one complete report; discard partial output or files left
   by any failure or cancellation. Review locally; do not auto-accept or publish.
-- Expect `review_required: true`, `baseline: "print-columns-v3"`, `page`,
+- Expect `review_required: true`, `baseline: "print-columns-v4"`, `page`,
   `width`, `height`, and `page_sha256` of decoded grayscale pixels, not the PNG.
   Layout reports `layout_status`, `detected`, `faint` (a subset, not confidence),
   `uncovered`, and `gutter` (null or half-open x interval). Rectangles use
-  `[left, top, width, height]` in page pixels. Check uncovered areas too.
+  `[left, top, width, height]` in page pixels. The v4 layout pass ignores
+  isolated specks, not clusters. Check uncovered areas for missed marks,
+  including isolated punctuation. OCR still receives unfiltered crop pixels.
 - `lines` are ordered top to bottom within each column, left column first.
   They include line ID, column, detection, pixel bounds, planner step/policy,
   status and text (or null). OCR provenance includes padding, padded crop

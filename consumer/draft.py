@@ -101,20 +101,34 @@ def _validate_layout(data, width, height, pixels):
     return status, detected, uncovered, faint, gutter, columns
 
 
+def _band_ink(pixels, width, height, box):
+    # A faint proposal can contain an isolated dark pixel in the original.
+    # Check support on the page, not the crop, matching the layout-only mask.
+    x, y, w, h = box
+    ink = None
+    for row in range(y, y + h):
+        for col in range(x, x + w):
+            pixel = pixels[row * width + col]
+            if pixel >= _INK_THRESHOLD or (ink and pixel >= 128):
+                continue
+            if any((r != row or c != col) and pixels[r * width + c] < _INK_THRESHOLD
+                   for r in range(max(0, row - 2), min(height, row + 3))
+                   for c in range(max(0, col - 2), min(width, col + 3))):
+                if pixel < 128:
+                    return "primary"
+                ink = "faint"
+    return ink
+
+
 def _validate_columns(detected, faint, columns, gutter, width, height, pixels):
     faint_boxes = {tuple(box) for box in faint}
     primary = ([], [])
     for box, column in zip(detected, columns, strict=True):
-        x, y, w, h = box
-        # Do not let a mislabeled faint band satisfy primary column support.
-        darkest = min(min(pixels[start:start + w])
-                      for start in range(y * width + x, (y + h) * width + x, width))
-        if tuple(box) in faint_boxes:
-            if not 128 <= darkest < _INK_THRESHOLD:
-                raise ValueError("invalid faint column band")
-        else:
-            if darkest >= 128:
-                raise ValueError("missing primary column ink")
+        kind = "faint" if tuple(box) in faint_boxes else "primary"
+        if _band_ink(pixels, width, height, box) != kind:
+            raise ValueError("invalid column ink provenance")
+        if kind == "primary":
+            _, y, _, h = box
             primary[column - 1].append((y, y + h))
     if any(len(spans) < 2 for spans in primary):
         raise ValueError("too few primary lines in either column")
@@ -168,7 +182,7 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         return None
     page, width, height, pixels = snapshot.page, snapshot.width, snapshot.height, snapshot.pixels
     try:
-        argv = [snapshot.layout, str(width), str(height), "--draft-print"]
+        argv = [snapshot.layout, str(width), str(height), "--draft-print-v4"]
         data = host.invoke(argv, pixels, _LAYOUT_LIMIT, permit=permit)
         status, detected, uncovered, faint, gutter, columns = _validate_layout(data, width, height, pixels)
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
@@ -192,7 +206,7 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         reason = None
 
     result = dict(page=page, width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
-                  review_required=True, baseline="print-columns-v3", layout_status=status,
+                  review_required=True, baseline="print-columns-v4", layout_status=status,
                   detected=detected, faint=faint, uncovered=uncovered, gutter=gutter,
                   reason=reason, lines=[])
     if reason is not None:

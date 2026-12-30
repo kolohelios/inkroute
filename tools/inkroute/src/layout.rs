@@ -238,7 +238,7 @@ impl Crop<'_> {
         let [left_end, right_start] = match self.print_gutter() {
             Ok(Some(gutter)) => gutter,
             Ok(None) => {
-                let (review, faint) = self.segment_print()?;
+                let (review, faint) = self.segment_print_column(0..self.width)?;
                 return Ok(PrintPage {
                     review,
                     faint,
@@ -320,9 +320,27 @@ impl Crop<'_> {
     fn segment_print_column(&self, cols: Range<u32>) -> Result<(Review, Vec<Rect>), Invalid> {
         let width = cols.end - cols.start;
         let mut pixels = Vec::with_capacity((width * self.height) as usize);
-        let cols = cols.start as usize..cols.end as usize;
-        for row in self.pixels.chunks_exact(self.width as usize) {
-            pixels.extend_from_slice(&row[cols.clone()]);
+        // Filter only the layout copy; every neighbor comes from the original page.
+        for y in 0..self.height {
+            let row = self.row(y);
+            pixels.extend(cols.clone().map(|x| {
+                let pixel = row[x as usize];
+                if pixel >= FAINT_INK {
+                    return pixel;
+                }
+                let neighbors = x.saturating_sub(2)..=(x + 2).min(self.width - 1);
+                let supported = (y.saturating_sub(2)..=(y + 2).min(self.height - 1)).any(|ny| {
+                    let row = self.row(ny);
+                    neighbors
+                        .clone()
+                        .any(|nx| (nx != x || ny != y) && row[nx as usize] < FAINT_INK)
+                });
+                if supported {
+                    pixel
+                } else {
+                    255
+                }
+            }));
         }
         Crop {
             width,

@@ -149,7 +149,7 @@ def dispatch(page, planner, layout, recognizer, vision):
 
 def check_report(report, page, reference, gutter, *, worker_sha=None):
     require(isinstance(report, dict), "draft was refused")
-    require(report["review_required"] is True and report["baseline"] == "print-columns-v3",
+    require(report["review_required"] is True and report["baseline"] == "print-columns-v4",
             "expected a review-only draft")
     require(report["gutter"] == gutter, "wrong half-open gutter in page pixels")
     require((report["page"], report["width"], report["height"], report["page_sha256"])
@@ -246,7 +246,7 @@ def run(planner, layout, recognizer, vision=None):
         worker_sha = launcher_digest(worker)
         vision_sha = launcher_digest(vision) if vision is not None else None
         for number, (page, reference, gutter) in enumerate(pages(), 1):
-            baseline = run_layout(layout, page)  # No --draft-print: the original Rust detector.
+            baseline = run_layout(layout, page)  # No draft flag: the original Rust detector.
             baseline_matches = check_baseline(page, reference, baseline, gutter)
             audit.write_text("", encoding="ascii")
             report = dispatch(page, planner, layout, recognizer, worker)

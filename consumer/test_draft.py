@@ -51,7 +51,7 @@ class DraftTests(unittest.TestCase):
 
     def layout_argv(self):
         args = self.inputs
-        return [args["layout"], str(args["width"]), str(args["height"]), "--draft-print"]
+        return [args["layout"], str(args["width"]), str(args["height"]), "--draft-print-v4"]
 
     def assert_layout_only(self, invoke):
         invoke.assert_called_once()
@@ -127,7 +127,7 @@ class DraftTests(unittest.TestCase):
     def assert_report(self, report, reason=None):
         self.assertIsNotNone(report)
         self.assertIs(report["review_required"], True)
-        self.assertEqual(report["baseline"], "print-columns-v3")
+        self.assertEqual(report["baseline"], "print-columns-v4")
         self.assertEqual(report["gutter"], self.layout["gutter"])
         self.assertEqual(report["page_sha256"], sha256(self.inputs["pixels"]).hexdigest())
         self.assertEqual(report["layout_status"], self.layout["status"])
@@ -336,6 +336,15 @@ class DraftTests(unittest.TestCase):
     def test_faint_lines_cannot_make_primary_column_extents_overlap(self):
         self.set_columns(right=[[74, 3, 30, 5], [74, 14, 31, 5], [74, 20, 32, 5]],
                          faint_indices=(2, 3))
+        self.assertIsNone(self.draft())
+        self.assert_layout_only(self.invoke)
+
+    def test_supported_dark_pixel_cannot_be_reported_as_faint(self):
+        self.set_columns()
+        x, y, _, _ = self.layout["faint"][0]
+        pixels = bytearray(self.inputs["pixels"])
+        pixels[y * self.inputs["width"] + x] = 10
+        self.inputs["pixels"] = bytes(pixels)
         self.assertIsNone(self.draft())
         self.assert_layout_only(self.invoke)
 

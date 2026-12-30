@@ -88,3 +88,15 @@ correct. There were no inversions among 60 comparable pairs. The degraded
 page yielded 78 proposals, 73 spurious, so the 32-attempt guard blocked OCR.
 Reducing false proposals and preserving table cells are distinct from fixing
 recognizer errors. Do not raise the guard or omit the page to improve scores.
+
+## Isolated-speck filter comparison
+
+A paired native run of `print-columns-v3` and `print-columns-v4` used matching
+page pixel and Vision worker hashes. On the degraded page, proposals fell from
+78 to 6, spurious boxes from 73 to 1, and five of six reference regions were
+localized. The same 32-attempt limit allowed OCR to run. Five attempts returned
+text and one returned `no_text`; the date remained missing. Character edits
+fell from 168/168 to 18/168 and word edits from 27/27 to 3/27. The other four
+pages retained identical counts, including the census merges. Overall edits were
+19/681 characters and 4/114 words. These are development results, not evidence
+of general noise tolerance or improved handwriting recognition.

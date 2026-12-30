@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let uncovered: Vec<_> = review.uncovered().collect();
             json!({"status": format!("{:?}", review.status), "lines": lines, "uncovered": uncovered})
         }
-        (Some(mode), None) if mode == "--draft-print" => {
+        (Some(mode), None) if mode == "--draft-print-v4" => {
             let page = crop.segment_print_page().map_err(|_| "invalid scope")?;
             let review = page.review;
             let lines: Vec<_> = review.lines().iter().map(|line| line.bounds).collect();
