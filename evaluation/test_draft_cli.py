@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 
 ALLOW = "--allow-synthetic-draft"
 CLASSIFY = "--classify-script"
+COMPARE = "--compare-lines"
 DRAFT = ("draft", ALLOW, "--page", "7")
 BOXES = [[5, 4, 39, 3], [9, 14, 30, 2], [68, 8, 34, 3], [72, 18, 41, 4]]
 WORKER = """
@@ -53,6 +54,8 @@ class DraftCLITests(unittest.TestCase):
         worker.write_text(f"#!{Path(sys.executable).resolve(strict=True)} -IB\n{WORKER}")
         worker.chmod(0o700)
         self.worker_args = ("--vision-worker", worker)
+        self.revcity_args = ("--revcity-worker", self.root / "inkroute-revcity",
+                             "--revcity-pin", "aB" * 32)
         self.page = Image.new("L", (113, 23), 255)
         for i, (x, y, w, h) in enumerate(BOXES):
             self.page.paste(40 + i, (x, y, x + w, y + h))
@@ -263,6 +266,56 @@ class DraftCLITests(unittest.TestCase):
         # A well-formed pair passes argument validation without probing for a runtime.
         r = self.invoke(*DRAFT, CLASSIFY, *revcity, *pin, data=b"not a PNG")
         self.assertEqual((r.returncode, r.stdout, r.stderr), (2, b"", b"inkroute draft: invalid_image\n"))
+
+    def test_compare_lines_option_validation(self):
+        vision = self.worker_args
+        revcity, pin = self.revcity_args[:2], self.revcity_args[2:]
+        for args in (
+            (*revcity, *pin),
+            (COMPARE, *revcity, *pin),
+            (COMPARE, *vision, *pin),
+            (COMPARE, *vision, *revcity),
+            (COMPARE, CLASSIFY, *vision, *revcity, *pin),
+            (COMPARE, COMPARE, *vision, *revcity, *pin),
+            (COMPARE, "true", *vision, *revcity, *pin),
+            (COMPARE, "--vision-worker", "relative", *revcity, *pin),
+            (COMPARE, "--vision-worker", revcity[1], *revcity, *pin),
+            (COMPARE, *vision, "--revcity-worker", f"/{revcity[1]}", *pin),
+            (COMPARE, *vision, "--revcity-worker", self.root / "wrong-name", *pin),
+            (COMPARE, *vision, *revcity, "--revcity-pin", "a" * 64 + "\n"),
+        ):
+            with self.subTest(args=args):
+                r = self.invoke(*DRAFT, *args, data=self.png)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (2, b"", b"inkroute draft: usage\n"))
+        self.assertFalse((self.root / "frames").exists())
+
+    def test_compare_lines_over_budget_skips_workers(self):
+        page = Image.new("L", (35, 90), 255)
+        boxes = [[9, 4 + 5 * i, 12, 2] for i in range(17)]
+        for x, y, w, h in boxes:
+            page.paste(40, (x, y, x + w, y + h))
+        stream = io.BytesIO()
+        page.save(stream, format="PNG")
+        # 17 pairs exceed the 32-attempt limit before resolving the absent RevCity worker.
+        result = self.invoke(*DRAFT, COMPARE, *self.worker_args, *self.revcity_args,
+                             data=stream.getvalue())
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        report = json.loads(result.stdout)
+        self.assertEqual((report["baseline"], report["layout_status"], report["reason"]),
+                         ("compare-lines-v1", "Scanned", "attempt_limit"))
+        self.assertEqual((report["detected"], report["lines"]), (boxes, []))
+        self.assertFalse((self.root / "frames").exists())
+
+    def test_compare_lines_rejects_invalid_runtime_without_vision_only_output(self):
+        control = self.invoke(*DRAFT, *self.worker_args, data=self.png)
+        self.assertEqual((control.returncode, control.stderr), (0, b""))
+        self.assertEqual([line["text"] for line in json.loads(control.stdout)["lines"]],
+                         ["synthetic candidate"] * len(BOXES))
+        # A launcher filename alone is not a verified runtime.
+        self.revcity_args[1].touch()
+        result = self.invoke(*DRAFT, COMPARE, *self.worker_args, *self.revcity_args, data=self.png)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, b"", b"inkroute draft: failed\n"))
 
     def test_packaged_verifier_reads_trusted_adjacent_files(self):
         package = Path(self.bin).resolve().parents[1] / "lib/inkroute"

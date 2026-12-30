@@ -10,6 +10,9 @@ from consumer.permit import _snapshot as _page_review
 from consumer.runtime import _absolute_normal
 
 
+_COMPARE_LINE_LIMIT = 16
+
+
 class _DraftSnapshot(NamedTuple):
     page: int
     width: int
@@ -20,6 +23,7 @@ class _DraftSnapshot(NamedTuple):
     recognizer: str
     vision: str | None
     classify_script: bool
+    compare_lines: bool
     revcity: str | None
     revcity_pin: str | None
 
@@ -34,21 +38,25 @@ class _DraftReview(NamedTuple):
     recognizer: str
     vision: str | None
     classify_script: bool
+    compare_lines: bool
     revcity: str | None
     revcity_pin: str | None
 
 
 def _snapshot(*, page, width, height, pixels, planner, layout, recognizer, vision,
-              classify_script, revcity, revcity_pin):
+              classify_script, compare_lines, revcity, revcity_pin):
     if (type(page) is not int or not 1 <= page <= 0xFFFF_FFFF
             or type(width) is not int or not 1 <= width <= 10_000
             or type(height) is not int or not 1 <= height <= 10_000
             or width * height > MAX_PIXELS
             or type(pixels) is not bytes or len(pixels) != width * height
-            or type(classify_script) is not bool):
+            or type(classify_script) is not bool or type(compare_lines) is not bool
+            or (classify_script and compare_lines)):
         return None
-    if revcity is not None or revcity_pin is not None:
-        if (not classify_script or revcity is None or type(revcity_pin) is not str
+    if compare_lines and vision is None:
+        return None
+    if compare_lines or revcity is not None or revcity_pin is not None:
+        if (not (classify_script or compare_lines) or revcity is None or type(revcity_pin) is not str
                 or not re.fullmatch(r"[0-9a-fA-F]{64}", revcity_pin)):
             return None
     try:
@@ -62,18 +70,19 @@ def _snapshot(*, page, width, height, pixels, planner, layout, recognizer, visio
             or (revcity is not None and revcity in other_paths)):
         return None
     return _DraftSnapshot(page, width, height, pixels, planner, layout, recognizer, vision,
-                          classify_script, revcity, revcity_pin)
+                          classify_script, compare_lines, revcity, revcity_pin)
 
 
 def _review_key(snapshot):
     return _DraftReview(snapshot.page, snapshot.width, snapshot.height,
                         sha256(snapshot.pixels).hexdigest(), snapshot.planner,
                         snapshot.layout, snapshot.recognizer, snapshot.vision,
-                        snapshot.classify_script, snapshot.revcity, snapshot.revcity_pin)
+                        snapshot.classify_script, snapshot.compare_lines, snapshot.revcity,
+                        snapshot.revcity_pin)
 
 
 def _classify_line(pixels, width, box):
-    # The optional classifier is not loaded in the print-only mode.
+    # Load the optional classifier only in script mode.
     from consumer.script import classify
 
     label = classify(pixels, width, list(box))
@@ -93,11 +102,12 @@ def _planner_kind(label):
     return "mixed" if label["kind"] == "unknown" else label["kind"]
 
 
-def _matches_detected(reviewed, detected, *, pixels, classify_script):
-    if type(detected) is not list or not 1 <= len(detected) <= 32:
+def _matches_detected(reviewed, detected, *, pixels, classify_script, compare_lines):
+    limit = _COMPARE_LINE_LIMIT if compare_lines else 32
+    if type(detected) is not list or not 1 <= len(detected) <= limit:
         return False
-    boxes = detected[:33]
-    if not 1 <= len(boxes) <= 32 or len(boxes) != len(reviewed.rows):
+    boxes = detected[:limit + 1]
+    if not 1 <= len(boxes) <= limit or len(boxes) != len(reviewed.rows):
         return False
     whole_page = [0, 0, reviewed.width, reviewed.height]
     for index, ((key, kind, bbox, origin), box) in enumerate(zip(reviewed.rows, boxes), 1):
@@ -111,8 +121,9 @@ def _matches_detected(reviewed, detected, *, pixels, classify_script):
         try:
             if _pixel_bounds(bbox, reviewed.width, reviewed.height) != box:
                 return False
-            expected = (_planner_kind(_classify_line(pixels, reviewed.width, box))
-                        if classify_script else "print")
+            expected = "unknown_line" if compare_lines else "print"
+            if classify_script:
+                expected = _planner_kind(_classify_line(pixels, reviewed.width, box))
         except (ImportError, ValueError):
             return False
         if kind != expected:
@@ -126,19 +137,21 @@ class DraftPermit(_OneShotGrant):
     _permit_kind = "draft"
 
     def __init__(self, *, page, width, height, pixels, planner, layout, recognizer, vision=None,
-                 classify_script=False, revcity=None, revcity_pin=None):
+                 classify_script=False, compare_lines=False, revcity=None, revcity_pin=None):
         snapshot = _snapshot(page=page, width=width, height=height, pixels=pixels,
                              planner=planner, layout=layout, recognizer=recognizer, vision=vision,
-                             classify_script=classify_script, revcity=revcity, revcity_pin=revcity_pin)
+                             classify_script=classify_script, compare_lines=compare_lines,
+                             revcity=revcity, revcity_pin=revcity_pin)
         super().__init__(None if snapshot is None else _review_key(snapshot))
         self._derived = False
 
     def _claim(self, *, page, width, height, pixels, planner, layout, recognizer, vision=None,
-               classify_script=False, revcity=None, revcity_pin=None):
+               classify_script=False, compare_lines=False, revcity=None, revcity_pin=None):
         """Return the matching immutable dispatch snapshot, consuming this claim."""
         snapshot = _snapshot(page=page, width=width, height=height, pixels=pixels,
                              planner=planner, layout=layout, recognizer=recognizer, vision=vision,
-                             classify_script=classify_script, revcity=revcity, revcity_pin=revcity_pin)
+                             classify_script=classify_script, compare_lines=compare_lines,
+                             revcity=revcity, revcity_pin=revcity_pin)
         if snapshot is not None and self._claim_review(_review_key(snapshot)):
             return snapshot
         return None
@@ -164,7 +177,8 @@ class DraftPermit(_OneShotGrant):
                 or reviewed.planner != draft.planner or reviewed.recognizer != draft.recognizer
                 or reviewed.pins != pins or reviewed.revcity_pin != draft.revcity_pin
                 or not _matches_detected(reviewed, detected, pixels=pixels,
-                                         classify_script=draft.classify_script)):
+                                         classify_script=draft.classify_script,
+                                         compare_lines=draft.compare_lines)):
             return None
         with state.lock:
             if not self._claimed or state.revoked or self._derived:

@@ -17,10 +17,14 @@ from consumer.runtime import _absolute_normal
 
 _ALLOW = "--allow-synthetic-draft"
 _CLASSIFY = "--classify-script"
+_COMPARE = "--compare-lines"
 _USAGE = (f"usage: inkroute draft {_ALLOW} --page N "
           "[--vision-worker /absolute/operator/trusted/executable] "
           f"[{_CLASSIFY} [--revcity-worker /canonical/runtime/inkroute-revcity "
-          "--revcity-pin 64-hex]]")
+          "--revcity-pin 64-hex]]\n"
+          f"       inkroute draft {_ALLOW} --page N {_COMPARE} "
+          "--vision-worker /absolute/operator/trusted/executable "
+          "--revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex")
 _INPUT_LIMIT = 8 * 1024 * 1024
 _REPORT_LIMIT = 16 * 1024 * 1024
 _PAGE_SECONDS = 180
@@ -34,11 +38,12 @@ class _InvalidImage(Exception):
 def _parse(argv):
     values = {}
     args = iter(argv)
+    flags = (_ALLOW, _CLASSIFY, _COMPARE)
     for arg in args:
-        if arg in values or arg not in (_ALLOW, _CLASSIFY, "--page", "--vision-worker",
+        if arg in values or arg not in (*flags, "--page", "--vision-worker",
                                          "--revcity-worker", "--revcity-pin"):
             raise ValueError
-        values[arg] = True if arg in (_ALLOW, _CLASSIFY) else next(args, "")
+        values[arg] = True if arg in flags else next(args, "")
     page = values.get("--page", "")
     if _ALLOW not in values or not page.isascii() or not page.isdecimal():
         raise ValueError
@@ -49,18 +54,24 @@ def _parse(argv):
     if vision is not None and (not _absolute_normal(_absolute(vision)) or vision == "/"):
         raise ValueError
     classify = _CLASSIFY in values
+    compare = _COMPARE in values
     revcity = values.get("--revcity-worker")
     pin = values.get("--revcity-pin")
-    if revcity is not None or pin is not None:
+    if compare and (classify or vision is None):
+        raise ValueError
+    if compare or revcity is not None or pin is not None:
         # Check syntax only. The runtime verifier checks filesystem canonicality
         # and the pin before RevCity dispatch.
-        if (not classify or revcity is None or pin is None
+        if (not (classify or compare) or revcity is None or pin is None
                 or not _absolute_normal(_absolute(revcity))
                 or os.path.basename(revcity) != "inkroute-revcity" or revcity == vision
                 or not re.fullmatch(r"[0-9a-fA-F]{64}", pin)):
             raise ValueError
-    script_inputs = dict(classify_script=True, revcity=revcity, revcity_pin=pin) if classify else {}
-    return number, vision, script_inputs
+    mode_inputs = {}
+    if classify or compare:
+        mode_inputs.update(revcity=revcity, revcity_pin=pin)
+        mode_inputs["compare_lines" if compare else "classify_script"] = True
+    return number, vision, mode_inputs
 
 
 def _error(reason, status):
@@ -139,7 +150,7 @@ def main(argv, *, planner, layout, recognizer) -> int:
         print(_USAGE)
         return 0
     try:
-        page, vision, script_inputs = _parse(argv)
+        page, vision, mode_inputs = _parse(argv)
     except ValueError:
         return _error("usage", 2)
 
@@ -180,7 +191,7 @@ def main(argv, *, planner, layout, recognizer) -> int:
         check()
         inputs = dict(page=page, width=width, height=height, pixels=pixels,
                       planner=planner, layout=layout, recognizer=recognizer, vision=vision,
-                      **script_inputs)
+                      **mode_inputs)
         permit = DraftPermit(**inputs)
         check()
         report = draft_page(**inputs, enabled=True, permit=permit)

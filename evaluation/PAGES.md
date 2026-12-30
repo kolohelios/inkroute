@@ -156,3 +156,43 @@ Matching a rendered style does not establish which recognizer will make fewer
 errors. These are two synthetic fonts, not historical hands. The runtime pin
 in the benchmark header is the requested pin; dispatched RevCity attempts
 must also carry that digest. An invalid report aborts the evaluation.
+
+## Paired line comparison
+
+With the `bench` function and trusted workers above, run:
+
+```sh
+bench > "$out/vision-scores.json"
+bench --compare-lines --revcity-worker "${runtime:?}/inkroute-revcity" \
+  --revcity-pin "${INKROUTE_REVCITY_PIN:?}" > "$out/paired-scores.json"
+```
+
+`mode: "comparison"` reports `apple_vision` and `revcity` independently in
+`counts` and `totals`. The scorer projects each engine's attempts in the same
+page order through the unchanged page scorer. No merged or best-case score.
+The benchmark verifies each attempt's worker digest against the run's digest.
+`pairs` has two denominators:
+
+- **Every emitted proposal**, even spurious ones: normalized nonblank
+  `agreement`, `disagreement`, `single_text` or `neither`. The separate
+  `revcity_not_dispatched` counter overlaps these outcomes: it counts
+  `unavailable` without a runtime digest, e.g. a padded aspect refusal.
+- **Every reference target**: `both_exact`, `vision_only_exact`,
+  `revcity_only_exact` or `neither_exact`. Require a one-to-one localized
+  match. Omissions and blocked pages count as neither exact. These are counts
+  of delivered readings, not head-to-head wins. Check each engine's statuses.
+
+In a paired Apple Silicon run, all five page hashes, the launcher and Vision
+worker matched the Vision-only control. The Vision counts were identical.
+
+| Engine | Character edits | Word edits | Exact names | Exact dates |
+| --- | ---: | ---: | ---: | ---: |
+| Vision | 19/681 | 4/114 | 8/8 | 7/8 |
+| RevCity | 401/681 | 102/114 | 0/8 | 0/8 |
+
+The engines disagreed on all 34 proposals with text; neither returned text
+for the extra proposal. No RevCity attempt was blocked. Of 35 reference
+targets, 33 were exact only in Vision, none only in RevCity or in both, and
+two in neither. Observed total subprocess time was 331 s paired versus 6.8 s
+Vision-only, including repeated runtime checks. This does not measure human
+review effort or establish which engine helps on historical handwriting.
