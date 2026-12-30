@@ -5,13 +5,17 @@ invented page even when line detection abstains. This is an evaluation-only
 experiment, **not a new `inkroute draft` route**. No file input, document
 uploads, credentials, paid calls, retries, model installation or automatic
 selection. Running the model requires explicitly supplying local artifacts.
-The output is a count report, not an approved transcription.
+By default the output is a count report. Opt in to see independent plain text
+and structured drafts (`synthetic-vlm-v2`). Neither output is approved.
 
 ```sh
 # From the checkout with Nix flakes. No model, no OCR, no scores for unrun arms.
 bash evaluation/vlm.sh
 # On Apple Silicon macOS 14+ with the artifacts described below:
 bash evaluation/vlm.sh --native-fonts --vision --qwen "$HOME/.cache/inkroute/qwen3-vl-2b-b13842"
+# Human view or machine-readable drafts (choose one; both run the same experiment):
+bash evaluation/vlm.sh --native-fonts --show --qwen "$HOME/.cache/inkroute/qwen3-vl-2b-b13842"
+bash evaluation/vlm.sh --native-fonts --transcribe --qwen "$HOME/.cache/inkroute/qwen3-vl-2b-b13842"
 ```
 
 The flags are optional, in that order. `--native-fonts` selects Arial and
@@ -20,6 +24,37 @@ existing packaged OCR control (Swift compiler and macOS SDK required).
 It does not change the pages. Omitting `--qwen` avoids all VLM calls. Nix
 and Cargo may fetch build dependencies. CI uses the real Rust validator,
 synthetic replies and the packaged draft, never a model.
+
+## Independent plain text and structured drafts
+
+Insert `--show` or `--transcribe` after any `--vision` and before `--qwen`.
+`--show` requires the model and renders only the two whole-page candidates,
+not the control scores. Each `|` marks a model line; controls and backslashes
+are escaped for display. Use `--transcribe` for JSON, including control scores.
+Without a model it reports a dry run, not measured omissions.
+
+For each `pages[]` entry, `full.candidate` contains the validated structured
+reply, even if its type was wrong. `transcription.plain_text` comes from a
+**separate** process given the same complete PNG and a fixed transcription
+prompt, not the extracted fields or the reference. Even an `unknown` letter
+gets a transcription attempt. A failed call leaves its candidate null and
+retains its status and missing targets. Neither pass repairs the other.
+
+The [text grammar](vlm_text.gbnf) requests nonempty line strings. The Rust
+validator independently checks one `lines` object (1–64 strings, not all
+blank, 16 KiB total input). It rejects embedded newlines, unsafe controls
+except tabs, and duplicate or extra keys. It joins lines with LF without
+changing spelling or spacing. `[illegible]` is a requested marker, not a
+confidence guarantee. The 512-token generation cap can cut off replies;
+truncated JSON fails validation. Valid JSON can still omit or invent text.
+
+The [scorer](vlm_text.py) compares every heading, label and entry in fixture
+order. Reference line breaks are LF; adjacent cells in one row and side-by-side
+column headings use a tab. Raw edits count spacing, punctuation and case;
+normalized character and word edits use NFKC, case folding and collapsed
+whitespace. Invalid or missing text scores as empty. `score_limit` means
+edit counts are null, not zero. These are development examples, not evidence
+of historical accuracy or a supported Kinledger interface.
 
 ## Operator-provisioned local runtime
 
@@ -84,7 +119,27 @@ or the model's internal resize. No server, remote provider or fallback.
   it cannot assess invented values on a blank field. No comparison ranks or
   merges candidates. No full-page VLM output claims line coordinates.
 
-## Development observations, Apple Silicon
+## Dual-output observations, Apple Silicon
+
+Two native-font v2 runs (JSON and terminal view) agreed on edit counts.
+The initial grammar allowed empty strings; the letter repeated them until
+truncation and was rejected. Requiring nonempty strings during generation
+produced the following results on those same development examples:
+
+| Page | Raw character edits | Normalized character edits |
+| --- | ---: | ---: |
+| Census | 7/127 | 0/127 |
+| Registration | 2/176 | 0/174 |
+| Marriage | 3/192 | 1/190 |
+| Cursive letter | 4/71 | 4/71 |
+
+The census put cells on separate lines. The marriage text added an accent to
+`Corin` while structured extraction read it correctly. The letter produced no
+structured records but did yield text, including a spurious `He` before the
+date. All 13 populated fields were verbatim. No page was verbatim as plain
+text. Keep both drafts and review the image rather than reconciling silently.
+
+## Structured development observations, Apple Silicon
 
 Two sequential native-font runs agreed on page, crop and prompt hashes and
 all scores. Times include model startup per call, not provisioning. Inference

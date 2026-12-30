@@ -7,10 +7,29 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{btree_map::Entry, BTreeMap};
 use std::fmt;
 use std::io::{self, Read, Write};
+use std::marker::PhantomData;
 use std::process::ExitCode;
 
 const MAX_REPLY_BYTES: usize = 16_384;
+const MAX_OUTPUT_BYTES: usize = 16_385;
 const MAX_FIELD_BYTES: usize = 256;
+const MAX_LINES: usize = 64;
+
+enum Mode {
+    Readings,
+    Transcription,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Transcription {
+    lines: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct PlainText {
+    plain_text: String,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -109,38 +128,62 @@ impl Envelope {
                     && readings.all(|text| {
                         text.len() <= MAX_FIELD_BYTES
                             && !text.trim().is_empty()
-                            && !text.chars().any(|c| {
-                                c.is_control()
-                                    || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                            })
+                            && !text.chars().any(forbidden_char)
                     })
             })
     }
 }
 
-fn parse_reply(bytes: &[u8]) -> Result<Envelope, serde_json::Error> {
-    struct EnvelopeVisitor;
+fn forbidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
 
-    impl<'de> Visitor<'de> for EnvelopeVisitor {
-        type Value = Envelope;
+impl Transcription {
+    fn into_plain_text(self) -> Option<PlainText> {
+        let lines = self.lines;
+        if !(1..=MAX_LINES).contains(&lines.len())
+            || lines.iter().all(|line| line.trim().is_empty())
+            || lines.iter().any(|line| {
+                line.chars().any(|c| {
+                    c != '\t' && (forbidden_char(c) || matches!(c, '\u{206a}'..='\u{206f}'))
+                })
+            })
+        {
+            return None;
+        }
+        Some(PlainText {
+            plain_text: lines.join("\n"),
+        })
+    }
+}
+
+fn parse_reply<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, serde_json::Error> {
+    struct ObjectVisitor<T>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+        type Value = T;
 
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an envelope object")
+            f.write_str("a reply object")
         }
 
-        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Envelope, A::Error> {
-            Envelope::deserialize(MapAccessDeserializer::new(map))
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
         }
     }
 
     // Ask for a map explicitly; Serde's derived structs can otherwise accept arrays.
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    let envelope = deserializer.deserialize_map(EnvelopeVisitor)?;
+    let reply = deserializer.deserialize_map(ObjectVisitor(PhantomData))?;
     deserializer.end()?;
-    Ok(envelope)
+    Ok(reply)
 }
 
-fn validated_reply(input: impl Read) -> Option<Vec<u8>> {
+fn validated_reply(input: impl Read, mode: Mode) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     // One extra byte distinguishes an exact-limit reply ending at EOF from overflow.
     input
@@ -150,18 +193,35 @@ fn validated_reply(input: impl Read) -> Option<Vec<u8>> {
     if bytes.len() > MAX_REPLY_BYTES {
         return None;
     }
-    let envelope = parse_reply(&bytes).ok()?;
-    if !envelope.is_valid() {
-        return None;
+    let mut output = match mode {
+        Mode::Readings => {
+            let envelope: Envelope = parse_reply(&bytes).ok()?;
+            if !envelope.is_valid() {
+                return None;
+            }
+            serde_json::to_vec(&envelope)
+        }
+        Mode::Transcription => {
+            let text = parse_reply::<Transcription>(&bytes)
+                .ok()?
+                .into_plain_text()?;
+            serde_json::to_vec(&text)
+        }
     }
-    let mut output = serde_json::to_vec(&envelope).ok()?;
+    .ok()?;
     output.push(b'\n');
-    Some(output)
+    (output.len() <= MAX_OUTPUT_BYTES).then_some(output)
 }
 
 fn main() -> ExitCode {
-    if std::env::args_os().nth(1).is_none() {
-        if let Some(output) = validated_reply(io::stdin().lock()) {
+    let mut args = std::env::args_os().skip(1);
+    let mode = match args.next() {
+        None => Some(Mode::Readings),
+        Some(arg) if arg == "--transcription" && args.next().is_none() => Some(Mode::Transcription),
+        _ => None,
+    };
+    if let Some(mode) = mode {
+        if let Some(output) = validated_reply(io::stdin().lock(), mode) {
             let mut stdout = io::stdout().lock();
             if stdout
                 .write_all(&output)
@@ -181,7 +241,11 @@ mod tests {
     use super::*;
 
     fn check(input: &str) -> Option<String> {
-        validated_reply(input.as_bytes()).map(|bytes| String::from_utf8(bytes).unwrap())
+        check_mode(input, Mode::Readings)
+    }
+
+    fn check_mode(input: &str, mode: Mode) -> Option<String> {
+        validated_reply(input.as_bytes(), mode).map(|bytes| String::from_utf8(bytes).unwrap())
     }
 
     fn reply(document_type: &str, records: &str) -> String {
@@ -298,12 +362,82 @@ mod tests {
         }
         let invalid_utf8 =
             b"{\"document_type\":\"census\",\"records\":[{\"name\":\"\xff\",\"birth_date\":null}]}";
-        assert!(validated_reply(invalid_utf8.as_slice()).is_none());
+        assert!(validated_reply(invalid_utf8.as_slice(), Mode::Readings).is_none());
         let mut input = reply("unknown", "");
         input.extend(std::iter::repeat_n(' ', MAX_REPLY_BYTES - input.len()));
         assert!(check(&input).is_some());
         input.push(' ');
         assert!(check(&input).is_none());
+    }
+
+    fn transcribe(input: &str) -> Option<String> {
+        check_mode(input, Mode::Transcription)
+    }
+
+    #[test]
+    fn joins_transcription_lines_without_normalizing_text() {
+        let input = r#" { "lines": ["", "  Zoë?\tCafe\u0301  ", " \t", ""] } "#;
+        assert_eq!(
+            transcribe(input).as_deref(),
+            Some("{\"plain_text\":\"\\n  Zoë?\\tCafe\u{0301}  \\n \\t\\n\"}\n")
+        );
+        assert!(check(input).is_none());
+        assert!(transcribe(&reply("unknown", "")).is_none());
+    }
+
+    #[test]
+    fn rejects_invalid_transcription_objects() {
+        for input in [
+            r#"[["A"]]"#,
+            r#"{}"#,
+            r#"{"lines":null}"#,
+            r#"{"lines":"A"}"#,
+            r#"{"lines":["A",null]}"#,
+            r#"{"lines":["A",1]}"#,
+            r#"{"lines":["A"],"extra":0}"#,
+            r#"{"lines":["A"],"l\u0069nes":["B"]}"#,
+            r#"{"lines":["A"]} {"lines":["B"]}"#,
+            r#"{"lines":[]}"#,
+            r#"{"lines":[""," \t\u2003"]}"#,
+        ] {
+            assert!(transcribe(input).is_none(), "accepted {input}");
+        }
+    }
+
+    #[test]
+    fn rejects_transcription_controls_and_separators() {
+        for escape in [
+            r"\r", r"\n", r"\u0000", r"\u007f", r"\u0085", r"\u061c", r"\u200e", r"\u200f",
+            r"\u2028", r"\u2029", r"\u202e", r"\u2066", r"\u2069", r"\u206f",
+        ] {
+            let input = format!(r#"{{"lines":["A{escape}B"]}}"#);
+            assert!(transcribe(&input).is_none(), "accepted {input}");
+        }
+    }
+
+    #[test]
+    fn bounds_transcription_lines_and_bytes() {
+        for count in [1, 64, 65] {
+            let lines = vec![r#""A""#; count].join(",");
+            let input = format!(r#"{{"lines":[{lines}]}}"#);
+            assert_eq!(transcribe(&input).is_some(), count <= 64);
+        }
+
+        let mut input = String::from(r#"{"lines":["A"]}"#);
+        input.extend(std::iter::repeat_n(' ', MAX_REPLY_BYTES - input.len()));
+        assert!(transcribe(&input).is_some());
+        input.push(' ');
+        assert!(transcribe(&input).is_none());
+
+        let text_limit = MAX_OUTPUT_BYTES - "{\"plain_text\":\"\"}\n".len();
+        for size in [text_limit, text_limit + 1] {
+            let input = format!(r#"{{"lines":["{}"]}}"#, "A".repeat(size));
+            assert!(input.len() <= MAX_REPLY_BYTES);
+            assert_eq!(
+                transcribe(&input).map(|output| output.len()),
+                (size == text_limit).then_some(MAX_OUTPUT_BYTES)
+            );
+        }
     }
 
     #[test]
