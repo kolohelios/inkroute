@@ -72,3 +72,27 @@ and record a fresh pin for model-backed checks; see the
 The CLI transport is not a sandbox, and guard RSS checks are not a hard memory
 boundary. Recognition remains synthetic-only, not approved for private or
 research material.
+
+## Experimental page executor (Rust library only)
+
+`Crop::preflight_page` takes a v1 planner **request** from a trusted host,
+not instructions to execute an arbitrary plan. It shares `inkroute plan`'s
+validator and routing rules. It checks all dispatchable crops and the 32-attempt
+limit before returning a schedule bound to the borrowed pixels. Missing engines
+leave the step manual; comparisons count twice. Inspect `PreparedPage::plan()`
+to bind the review and baseline all planned workers, including RevCity even if
+its padded aspect ratio will prevent dispatch.
+
+After authorization, `PreparedPage::execute` consumes the schedule. It builds
+one inward-rounded crop at a time with a 12-pixel white border and calls the
+host's provenance function once, before the first attempt. Both comparison
+engines see the same frame. `Outcome::AspectLimit` occupies the RevCity slot
+above 16:1 without invoking its callback. Other per-attempt results, including
+worker failures, stay in order without retries or selection. A stale checkpoint
+or callback error discards the whole return value, not just the current line.
+
+The schedule is **not** a one-shot grant. Callbacks must guard launch and I/O,
+handle active cancellation, enforce runtime verification and admission, and
+withhold provisional results. The packaged draft still uses the
+[Python host](../../consumer/document.py) for these duties and execution;
+there is no new command or worker protocol.

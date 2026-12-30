@@ -2,16 +2,19 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+/// Maximum v1 request size in bytes, including trailing whitespace.
+pub const MAX_INPUT: usize = 256 * 1024;
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
-enum Engine {
+pub enum Engine {
     AppleVision,
     Revcity,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub enum Kind {
     Print,
     CursiveLine,
     UnknownLine,
@@ -20,13 +23,13 @@ enum Kind {
     NonText,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Region {
-    id: String,
-    kind: Kind,
-    // Upright original; x, y, width and height in hundredths of a percent.
-    bbox: [u16; 4],
+pub struct Region {
+    pub id: String,
+    pub kind: Kind,
+    /// Upright original; x, y, width and height in hundredths of a percent.
+    pub bbox: [u16; 4],
 }
 
 #[derive(Deserialize)]
@@ -38,9 +41,9 @@ struct Request {
     regions: Vec<Region>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Action {
+pub enum Action {
     Recognize,
     Compare,
     Segment,
@@ -48,21 +51,21 @@ enum Action {
     Skip,
 }
 
-#[derive(Serialize)]
-struct Step {
-    region: Region,
-    action: Action,
-    engines: Vec<Engine>,
-    missing: Vec<Engine>,
+#[derive(Debug, Serialize)]
+pub struct Step {
+    pub region: Region,
+    pub action: Action,
+    pub engines: Vec<Engine>,
+    pub missing: Vec<Engine>,
 }
 
-#[derive(Serialize)]
-struct Plan {
+#[derive(Debug, Serialize)]
+pub struct Plan {
     version: u16,
     policy: &'static str,
-    page: u32,
+    pub page: u32,
     review_required: bool,
-    steps: Vec<Step>,
+    pub steps: Vec<Step>,
 }
 
 fn route(region: Region, available: &BTreeSet<Engine>) -> Step {
@@ -93,7 +96,17 @@ fn route(region: Region, available: &BTreeSet<Engine>) -> Step {
     }
 }
 
-pub(super) fn build(bytes: &[u8]) -> Result<String, &'static str> {
+pub fn build(bytes: &[u8]) -> Result<String, &'static str> {
+    let plan = validated(bytes)?;
+    serde_json::to_string(&plan).map_err(|_| "encoding_failed")
+}
+
+/// Execution should route from request bytes here, not from a caller-supplied `Plan`.
+pub(crate) fn validated(bytes: &[u8]) -> Result<Plan, &'static str> {
+    if bytes.len() > MAX_INPUT {
+        return Err("too_large");
+    }
+
     // Serde also accepts positional structs and externally tagged unit variants
     // like {"print":null}. Require the v1 shapes before typed decoding. Decode
     // the original bytes again below so duplicate fields are still rejected.
@@ -135,7 +148,7 @@ pub(super) fn build(bytes: &[u8]) -> Result<String, &'static str> {
             return Err("invalid_region");
         }
     }
-    let plan = Plan {
+    Ok(Plan {
         version: 1,
         policy: "local-lines-v1",
         page: request.page,
@@ -145,6 +158,5 @@ pub(super) fn build(bytes: &[u8]) -> Result<String, &'static str> {
             .into_iter()
             .map(|r| route(r, &available))
             .collect(),
-    };
-    serde_json::to_string(&plan).map_err(|_| "encoding_failed")
+    })
 }

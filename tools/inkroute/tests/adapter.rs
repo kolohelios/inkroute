@@ -55,6 +55,21 @@ fn worker() {
         thread::sleep(LIMIT);
         return;
     }
+    if (width, height) == (26, 25) {
+        // Expect only the center pair from the authorized half of each row.
+        let mut pixels = Vec::new();
+        input.read_to_end(&mut pixels).unwrap();
+        let mut expected = vec![255; 26 * 25];
+        let start = 12 * 26 + 12;
+        expected[start..start + 2].copy_from_slice(&[pixels[start], 73]);
+        assert_eq!(pixels, expected);
+        match pixels[start] {
+            17 => println!(r#"{{"version":1,"text":"  É\n"}}"#),
+            31 => process::exit(4),
+            _ => unreachable!(),
+        }
+        return;
+    }
     assert_eq!((width, height), (2, 1));
     let mut pixels = Vec::new();
     input.read_to_end(&mut pixels).unwrap();
@@ -228,6 +243,36 @@ fn scratch_lifecycle(exe: &Path) {
     assert_eq!(fs::read_dir(root).unwrap().count(), 2);
 }
 
+fn execute_synthetic_page(exe: &Path) {
+    use inkroute::execution::Outcome::Attempted;
+    let request = br#"{"version":1,"page":1,"available":["apple_vision","revcity"],"regions":[
+        {"id":"pair","kind":"unknown_line","bbox":[2500,0,5000,5000]},
+        {"id":"last","kind":"print","bbox":[2500,5000,5000,5000]}
+    ]}"#;
+    let page = Crop::new(4, 2, &[0, 17, 73, 9, 8, 31, 73, 7]).unwrap();
+    let cancel = AtomicBool::new(false);
+    let report = page
+        .preflight_page(request)
+        .unwrap()
+        .execute(
+            || !cancel.load(Ordering::Relaxed),
+            |_| (),
+            |_, _, frame| {
+                let crop = Crop::new(frame.width, frame.height, &frame.pixels).unwrap();
+                Ok(crop.recognize(exe, LIMIT, &cancel))
+            },
+        )
+        .unwrap();
+    let candidate = || Attempted(Ok(Some("  É\n".to_string())));
+    assert_eq!(
+        report.outcomes(),
+        [
+            vec![candidate(), candidate()],
+            vec![Attempted(Err(Failure::Truncated))]
+        ]
+    );
+}
+
 fn main() {
     match env::args().nth(1).as_deref() {
         Some("--inkroute-worker-v1") => return worker(),
@@ -253,6 +298,7 @@ fn main() {
     assert!(Crop::new(2048, 2049, &vec![0; 2048 * 2049]).is_err());
 
     let exe = env::current_exe().unwrap();
+    execute_synthetic_page(&exe);
     let cancel = AtomicBool::new(false);
     let run = |code, timeout| {
         Crop::new(2, 1, &[code, 255])
