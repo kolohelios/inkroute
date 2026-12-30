@@ -29,7 +29,8 @@ A page grant must explicitly cover analysis and the permitted derived crops.
 Never expand a selection-only grant into page processing. Invalidation stops
 new dispatch, requests cancellation and discards the stale draft. The current
 [reviewed-region permit](consumer/README.md#experimental-reviewed-page-host)
-is not page-level consent. Private use remains [blocked](consumer/PRIVATE-OCR-READINESS.md).
+is not page-level consent. [Personal experimentation and supported private
+deployment](consumer/PRIVATE-OCR-READINESS.md) are separate decisions.
 
 ## What Inkroute must derive
 

@@ -1,10 +1,30 @@
 # Inkroute handoff for Kinledger
 
-**Synthetic only. Private OCR: NO-GO.** Propose a separate, default-off
+**Demo scope: synthetic only.** Propose a separate, default-off
 Kinledger PR using generated fixtures. This handoff is not an SDK, a deployment
 approval, or authorization to process real, private, or research material.
 
-## Choose one dependency profile for the PR
+## Recommended next demo: Draft transcription
+
+Use a separate, default-off Kinledger change. Bundle a synthetic printed page
+and let the researcher click **Draft transcription** without drawing boxes,
+labeling text or picking an engine. Show the page beside ordered draft lines.
+Selecting a line highlights its source rectangle. Show missing readings and
+uncovered areas; keep corrections in memory and provide **Discard**, not Save.
+Time the complete review, including OCR and finding omissions, against a
+comparable manual task. A successful render alone does not show time savings.
+
+Use the [page draft operation](README.md#experimental-page-draft) from one
+reviewed post-#36 revision, including its matching layout helper. The older
+pins below do not implement that operation. The helper is a development build,
+not part of the released planner. Inkroute runs segmentation and OCR; the app
+only grants scope, invalidates stale work and renders the result. Test with a
+fake worker first. For a real text demo, separately opt in to local Vision on
+macOS with the bundled fixture only. No document picker, collection access,
+cloud service, analytics or persistent output. A grant must cover the synthetic
+page and its derived crops; do not reinterpret a single-region grant.
+
+## Earlier planner or selected-region integration profiles
 
 - **Published `v0.1.0` (verified commit
   `ee40e44dd6b61f4c1459056b89d3303d887122e8`):** use the default `inkroute`
@@ -22,7 +42,7 @@ absolute executable paths at build/install time. No Nix invocation, downloads,
 worker discovery, or model provisioning at document open. Keep manual review
 available if the feature is off, unsupported, unavailable or fails validation.
 
-## Kinledger PR acceptance checklist
+## Selected-region PR acceptance checklist
 
 - [ ] Default off. Opening a fixture, navigating, or selecting a proposal starts
   nothing. Require explicit opt-in and an action for the current reviewed region
