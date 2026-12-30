@@ -1,0 +1,94 @@
+# Standalone synthetic page draft
+
+`.#draft` is an experimental, opt-in package/app, separate from the default
+planner and `.#recognition`. It runs one local, review-only draft per process.
+Use invented fixtures only: no private, research or production pages. No cloud,
+credentials, consumer checkout changes or worker installation at runtime.
+Vision is not bundled; native Apple Vision requires macOS 14+ and Apple developer
+tools to build. The manual path needs no worker. This is not an SDK or service.
+
+## Run from the Inkroute root
+
+In a shell with Nix, build and make a private directory for the reports:
+
+```sh
+draft=$(nix build --no-update-lock-file --no-link --print-out-paths .#draft)
+out=$(mktemp -d /tmp/inkroute-draft.XXXXXXXX)
+```
+
+Manual (no OCR):
+
+```sh
+"$draft/bin/inkroute" draft --allow-synthetic-draft --page 1 \
+  < evaluation/register.png > "$out/manual.json"
+```
+
+Direct Vision run (macOS, outside the Nix shell):
+
+```sh
+xcrun swiftc -O adapters/vision/VisionWorker.swift adapters/vision/main.swift \
+  -o "$out/inkroute-vision" &&
+"$draft/bin/inkroute" draft --allow-synthetic-draft --page 1 \
+  --vision-worker "$out/inkroute-vision" \
+  < evaluation/register.png > "$out/vision.json"
+```
+
+The [invented register](../evaluation/README.md) is a **mixed stress example**,
+not validation or handwriting support. Layout assumes upright, left-to-right
+print (one column or two with a blank gutter), not tables or mixed scripts.
+It does not classify script; check for missed, merged or misread lines.
+For example, a local run returned three readings, added punctuation to the
+script name and missed the faint filing note. These reports are for review,
+not a claim that every field was detected. The shell redirects stdout to
+files for inspection; remove your temporary directory when finished.
+
+## Input and output
+
+- Supply `--allow-synthetic-draft` each time and a decimal `--page` from 1 to
+  4,294,967,295. Send one PNG on stdin and close it: at most 8 MiB, 1–10,000
+  pixels per side, at most 4,194,304 pixels total. Only non-interlaced 8-bit
+  grayscale or RGB, with `IHDR`, up to 4,096 `IDAT` chunks, and `IEND`;
+  no alpha, metadata chunks or trailing bytes. RGB is converted to grayscale.
+- Stdout is the report, **not a log**: one LF-terminated UTF-8 JSON object,
+  capped at 16 MiB, with integer `draft_version: 1`. It contains verbatim OCR
+  text; keep it out of logs and telemetry. Keep stderr separate. Accept only
+  exit 0, EOF and one complete report; discard partial output or files left
+  by any failure or cancellation. Review locally; do not auto-accept or publish.
+- Expect `review_required: true`, `baseline: "print-columns-v3"`, `page`,
+  `width`, `height`, and `page_sha256` of decoded grayscale pixels, not the PNG.
+  Layout reports `layout_status`, `detected`, `faint` (a subset, not confidence),
+  `uncovered`, and `gutter` (null or half-open x interval). Rectangles use
+  `[left, top, width, height]` in page pixels. Check uncovered areas too.
+- `lines` are ordered top to bottom within each column, left column first.
+  They include line ID, column, detection, pixel bounds, planner step/policy,
+  status and text (or null). OCR provenance includes padding, padded crop
+  SHA-256, and attempt engine/status/text and worker executable SHA-256 (null
+  if unavailable; Vision `runtime_sha256` is null). Digests are not trust proofs.
+- A non-null `reason` (e.g. `unresolved_columns`, `no_lines`, or `attempt_limit`
+  above 32 proposals) can be a valid report with no lines or OCR. Null is not
+  a completeness claim. Omitting the worker gives eligible lines `manual`
+  with no attempts; a configured but missing/unreadable worker yields an
+  `unavailable` attempt, not manual mode. There is no automatic fallback or retry.
+
+## Trust and supervision
+
+`--vision-worker` takes only a normalized absolute path to an executable the
+operator controls and trusts. Protect the binary and path ancestors from
+replacement; never take this path from a document or untrusted configuration.
+Layout sees the decoded page; Vision receives padded line crops. This is not
+a sandbox. The launcher does not fetch anything when processing the page.
+
+Use dedicated pipes with a single reader and writer. Drain output while
+waiting for exit. Usage and image errors exit 2; processing failures and
+observed cancellation exit 1. The opt-in flag is a caller signal, not proof
+of human consent or a test that the page is synthetic.
+
+The 180-second monotonic budget starts after argument validation and covers
+stdin through stdout. `SIGINT`, `SIGTERM`, expiry or a change in the initial
+direct parent requests cooperative cancellation. This is not a hard deadline
+for platform I/O or helper cleanup; hard kills can leave descendants or scratch,
+and bytes already written cannot be recalled. A supervisor owns containment,
+reaping, and rechecking consent and source freshness before showing any report.
+See [host grant and supervision](README.md#grant-and-revoke-on-the-host) and
+[private OCR readiness](PRIVATE-OCR-READINESS.md); this draft does not approve
+consumer deployment or private OCR.

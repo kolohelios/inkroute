@@ -109,7 +109,9 @@ in a separate adoption PR. No worker or private collection is needed.
 
 For **synthetic fixtures only**, [`draft_page`](draft.py) accepts an upright,
 grayscale print page without boxes, labels or a requested engine.
-This Python reference operation is not a released CLI or SDK. Try it with
+The opt-in [standalone draft CLI](DRAFT.md) packages this operation and its
+helpers for a single PNG on stdin. Neither interface is a stable release.
+Try the separate synthetic checks with
 `bash evaluation/document.sh` from the Inkroute root. The [test driver](../evaluation/draft.py)
 uses the Rust `evaluate` example for layout (no worker argument), the matching
 packaged planner and recognizer, and a fixed installation configuration. Keep

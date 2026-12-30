@@ -17,33 +17,103 @@
       shaka,
       ...
     }:
+    let
+      documentPython = pkgs: pkgs.python3.withPackages (p: [ p.pillow ]);
+      installNotices = ''
+        docs="$out/share/doc/inkroute"
+        install -Dm644 ${./LICENSE-MIT} "$docs/LICENSE-MIT"
+        install -Dm644 ${./LICENSE-APACHE} "$docs/LICENSE-APACHE"
+        install -Dm644 ${./THIRD_PARTY_NOTICES.txt} "$docs/THIRD_PARTY_NOTICES.txt"
+      '';
+    in
     {
       inherit (cli) formatter;
       # Keep Shaka's build and tests; add distribution notices at the public boundary.
       packages = builtins.mapAttrs (
-        _: packages:
+        system: packages:
         let
+          pkgs = shaka.inputs.nixpkgs.legacyPackages.${system};
           default = packages.default.overrideAttrs (old: {
-            postInstall = (old.postInstall or "") + ''
-              docs="$out/share/doc/inkroute"
-              install -Dm644 ${./LICENSE-MIT} "$docs/LICENSE-MIT"
-              install -Dm644 ${./LICENSE-APACHE} "$docs/LICENSE-APACHE"
-              install -Dm644 ${./THIRD_PARTY_NOTICES.txt} "$docs/THIRD_PARTY_NOTICES.txt"
-            '';
+            postInstall = (old.postInstall or "") + installNotices;
           });
-        in
-        {
-          inherit default;
           recognition = default.overrideAttrs (old: {
             pname = "inkroute-recognition";
             cargoBuildFeatures = (old.cargoBuildFeatures or [ ]) ++ [ "local-recognition" ];
             cargoCheckFeatures = (old.cargoCheckFeatures or [ ]) ++ [ "local-recognition" ];
           });
+          # Keep the example out of both public Rust packages and their runtime closures.
+          draftTools = recognition.overrideAttrs (old: {
+            pname = "inkroute-draft-tools";
+            outputs = [
+              "out"
+              "layout"
+            ];
+            cargoBuildFlags = (old.cargoBuildFlags or [ ]) ++ [
+              "--bins"
+              "--example"
+              "evaluate"
+            ];
+            postInstall = (old.postInstall or "") + ''
+              install -Dm755 "target/${pkgs.stdenv.targetPlatform.rust.cargoShortTarget}/$cargoBuildType/examples/evaluate" \
+                "$layout/libexec/inkroute-draft-layout"
+            '';
+          });
+          python = documentPython pkgs;
+          launcher = pkgs.writeText "inkroute-draft-launcher" ''
+            #!${pkgs.python3.interpreter} -IBS
+            import os
+            import sys
+
+            planner = "${recognition}/bin/inkroute"
+            if sys.argv[1:2] != ["draft"]:
+                os.execv(planner, ["inkroute", *sys.argv[1:]])
+
+            # Skip Nix's sitecustomize (which honors NIX_PYTHONPATH even with -I).
+            sys.path.insert(0, "@consumerRoot@")
+            sys.path.append("${python}/${pkgs.python3.sitePackages}")
+            from consumer.draft_cli import main
+
+            raise SystemExit(main(
+                sys.argv[2:],
+                planner=planner,
+                layout="${draftTools.layout}/libexec/inkroute-draft-layout",
+                recognizer="${recognition}/bin/inkroute-recognize",
+            ))
+          '';
+          consumerModules = [
+            "document"
+            "draft"
+            "draft_permit"
+            "permit"
+            "host"
+            "runtime"
+            "draft_cli"
+            "draft_png"
+          ];
+        in
+        {
+          inherit default recognition;
+          draft = pkgs.runCommand "inkroute-draft" { meta.mainProgram = "inkroute"; } ''
+            mkdir -p "$out/bin" "$out/lib/inkroute/consumer"
+            ${builtins.concatStringsSep "\n" (
+              map (module: ''
+                install -m644 ${./consumer + "/${module}.py"} "$out/lib/inkroute/consumer/${module}.py"
+              '') consumerModules
+            )}
+            touch "$out/lib/inkroute/consumer/__init__.py"
+            substitute ${launcher} "$out/bin/inkroute" --replace-fail '@consumerRoot@' "$out/lib/inkroute"
+            chmod 755 "$out/bin/inkroute"
+            ${installNotices}
+          '';
         }
       ) cli.packages;
       apps = builtins.mapAttrs (system: apps: {
         default = apps.default // {
           program = "${self.packages.${system}.default}/bin/inkroute";
+        };
+        draft = {
+          type = "app";
+          program = "${self.packages.${system}.draft}/bin/inkroute";
         };
       }) cli.apps;
       devShells = builtins.mapAttrs (
@@ -52,9 +122,9 @@
           pkgs = shaka.inputs.nixpkgs.legacyPackages.${system};
         in
         {
-          # PNG decoding belongs to the synthetic document test, not the CLI.
+          # The synthetic harness and opt-in draft share the same PNG decoder.
           document = pkgs.mkShellNoCC {
-            packages = [ (pkgs.python3.withPackages (p: [ p.pillow ])) ];
+            packages = [ (documentPython pkgs) ];
           };
           # The launcher checks the native interpreter behind the test venv.
           revcity = pkgs.mkShellNoCC {
