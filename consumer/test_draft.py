@@ -7,7 +7,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from consumer.draft import DraftPermit, draft_page
+from consumer.draft import DraftPermit, _validate_layout, draft_page
 from consumer.permit import PagePermit
 
 
@@ -16,7 +16,7 @@ TEXT = "  Synthetic\tline é\n"
 WAIT = 10
 
 
-def layout_reply(width, height, lines=(), status="Scanned", faint=(), gutter=None):
+def layout_reply(width, height, lines=(), status="Scanned", faint=(), gutter=None, grid=None):
     """Tile the fixture complement by row bands, independent of reading order."""
     edges = sorted({0, height} | {edge for _, y, _, h in lines for edge in (y, y + h)})
     gaps, by_x = [], sorted(lines)
@@ -29,7 +29,8 @@ def layout_reply(width, height, lines=(), status="Scanned", faint=(), gutter=Non
                 end = x + w
         if end < width:
             gaps.append([end, top, width - end, bottom - top])
-    return dict(status=status, lines=list(lines), uncovered=gaps, faint=list(faint), gutter=gutter)
+    return dict(status=status, lines=list(lines), uncovered=gaps, faint=list(faint),
+                gutter=gutter, grid=grid)
 
 
 class DraftTests(unittest.TestCase):
@@ -51,7 +52,7 @@ class DraftTests(unittest.TestCase):
 
     def layout_argv(self):
         args = self.inputs
-        return [args["layout"], str(args["width"]), str(args["height"]), "--draft-print-v4"]
+        return [args["layout"], str(args["width"]), str(args["height"]), "--draft-print-v5"]
 
     def assert_layout_only(self, invoke):
         invoke.assert_called_once()
@@ -74,6 +75,7 @@ class DraftTests(unittest.TestCase):
         with permit.authorized():
             pass  # Emulate admission, but never hold the lock while waiting for IO.
         if stage == args["layout"]:
+            self.assertEqual(limit, 128 * 1024)
             self.assertEqual(argv, self.layout_argv())
             self.assertEqual(data, args["pixels"])
             self.layout_hook()
@@ -124,11 +126,36 @@ class DraftTests(unittest.TestCase):
         self.inputs.update(width=width, height=height, pixels=bytes(pixels))
         self.layout = layout_reply(width, height, boxes, faint=faint, gutter=list(gutter))
 
+    def set_grid(self, *, width=72, height=38, grid=None, lines=(), faint=()):
+        if grid is None:
+            grid = dict(horizontal=[[5, 8], [16, 19], [28, 31]],
+                        vertical=[[18, 21], [34, 37], [51, 54]])
+        horizontal, vertical = grid["horizontal"], grid["vertical"]
+        top, bottom = horizontal[0][0], horizontal[-1][1]
+        left, right = vertical[0][0], vertical[-1][1]
+        pixels = bytearray([208]) * (width * height)
+
+        def draw(x, y, w, h, ink):
+            for row in range(y, y + h):
+                start = row * width + x
+                pixels[start:start + w] = bytes([ink]) * w
+
+        # The strokes stop one pixel short of the perpendicular rules' outer edges.
+        for start, end in horizontal:
+            draw(left + 1, start, right - left - 2, end - start, 207)
+        for start, end in vertical:
+            draw(start, top + 1, end - start, bottom - top - 2, 207)
+        for box in lines:
+            draw(*box, 180 if box in faint else 100)
+        self.inputs.update(width=width, height=height, pixels=bytes(pixels))
+        self.layout = layout_reply(width, height, lines, faint=faint, grid=grid)
+
     def assert_report(self, report, reason=None):
         self.assertIsNotNone(report)
         self.assertIs(report["review_required"], True)
-        self.assertEqual(report["baseline"], "print-columns-v4")
+        self.assertEqual(report["baseline"], "print-grid-v5")
         self.assertEqual(report["gutter"], self.layout["gutter"])
+        self.assertEqual(report["grid"], self.layout["grid"])
         self.assertEqual(report["page_sha256"], sha256(self.inputs["pixels"]).hexdigest())
         self.assertEqual(report["layout_status"], self.layout["status"])
         self.assertEqual(report["detected"], self.layout["lines"])
@@ -136,6 +163,8 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(report["faint"], self.layout["faint"])
         self.assertEqual(report["reason"], reason)
         for line in report["lines"]:
+            if report["grid"] is None:
+                self.assertIsNone(line["cell"])
             self.assertEqual(line["detection"],
                              "faint" if line["pixel_bounds"] in self.layout["faint"] else "primary")
 
@@ -186,6 +215,134 @@ class DraftTests(unittest.TestCase):
             w, h, pixels, _ = crop
             self.assertEqual((w, h), (box[2] + 24, box[3] + 24))
             self.assertEqual(pixels[12 * w + 12], (207 if i in (1, 5) else 100) - i)
+
+    def test_grid_reading_order_and_empty_cells(self):
+        boxes = [[1, 2, 55, 3], [21, 9, 13, 2], [22, 12, 3, 3],
+                 [37, 8, 14, 3], [39, 21, 12, 4], [0, 31, 18, 2]]
+        self.set_grid(lines=boxes, faint=[boxes[2]])
+        cells = [None, [1, 1], [1, 1], [1, 2], [2, 2], None]
+        self.assertEqual(_validate_layout(json.dumps(self.layout).encode(), 72, 38, self.inputs["pixels"]),
+                         ("Scanned", boxes, self.layout["uncovered"], [boxes[2]], None,
+                          [1] * len(boxes), self.layout["grid"], cells))
+        report = self.draft()
+        self.assert_report(report)
+        self.assert_ocr_dispatch(len(boxes))
+        self.assertEqual([line["cell"] for line in report["lines"]], cells)
+        self.assertEqual([line["column"] for line in report["lines"]], [1] * len(boxes))
+        self.assertEqual([line["pixel_bounds"] for line in report["lines"]], boxes)
+        self.assertEqual(report["grid"]["horizontal"], [[5, 8], [16, 19], [28, 31]])
+        self.assertEqual(report["grid"]["vertical"], [[18, 21], [34, 37], [51, 54]])
+
+    def assert_invalid_layout(self, reply):
+        self.layout = reply
+        self.invoke.reset_mock()
+        self.assertIsNone(self.draft())
+        self.assert_layout_only(self.invoke)
+
+    def test_malformed_grid_rejected_before_planning(self):
+        self.set_grid()
+        valid, grid = self.layout, self.layout["grid"]
+        h = grid["horizontal"]
+        for label, bad in (
+            ("not an object", []), ("missing axis", {"horizontal": h}),
+            ("extra field", grid | dict(extra=[])), ("axis type", grid | dict(vertical={})),
+            ("too few rules", grid | dict(horizontal=h[:2])),
+            ("unordered", grid | dict(horizontal=h[::-1])),
+            ("overlap", grid | dict(horizontal=[h[0], [7, 19], h[2]])),
+            ("no interior gap", grid | dict(horizontal=[h[0], [8, 19], h[2]])),
+            ("negative", grid | dict(horizontal=[[-1, 8], *h[1:]])),
+            ("outside", grid | dict(horizontal=[*h[:2], [28, 39]])),
+            ("empty rule", grid | dict(horizontal=[*h[:2], [28, 28]])),
+            ("short rule", grid | dict(horizontal=[*h[:2], [28]])),
+            ("bool", grid | dict(horizontal=[[False, 8], *h[1:]])),
+            ("float", grid | dict(horizontal=[[5.0, 8], *h[1:]])),
+        ):
+            with self.subTest(case=label):
+                self.assert_invalid_layout(valid | dict(grid=bad))
+        raw = json.dumps(valid).replace('"horizontal":', f'"horizontal": {h}, "horizontal":', 1)
+        self.assert_invalid_layout(raw.encode())
+        self.assert_invalid_layout(valid | dict(gutter=[24, 48]))
+        for status in ("Unsplit", "LimitReached", "UnresolvedColumns", "UnresolvedGrid"):
+            with self.subTest(status=status):
+                self.assert_invalid_layout(valid | dict(status=status))
+        self.set_grid(width=73)  # A span of 36 pixels is no longer half the page.
+        self.assert_invalid_layout(self.layout)
+        self.assertEqual(self.plans, [])
+        self.assertEqual(self.crops, [])
+
+    def test_grid_requires_ink_across_every_rule(self):
+        self.set_grid(lines=[[23, 10, 5, 2]])
+        valid, original = self.layout, self.inputs["pixels"]
+        for x, y, w, h in ((28, 16, 1, 3), (34, 10, 3, 1), (19, 16, 1, 3),
+                            (28, 16, 1, 1), (34, 10, 1, 1)):
+            with self.subTest(gap=(x, y, w, h)):
+                pixels = bytearray(original)
+                for row in range(y, y + h):
+                    start = row * 72 + x
+                    pixels[start:start + w] = bytes([208]) * w
+                self.inputs["pixels"] = bytes(pixels)
+                self.assert_invalid_layout(valid)
+
+    def test_grid_rejects_crossing_beside_or_disordered_lines(self):
+        self.set_grid()
+        grid = self.layout["grid"]
+        above, left, right, lower, below = ([2, 2, 4, 2], [22, 10, 4, 2], [37, 8, 4, 2],
+                                            [22, 20, 4, 2], [2, 31, 4, 2])
+        for label, lines in (
+            ("crosses outer horizontal", [[22, 4, 2, 5]]),
+            ("crosses inner horizontal", [[22, 15, 2, 5]]),
+            ("crosses inner vertical", [[33, 10, 5, 2]]),
+            ("crosses outer vertical", [[17, 10, 5, 2]]),
+            ("beside grid", [[2, 10, 4, 2]]),
+            ("on rule", [[22, 16, 4, 1]]),
+            ("above after cell", [left, above]),
+            ("below before cell", [below, left]),
+            ("column order", [right, left]),
+            ("row order", [lower, right]),
+            ("same cell reversed", [[22, 13, 4, 2], left]),
+            ("same cell overlapping y", [left, [27, 11, 4, 2]]),
+        ):
+            with self.subTest(case=label):
+                self.assert_invalid_layout(layout_reply(72, 38, lines, grid=grid))
+        self.assert_invalid_layout(layout_reply(72, 38, [left], grid=grid) | dict(uncovered=[]))
+        self.assertEqual(self.plans, [])
+        self.assertEqual(self.crops, [])
+
+    def test_split_headings_only_across_columns_in_last_band(self):
+        headings = [[21, 1, 3, 2], [48, 1, 3, 2]]
+        self.set_grid(lines=headings)
+        grid = self.layout["grid"]
+        self.assertEqual(self.draft()["detected"], headings)
+        for boxes in (headings[::-1], headings + [[21, 4, 2, 1]],
+                      [headings[0], [47, 1, 3, 2]], [headings[0], [48, 2, 3, 2]]):
+            self.assert_invalid_layout(layout_reply(72, 38, boxes, grid=grid))
+
+    def test_grid_column_and_cell_limits(self):
+        for rows, cols in ((32, 16), (33, 16), (2, 17)):
+            with self.subTest(rows=rows, cols=cols):
+                grid = dict(horizontal=[[2 * i + 1, 2 * i + 2] for i in range(rows + 1)],
+                            vertical=[[2 * i + 1, 2 * i + 2] for i in range(cols + 1)])
+                self.set_grid(width=43, height=73, grid=grid)
+                self.invoke.reset_mock()
+                if (rows, cols) == (32, 16):
+                    self.assert_report(self.draft(), "no_lines")
+                else:
+                    self.assertIsNone(self.draft())
+                self.assert_layout_only(self.invoke)
+
+    def test_grid_uncovered_and_layout_byte_limits(self):
+        self.set_grid(width=4097, grid=dict(horizontal=[[5, 8], [16, 19], [28, 31]],
+                                            vertical=[[18, 21], [2100, 2103], [4070, 4073]]))
+        gaps = [[x, 0, 1, 38] for x in range(4097)]
+        valid = self.layout | dict(uncovered=[[0, 0, 2, 38], *gaps[2:]])
+        raw = json.dumps(valid).encode().ljust(128 * 1024)
+        self.layout = raw
+        report = self.draft()
+        self.layout = valid
+        self.assert_report(report, "no_lines")
+        self.assert_layout_only(self.invoke)
+        self.assert_invalid_layout(raw + b" ")
+        self.assert_invalid_layout(valid | dict(uncovered=gaps))
 
     def test_manual_lines_without_vision(self):
         self.inputs["vision"] = None
@@ -259,13 +416,11 @@ class DraftTests(unittest.TestCase):
         for label, reply in (
             ("utf8", b"\xff"), ("trailing", json.dumps(valid).encode() + b" {}"),
             ("duplicate", b'{"status":"Scanned","lines":[],"lines":[],'
-                          b'"uncovered":[[0,0,13,11]],"faint":[],"gutter":null}'),
-            ("duplicate faint key", b'{"status":"Scanned","lines":[],"uncovered":[[0,0,13,11]],'
-                                    b'"faint":[],"faint":[],"gutter":null}'),
-            ("duplicate gutter key", b'{"status":"Scanned","lines":[],"uncovered":[[0,0,13,11]],'
-                                     b'"faint":[],"gutter":null,"gutter":null}'),
-            ("missing faint", {key: value for key, value in valid.items() if key != "faint"}),
-            ("missing gutter", {key: value for key, value in valid.items() if key != "gutter"}),
+                          b'"uncovered":[[0,0,13,11]],"faint":[],"gutter":null,"grid":null}'),
+            *((f"duplicate {key} key", (json.dumps(valid)[:-1] + "," + json.dumps({key: valid[key]})[1:]).encode())
+              for key in ("faint", "gutter", "grid")),
+            *((f"missing {key}", {k: v for k, v in valid.items() if k != key})
+              for key in ("faint", "gutter", "grid")),
             ("unknown field", valid | dict(extra=0)), ("status", valid | dict(status="Other")),
             ("partial scan", valid | dict(status="LimitReached")),
             ("unsplit proposals", valid | dict(status="Unsplit")),
@@ -404,6 +559,7 @@ class DraftTests(unittest.TestCase):
             ("Unsplit", "unsplit", 13, 11, []),
             ("LimitReached", "layout_limit", 13, 11, []),
             ("UnresolvedColumns", "unresolved_columns", 13, 11, []),
+            ("UnresolvedGrid", "unresolved_grid", 13, 11, []),
             ("Scanned", "attempt_limit", 3, 67, [[1, y, 1, 1] for y in range(1, 66, 2)]),
             ("Scanned", "crop_limit", 2048, 2048, [[0, 1, 2048, 2047]]),
         ):
@@ -420,25 +576,26 @@ class DraftTests(unittest.TestCase):
 
     def test_incomplete_and_unresolved_layouts_cannot_claim_a_gutter(self):
         self.set_columns()
-        for status in ("Unsplit", "LimitReached", "UnresolvedColumns"):
+        for status in ("Unsplit", "LimitReached", "UnresolvedColumns", "UnresolvedGrid"):
             with self.subTest(status=status):
                 self.layout = layout_reply(289, 32, status=status, gutter=[49, 74])
                 self.invoke.reset_mock()
                 self.assertIsNone(self.draft())
                 self.assert_layout_only(self.invoke)
 
-    def test_unresolved_columns_require_no_lines_and_full_uncovered(self):
-        valid = layout_reply(13, 11, status="UnresolvedColumns")
-        for label, reply in (
-            ("proposals", layout_reply(13, 11, [[1, 1, 1, 1]], status="UnresolvedColumns")),
-            ("partial uncovered", valid | dict(uncovered=[[0, 0, 13, 10]])),
-            ("faint proposal", valid | dict(faint=[[1, 1, 1, 1]])),
-        ):
-            with self.subTest(case=label):
-                self.layout = reply
-                self.invoke.reset_mock()
-                self.assertIsNone(self.draft())
-                self.assert_layout_only(self.invoke)
+    def test_unresolved_layouts_require_no_lines_and_full_uncovered(self):
+        for status in ("UnresolvedColumns", "UnresolvedGrid"):
+            valid = layout_reply(13, 11, status=status)
+            for label, reply in (
+                ("proposals", layout_reply(13, 11, [[1, 1, 1, 1]], status=status)),
+                ("partial uncovered", valid | dict(uncovered=[[0, 0, 13, 10]])),
+                ("faint proposal", valid | dict(faint=[[1, 1, 1, 1]])),
+            ):
+                with self.subTest(status=status, case=label):
+                    self.layout = reply
+                    self.invoke.reset_mock()
+                    self.assertIsNone(self.draft())
+                    self.assert_layout_only(self.invoke)
 
     def test_two_column_attempt_budget_is_combined_including_faint(self):
         for right_count in (16, 17):

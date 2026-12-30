@@ -111,7 +111,28 @@ discards all proposals with `LimitReached`; the [draft host](../../consumer/READ
 separately refuses OCR above 32 lines. A second detection pass is not an OCR
 retry. It does not change the reviewed register or ruled-table detector.
 
-`Crop::segment_print_page()` first looks for a full-height run of whitespace
+`Crop::segment_print_page()` (`print-grid-v5`) first looks for one ruled
+rectangle. Horizontal runs below gray 208 must span at least half the page
+width, with aligned ends (one pixel tolerance). Group adjacent strokes;
+require at least three rules in each direction, continuous sides and vertical
+dividers. `PrintPage.grid` stores their half-open y and x intervals. At most
+16 columns, 512 cells and 512 line proposals. The draft helper refuses more
+than 4,096 uncovered rectangles. These limits discard the entire proposal set.
+
+Read full-width text above, then cell interiors row-major, then text below.
+`Review.cells` includes interiors with no proposals; `Line.cell` is their
+zero-based index or `None` outside. A final primary band above the grid can
+split into headings if every column has ink and gaps are at least 24 clear
+pixels. Inside a cell, join a contained primary fragment one blank row below
+a primary line if at most a sixth as tall and a quarter as wide. This can
+recover a detached stroke or incorrectly attach a small annotation.
+
+Conflicting sides, side notes and partial dividers (ink across at least 75%
+of an interior span) can trigger `UnresolvedGrid` with no proposals. This is
+not general table recognition: broken or extra rules can hide a grid entirely,
+merge cells or make dense text look like dividers. Check the original page.
+
+Without grid evidence, look for a full-height run of whitespace
 (all pixels ≥208) between ink spans. A gutter must be at least 24 pixels and
 one twelfth of page width, with ink spanning at least one sixth of the width
 on each side. No qualifying gutter uses the single-column path. Multiple
@@ -121,10 +142,10 @@ overlap of the columns' first-to-last primary y extents. Otherwise return
 `UnresolvedColumns` without proposals. The 512-band cap applies across both
 columns; `LimitReached` also discards all proposals.
 
-After gutter selection on the original, `print-columns-v4` runs `segment_print`
-on a layout-only copy of each column (or the full width for one column). A pixel
+After grid or gutter selection on the original, run `segment_print` on a
+layout-only copy of each area (including each cell separately). A pixel
 below 208 becomes paper in this copy if no other pixel below 208 is within its
-page-clipped 5×5 neighborhood. Decisions use the original, never an iteratively
+area-clipped 5×5 neighborhood. Decisions use the original, never an iteratively
 filtered image. Work is linear in pixel count and the copy is at most one page.
 Isolated punctuation may be missed and clustered noise may still produce boxes.
 This does not alter OCR input pixels, `Mixed`, `RuledTable`, or direct calls to

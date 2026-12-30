@@ -25,13 +25,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let uncovered: Vec<_> = review.uncovered().collect();
             json!({"status": format!("{:?}", review.status), "lines": lines, "uncovered": uncovered})
         }
-        (Some(mode), None) if mode == "--draft-print-v4" => {
+        (Some(mode), None) if mode == "--draft-print-v5" => {
             let page = crop.segment_print_page().map_err(|_| "invalid scope")?;
             let review = page.review;
             let lines: Vec<_> = review.lines().iter().map(|line| line.bounds).collect();
-            let uncovered: Vec<_> = review.uncovered().collect();
-            json!({"status": format!("{:?}", review.status), "lines": lines,
-                   "uncovered": uncovered, "faint": page.faint, "gutter": page.gutter})
+            let uncovered: Vec<_> = review.uncovered().take(4097).collect();
+            let grid = page
+                .grid
+                .map(|g| json!({"horizontal": g.horizontal, "vertical": g.vertical}));
+            if uncovered.len() > 4096 {
+                json!({"status": "LimitReached", "lines": [], "uncovered": [[0,0,width,height]],
+                       "faint": [], "gutter": null, "grid": null})
+            } else {
+                json!({"status": format!("{:?}", review.status), "lines": lines,
+                       "uncovered": uncovered, "faint": page.faint, "gutter": page.gutter,
+                       "grid": grid})
+            }
         }
         (Some(worker), None) => {
             // One process per attempt so the runner can measure peak RSS independently.

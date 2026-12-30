@@ -22,7 +22,8 @@ for manual review. It reports uncovered areas and never sends proposals to OCR.
 Run `bash evaluation/document.sh` for the [synthetic register test](evaluation/README.md).
 It now starts with [unassisted synthetic print drafts](consumer/README.md#experimental-page-draft):
 Inkroute detects and orders lines, then runs printed OCR on macOS without
-caller labels or boxes. The separate mixed register still uses a simulated
+caller labels or boxes. On a [synthetic ruled census](evaluation/PAGES.md#ruled-grid-comparison),
+the draft also links each reading to its row and column. The separate mixed register uses a simulated
 reviewer to label lines and add a missed annotation. The held-out harness
 compares both workers on identical reference crops.
 

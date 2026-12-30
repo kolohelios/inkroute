@@ -2,6 +2,9 @@
 use crate::{pixel_bounds, Crop};
 use std::ops::Range;
 
+mod grid;
+pub use grid::Grid;
+
 /// Half-open `[left, top, width, height]` in upright original pixels.
 pub type Rect = [u32; 4];
 const LIMIT: usize = 512;
@@ -53,10 +56,12 @@ pub struct PrintPage {
     pub faint: Vec<Rect>,
     /// Half-open horizontal interval of an accepted gutter, in page pixels.
     pub gutter: Option<[u32; 2]>,
+    /// Accepted ruled table, in original page pixels.
+    pub grid: Option<Grid>,
 }
 
 impl PrintPage {
-    fn rejected(scope: Rect, status: Status) -> Self {
+    fn empty(scope: Rect, status: Status) -> Self {
         Self {
             review: Review {
                 status,
@@ -68,6 +73,7 @@ impl PrintPage {
             },
             faint: Vec::new(),
             gutter: None,
+            grid: None,
         }
     }
 }
@@ -231,10 +237,15 @@ impl Crop<'_> {
         Ok((review, faint))
     }
 
-    /// Analyze an entire upright print page, allowing a single full-height gutter.
-    /// An accepted split orders proposals top-down on the left, then on the right.
+    /// Analyze an upright draft page, trying a ruled table before a full-height gutter.
+    /// Table cells are visited row-major; columns are visited left before right.
     pub fn segment_print_page(&self) -> Result<PrintPage, Invalid> {
         let scope = [0, 0, self.width, self.height];
+        match self.print_grid() {
+            Ok(Some(grid)) => return self.segment_print_grid(scope, grid),
+            Ok(None) => (),
+            Err(status) => return Ok(PrintPage::empty(scope, status)),
+        }
         let [left_end, right_start] = match self.print_gutter() {
             Ok(Some(gutter)) => gutter,
             Ok(None) => {
@@ -243,9 +254,10 @@ impl Crop<'_> {
                     review,
                     faint,
                     gutter: None,
+                    grid: None,
                 });
             }
-            Err(status) => return Ok(PrintPage::rejected(scope, status)),
+            Err(status) => return Ok(PrintPage::empty(scope, status)),
         };
         let (mut left, mut faint) = self.segment_print_column(0..left_end)?;
         let (mut right, mut right_faint) = self.segment_print_column(right_start..self.width)?;
@@ -254,11 +266,11 @@ impl Crop<'_> {
             || right.status == Status::LimitReached
             || left.lines.len() + right.lines.len() > LIMIT
         {
-            return Ok(PrintPage::rejected(scope, Status::LimitReached));
+            return Ok(PrintPage::empty(scope, Status::LimitReached));
         }
         let extents = primary_extent(&left, &faint).zip(primary_extent(&right, &right_faint));
         if !extents.is_some_and(|(a, b)| a.start < b.end && b.start < a.end) {
-            return Ok(PrintPage::rejected(scope, Status::UnresolvedColumns));
+            return Ok(PrintPage::empty(scope, Status::UnresolvedColumns));
         }
 
         for bounds in right
@@ -276,6 +288,7 @@ impl Crop<'_> {
             review: left,
             faint,
             gutter: Some([left_end, right_start]),
+            grid: None,
         })
     }
 
@@ -318,23 +331,33 @@ impl Crop<'_> {
     }
 
     fn segment_print_column(&self, cols: Range<u32>) -> Result<(Review, Vec<Rect>), Invalid> {
-        let width = cols.end - cols.start;
-        let mut pixels = Vec::with_capacity((width * self.height) as usize);
-        // Filter only the layout copy; every neighbor comes from the original page.
-        for y in 0..self.height {
+        self.segment_print_rect([cols.start, 0, cols.end - cols.start, self.height])
+    }
+
+    fn segment_print_rect(
+        &self,
+        [left, top, width, height]: Rect,
+    ) -> Result<(Review, Vec<Rect>), Invalid> {
+        let right = left + width;
+        let bottom = top + height;
+        let mut pixels = Vec::with_capacity((width * height) as usize);
+        // Read neighbors from the original page, but never across an area boundary.
+        // Column gutters already exceed this radius and contain no supporting ink.
+        for y in top..bottom {
             let row = self.row(y);
-            pixels.extend(cols.clone().map(|x| {
+            pixels.extend((left..right).map(|x| {
                 let pixel = row[x as usize];
                 if pixel >= FAINT_INK {
                     return pixel;
                 }
-                let neighbors = x.saturating_sub(2)..=(x + 2).min(self.width - 1);
-                let supported = (y.saturating_sub(2)..=(y + 2).min(self.height - 1)).any(|ny| {
-                    let row = self.row(ny);
-                    neighbors
-                        .clone()
-                        .any(|nx| (nx != x || ny != y) && row[nx as usize] < FAINT_INK)
-                });
+                let neighbors = x.saturating_sub(2).max(left)..=(x + 2).min(right - 1);
+                let supported =
+                    (y.saturating_sub(2).max(top)..=(y + 2).min(bottom - 1)).any(|ny| {
+                        let row = self.row(ny);
+                        neighbors
+                            .clone()
+                            .any(|nx| (nx != x || ny != y) && row[nx as usize] < FAINT_INK)
+                    });
                 if supported {
                     pixel
                 } else {
@@ -344,7 +367,7 @@ impl Crop<'_> {
         }
         Crop {
             width,
-            height: self.height,
+            height,
             pixels: &pixels,
         }
         .segment_print()

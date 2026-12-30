@@ -140,14 +140,18 @@ Refusal, invalid replies from layout or planning, and observed revocation
 discard the draft (`None`). No acceptance, saving or automatic retry.
 
 - Input: tightly packed 8-bit grayscale `bytes`, at most 4,194,304 pixels,
-  each side 1–10,000. `print-columns-v4` proposes one column or two separated
-  by a full-height blank gutter. Use the matching `evaluate` build:
-  `--draft-print-v4` is an internal layout mode, not a planner flag. This assumes
-  upright left-to-right print, not tables, handwriting or spanning headings.
+  each side 1–10,000. `print-grid-v5` looks for one continuous ruled grid,
+  otherwise one column or two separated by a full-height blank gutter. Use
+  the matching `evaluate` build: `--draft-print-v5` is an internal layout
+  mode, not a planner flag. This assumes upright left-to-right print.
+- On [grid pages](DRAFT.md#input-and-output), read above, row-major inside,
+  then below the grid. `grid` retains the rule intervals even for empty cells.
+  Lines carry one-based `cell: [row,column]` or null outside cells, independent
+  of page `column`. `unresolved_grid` means no proposals or OCR.
 - Line detection ignores isolated pixels below gray 208 if no other such pixel
   is within two pixels on both axes. This can also miss detached punctuation.
   Gutter selection, page hashes and padded OCR crops use the original pixels.
-- Reading order: top to bottom in column `1`, then column `2` if present.
+- Without a grid: top to bottom in column `1`, then column `2` if present.
   `gutter` is null or `[left_end, right_start]`, a half-open x interval in
   page pixels. Each line has a one-based `column`. A split with ambiguous
   support returns `unresolved_columns` and no OCR. With no qualifying gap the

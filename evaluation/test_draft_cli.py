@@ -137,6 +137,38 @@ class DraftCLITests(unittest.TestCase):
             expected += struct.pack(">4sII", b"INK1", *tile.size) + tile.tobytes()
         self.assertEqual((self.root / "frames").read_bytes(), expected)
 
+    def test_draft_routes_ruled_grid_in_cell_order(self):
+        page = Image.new("L", (159, 81), 255)
+        horizontal = [[12, 14], [38, 41], [64, 66]]
+        vertical = [[23, 25], [62, 65], [105, 107]]
+        for top, bottom in horizontal:
+            page.paste(145, (23, top, 107, bottom))
+        for left, right in vertical:
+            page.paste(145, (left, 12, right, 66))
+
+        # The upper-right glyph sits higher than either upper-left glyph;
+        # the lower-left cell is empty.
+        boxes = [[28, 20, 13, 3], [33, 31, 17, 2], [68, 17, 21, 4], [73, 46, 16, 3]]
+        expected = bytearray()
+        for shade, (x, y, w, h) in enumerate(boxes, 40):
+            page.paste(shade, (x, y, x + w, y + h))
+            # Build glyph-only frames independently of the page and its rules.
+            tile = ImageOps.expand(Image.new("L", (w, h), shade), 12, fill=255)
+            expected += struct.pack(">4sII", b"INK1", *tile.size) + tile.tobytes()
+
+        stream = io.BytesIO()
+        page.save(stream, format="PNG")
+        r = self.invoke(*DRAFT, *self.worker_args, data=stream.getvalue())
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        report = json.loads(r.stdout)
+        self.assertEqual((report["layout_status"], report["reason"], report["gutter"]),
+                         ("Scanned", None, None))
+        self.assertEqual(report["grid"], dict(horizontal=horizontal, vertical=vertical))
+        self.assertEqual(report["detected"], boxes)
+        self.assertEqual([(line["cell"], line["pixel_bounds"], line["status"]) for line in report["lines"]],
+                         list(zip([[1, 1], [1, 1], [1, 2], [2, 2]], boxes, ["text"] * 4)))
+        self.assertEqual((self.root / "frames").read_bytes(), expected)
+
     def test_rejections(self):
         for args in (("draft", "--page", "7"), DRAFT[:-1], (*DRAFT[:-1], "0"),
                      (*DRAFT[:-1], "4294967296"), (*DRAFT, ALLOW), (*DRAFT, "--vision-worker", "relative")):

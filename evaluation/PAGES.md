@@ -36,7 +36,7 @@ pixel hashes. Script typography does not simulate the variation of real hands.
 These fixed development examples are neither a held-out set nor evidence of
 historical accuracy. Keep future test documents, templates and hands separate.
 
-## Reading `synthetic-pages-v1` JSON
+## Reading `synthetic-pages-v2` JSON
 
 - `pages` and `totals` report counts without images or transcriptions. Divide
   total edits by total reference units for micro-averaged error rates. Do not
@@ -55,7 +55,12 @@ historical accuracy. Keep future test documents, templates and hands separate.
 - `fields` credits a name or date only for an exact normalized reading on its
   own attributed region. The denominator includes every target, even omissions.
   `cell_localization_proxy` counts individually localized census values, not
-  recovered row/column identities. No table structure is inferred by scoring.
+  recovered row/column identities. The v2 report adds `cell_structure`:
+  `correct` requires an attributed line with the reference `[row,column]`;
+  `exact_text` also requires exact normalized text (native mode only).
+  `spurious` counts emitted cell tags without correct attribution, including
+  swaps. The denominator is all target values, even if a limit withheld the
+  lines. This measures delivered assignments, not just grid detection.
 - `styles` scores each reference slot separately by rendered style, treating
   unattributed text as missing. These diagnostics do not sum to the page edit
   score. `unresolved_text` counts regions without attributable geometry;
@@ -100,3 +105,15 @@ fell from 168/168 to 18/168 and word edits from 27/27 to 3/27. The other four
 pages retained identical counts, including the census merges. Overall edits were
 19/681 characters and 4/114 words. These are development results, not evidence
 of general noise tolerance or improved handwriting recognition.
+
+## Ruled-grid comparison
+
+With identical page pixel and Vision worker hashes, `print-grid-v5` localized
+9/9 census regions versus 1/9 for `print-columns-v4`. Four merges became zero.
+All six values were localized (previously none), assigned to their correct
+cells and read exactly. Flattened text stayed at 0/127 character edits. The
+other four pages retained their previous scores. Across the five pages, exact
+attributed names rose from 5/8 to 8/8 and dates from 4/8 to 7/8. The degraded
+page still missed a date. Overall edits stayed at 19/681 characters and 4/114
+words. This single development grid tests neither general table recovery nor
+historical handwriting.
