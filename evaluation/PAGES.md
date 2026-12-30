@@ -258,6 +258,27 @@ for **both** workers here. This small repeated example cannot establish an
 engine-selection rule, historical accuracy or human correction time. Do not
 pool these counts with the five-page font suite.
 
+### Continuous word strokes
+
+![Synthetic letter with cursive words drawn as single strokes](cursive.png)
+
+Run `bash evaluation/demo.sh` on macOS to see the old and new readings
+in sequence. The [new drawing](cursive.py) uses the same five lines of
+text as `pen_slanted_joined`, but each alphabetic word follows a single
+path through the capital and lowercase letters. Dots and the crossbar are
+separate marks. The [pixel tests](test_cursive.py) check for one dominant
+8-connected body per word below gray 128 on the final raster, not just
+connected control points. This example is separate from `synthetic-pen-v1`;
+the four original variants and their scores are unchanged.
+
+Inkroute's print layout localized all five lines on each page. In a sequential
+Apple Silicon run with the same Vision worker, normalized character edits
+were 11/71 on the earlier drawing and 1/71 on this one (a missing
+period after “low”). Stroke shapes, weight, spacing and placement also
+changed. This shows sensitivity to how the fixture is drawn, **not** an
+engine improvement, a controlled estimate of the effect of joins or a
+second independent writer.
+
 ## Reading `synthetic-pages-v2` JSON
 
 - `pages` and `totals` report counts without images or transcriptions. Divide

@@ -75,8 +75,9 @@ class DemoTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("INKROUTE_DRAFT_BIN"), "requires packaged draft")
     def test_layout_walkthrough_uses_packaged_draft_without_inventing_text(self):
         with patch.object(demo, "invoke", wraps=demo.invoke) as invoke:
-            header, certificate, census, letter, pen = demo.walkthrough(Path(os.environ["INKROUTE_DRAFT_BIN"]), None)
-        self.assertEqual(invoke.call_count, 4)
+            binary = Path(os.environ["INKROUTE_DRAFT_BIN"])
+            header, certificate, census, letter, pen, cursive = demo.walkthrough(binary, None)
+        self.assertEqual(invoke.call_count, 5)
         for call in invoke.call_args_list:
             self.assertEqual(len(call.args), 3)
             self.assertIsNone(call.args[2])
@@ -84,7 +85,8 @@ class DemoTests(unittest.TestCase):
         self.assertIn("layout only, no OCR", header)
         self.assertIn("Proposed field pairs: line-2 -> line-3, line-4 -> line-5", certificate)
         self.assertIn("line-9 (row 3, col 2)", census)
-        for section, count in zip((certificate, census, letter, pen), (6, 9, 7, 5), strict=True):
+        self.assertIn("continuous word strokes", cursive)
+        for section, count in zip((certificate, census, letter, pen, cursive), (6, 9, 7, 5, 5), strict=True):
             self.assertEqual(section.count("[manual]"), count)
             self.assertIn(f"{count}/{count} lines localized", section)
             self.assertNotIn("Reference", section)

@@ -26,8 +26,9 @@ document paths and writes no report file. **It prints synthetic OCR text to
 the terminal**, unlike the count-only page benchmark. Use `--layout-only`
 on Linux or macOS to see manual lines with portable fonts and no worker.
 
-Each of four independent drafts gets one full PNG: the synthetic birth
-certificate, ruled census, font letter and [joined, slanted pen letter](PAGES.md).
+Each of five drafts gets one full PNG: the synthetic birth certificate,
+ruled census, font letter and the same pen letter twice. Compare the
+[original glyph joins and continuous word strokes](PAGES.md#continuous-word-strokes).
 The same print policy and paragraph, stacked and side-by-side suggestions
 apply to every page. The terminal view keeps line IDs in report order, marks
 cell positions, groups multiline paragraphs with spacing and lists proposed
