@@ -1,7 +1,8 @@
 """Portable tests for the synthetic-page benchmark and draft protocol."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,7 @@ from PIL import Image
 
 from evaluation import page_runner, pages
 from evaluation.page_fixtures import pages as fixtures
+from evaluation.page_scores import score_page, summarize
 
 KEYS = ("birth_certificate", "census", "letter", "parish_register", "degraded_print")
 LAYOUT_COUNTS = {"pages", "geometry", "cell_localization_proxy", "cell_structure", "layout_statuses",
@@ -88,6 +90,114 @@ class PageTests(unittest.TestCase):
                              dict(total=sum(slot["cell"] is not None for slot in refs), correct=0, spurious=0))
             for slot in refs:
                 self.assertNotIn(slot["text"], serialized)
+
+    def test_script_benchmark_counts_all_targets_and_attempts(self):
+        image = Image.new("L", (64, 64), 255)
+        boxes = [[3, y, 20, 6] for y in (3, 13, 23, 33, 43)]
+        reference = [dict(box=box, style=style, field="other", cell=None, text="synthetic truth")
+                     for box, style in zip(boxes[:4], ("print", "script", "script", "print"), strict=True)]
+        lines = []
+        for box, kind, engine in zip((boxes[0], *boxes[2:]),
+                                     ("cursive_line", "unknown", "print", "print"),
+                                     ("revcity", None, "apple_vision", "apple_vision"), strict=True):
+            attempts = [dict(engine=engine, text="synthetic candidate")] if engine else []
+            lines.append(dict(pixel_bounds=box, classification=dict(kind=kind), cell=None,
+                              status="text" if engine else "manual",
+                              text="synthetic candidate" if engine else None, attempts=attempts))
+        report = report_for(image, layout_status="Scanned", reason=None,
+                            detected=[line["pixel_bounds"] for line in lines], lines=lines)
+        report["baseline"] = "script-slant-v1"
+        expected = score_page(reference, report)
+        routing = dict(print=dict(print=1, cursive_line=1, unknown=0, unmatched=0),
+                       script=dict(print=0, cursive_line=0, unknown=1, unmatched=1))
+        expected_counts = dict(expected, routing=routing,
+                               attempts_by_engine={"revcity": 1, "apple_vision": 2})
+        with TemporaryDirectory() as tmp:
+            binary, vision, revcity = (Path(tmp) / name for name in ("launcher", "vision", "inkroute-revcity"))
+            for path in (binary, vision, revcity):
+                path.write_bytes(path.name.encode())
+                path.chmod(0o700)
+            with (patch.object(pages, "pages", return_value=[(key, image, reference) for key in KEYS]) as render,
+                  patch.object(pages, "invoke", return_value=(report, 3)) as invoke):
+                result = pages.benchmark(binary, vision, classify_script=True, revcity=revcity,
+                                         revcity_pin="A" * 64)
+                render.assert_called_once_with(native=True)
+                self.assertEqual(invoke.call_count, 5)
+                for call in invoke.call_args_list:
+                    self.assertEqual(call.args, (binary, image, vision))
+                    self.assertEqual(call.kwargs, dict(classify_script=True, revcity=revcity,
+                                                      revcity_pin="A" * 64))
+                invoke.reset_mock()
+                vision_only = pages.benchmark(binary, vision, classify_script=True)
+                invoke.assert_called_with(binary, image, vision, classify_script=True,
+                                          revcity=None, revcity_pin=None)
+                self.assertIsNone(vision_only["revcity_worker_sha256"])
+                self.assertIsNone(vision_only["revcity_runtime_sha256"])
+                invoke.reset_mock()
+                baseline = pages.benchmark(binary, vision)
+                self.assertEqual(invoke.call_count, 5)
+                for call in invoke.call_args_list:
+                    self.assertEqual((call.args, call.kwargs), ((binary, image, vision), {}))
+                self.assertEqual(baseline["mode"], "vision")
+                self.assertNotIn("revcity_worker_sha256", baseline)
+                self.assertEqual(baseline["totals"], summarize([expected] * 5))
+            self.assertEqual(result["revcity_worker_sha256"], sha256(revcity.read_bytes()).hexdigest())
+            serialized = json.dumps(result, allow_nan=False)
+            self.assertNotIn(tmp, serialized)
+        self.assertNotIn("synthetic truth", serialized)
+        self.assertNotIn("synthetic candidate", serialized)
+        self.assertEqual((result["mode"], result["baseline"], result["revcity_runtime_sha256"]),
+                         ("script_routing", "script-slant-v1", "a" * 64))
+        self.assertEqual(tuple(row["fixture"] for row in result["pages"]), KEYS)
+        self.assertEqual([row["counts"] for row in result["pages"]], [expected_counts] * 5)
+        self.assertEqual(result["totals"], dict(baseline["totals"],
+                         routing={style: {kind: n * 5 for kind, n in row.items()}
+                                  for style, row in routing.items()},
+                         attempts_by_engine={"revcity": 5, "apple_vision": 10}))
+
+    def test_script_routing_requires_one_to_one_localization_and_an_emitted_line(self):
+        reference = [dict(box=[x, 0, 10, 10], style="print", text="", field="other", cell=None)
+                     for x in (0, 20, 40, 60, 80)]
+        # Split the first target, merge the next two, and barely touch the fourth.
+        # The fifth is localized but its line was not emitted.
+        detected = [[0, 0, 5, 10], [5, 0, 5, 10], [20, 0, 30, 10], [69, 0, 10, 10], [80, 0, 10, 10]]
+        report = dict(detected=detected, layout_status="Scanned", reason="attempt_limit",
+                      lines=[dict(pixel_bounds=box, classification=dict(kind="print"), attempts=[],
+                                  text=None, status="manual", cell=None) for box in detected[:-1]])
+        geometry = score_page(reference, report)["geometry"]
+        self.assertEqual([geometry[k] for k in ("split", "merged", "weak_overlap", "matches")], [1] * 4)
+        routing = pages._score_routing(reference, report)["routing"]
+        self.assertEqual(routing["print"], dict(print=0, cursive_line=0, unknown=0, unmatched=5))
+
+    def test_invalid_script_options_stop_before_rendering(self):
+        binary, vision = Path("unused-launcher"), Path("unused-vision")
+        worker, pin = Path("/synthetic/inkroute-revcity"), "a" * 64
+        invalid = (dict(vision=None), dict(revcity=worker), dict(revcity_pin=pin),
+                   dict(classify_script=False, revcity=worker, revcity_pin=pin),
+                   dict(revcity=Path("relative"), revcity_pin=pin),
+                   dict(revcity=worker, revcity_pin="g" * 64),
+                   dict(revcity=worker, revcity_pin="a" * 63))
+        with patch.object(pages, "pages") as render:
+            for change in invalid:
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    pages.benchmark(binary, **(dict(vision=vision, classify_script=True) | change))
+            render.assert_not_called()
+
+    def test_script_cli_options_and_redacted_errors(self):
+        argv = ["/synthetic/launcher", "--vision", "/synthetic/vision", "--classify-script",
+                "--revcity-worker", "/synthetic/inkroute-revcity", "--revcity-pin", "b" * 64]
+        with patch.object(pages, "benchmark", return_value={"mode": "script_routing"}) as run:
+            with redirect_stdout(StringIO()) as output:
+                pages.main(argv)
+            self.assertEqual(json.loads(output.getvalue()), {"mode": "script_routing"})
+            run.assert_called_once_with(Path(argv[0]), Path(argv[2]), classify_script=True,
+                                        revcity=Path(argv[5]), revcity_pin=argv[7])
+        for invalid in (argv[:-2], argv[:3] + argv[4:], argv[:1] + argv[3:], argv + ["/synthetic/document"]):
+            with (self.subTest(invalid=invalid), redirect_stdout(StringIO()) as output,
+                  redirect_stderr(StringIO()) as diagnostic, self.assertRaises(SystemExit)):
+                pages.main(invalid)
+            self.assertEqual(output.getvalue(), "")
+            self.assertNotIn("/synthetic/", diagnostic.getvalue())
 
     def test_benchmark_raises_on_bad_cli_reply(self):
         _, first, _ = next(fixtures(native=False))

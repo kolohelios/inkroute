@@ -51,7 +51,7 @@ jobs:
         if: runner.os == 'macOS'
         run: nix develop --no-update-lock-file .#revcity --command python3.11 -IB adapters/revcity/test_confinement.py
       - name: Test the opt-in reviewed-page consumer
-        run: nix develop --no-update-lock-file .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime consumer.test_permit consumer.test_draft
+        run: nix develop --no-update-lock-file .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime consumer.test_permit consumer.test_draft consumer.test_script consumer.test_script_draft
       - name: Verify held-out splits and evaluation metrics
         run: python3 -B evaluation/test_metrics.py
       - name: Exercise Apple Vision with synthetic crops
@@ -74,7 +74,7 @@ jobs:
         env:
           INKROUTE_DRAFT_BIN: ${{ github.workspace }}/result-draft/bin/inkroute
         run: |
-          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_page_scores evaluation.test_pages
+          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_page_scores evaluation.test_pages evaluation.test_script_runner
           bash evaluation/pages.sh
       - name: Exercise live cancellation with packaged binaries and a synthetic worker
         env:

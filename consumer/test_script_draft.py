@@ -1,0 +1,241 @@
+"""Script draft routing with synthetic pixels and no external processes."""
+
+import json
+from pathlib import Path
+import sys
+from types import ModuleType
+import unittest
+from unittest.mock import Mock, call, patch
+
+from consumer import host
+from consumer.draft import DraftPermit, _planner_bounds, draft_page
+from consumer.permit import PagePermit
+from consumer.test_draft import layout_reply
+
+
+VISION, REVCITY = host.VISION, host.REVCITY
+PIN = "Ab" * 32
+PRINT = dict(kind="print", reason="upright", slant=0)
+CURSIVE = dict(kind="cursive_line", reason="slanted", slant=-18)
+UNKNOWN = dict(kind="unknown", reason="weak_signal", slant=None)
+
+
+class ScriptDraftTests(unittest.TestCase):
+    def setUp(self):
+        self.boxes = [[2, 1, 8, 2], [3, 5, 9, 2], [7, 9, 6, 2]]
+        self.labels = [PRINT, CURSIVE, UNKNOWN]
+        self.inputs = dict(page=7, width=13, height=11, pixels=bytes(range(143)),
+                           planner="/synthetic-script/plan", layout="/synthetic-script/layout",
+                           recognizer="/synthetic-script/recognize", vision="/synthetic-script/vision",
+                           classify_script=True, revcity="/synthetic-script/revcity", revcity_pin=PIN)
+        self.parent = None
+        self.request = None
+        self.events = []
+        self.ocr_status = "text"
+        self.tamper_plan = False
+        self.revoke_during_ocr = False
+
+        # The classifier itself is tested independently; stand in for its local API.
+        script = ModuleType("consumer.script")
+        self.classify = script.classify = Mock(side_effect=self.classify_line)
+        self.enterContext(patch.dict(sys.modules, {"consumer.script": script}))
+        self.invoke = self.enterContext(patch("consumer.host.invoke", side_effect=self.dispatch))
+        self.enterContext(patch("consumer.document._worker_digest", return_value="d" * 64))
+        self.verify = self.enterContext(patch("consumer.document.verify_revcity", side_effect=self.verify_worker))
+
+    def classify_line(self, pixels, width, box):
+        self.assertIs(pixels, self.inputs["pixels"])
+        self.assertEqual(width, self.inputs["width"])
+        return self.labels[self.boxes.index(list(box))].copy()
+
+    def verify_worker(self, worker, pin, *, permit):
+        self.assertIs(type(permit), PagePermit)
+        self.assertEqual((worker, pin), (self.inputs["revcity"], PIN.lower()))
+        self.events.append("verify")
+        return True
+
+    def dispatch(self, argv, data, limit, *, permit, **kwargs):
+        args = self.inputs
+        with permit.authorized():
+            pass
+        stage = argv[0]
+        if stage == args["layout"]:
+            self.assertIs(permit, self.parent)
+            self.assertEqual(argv[1:], ["13", "11", "--draft-print-v5"])
+            self.assertIs(data, args["pixels"])
+            self.events.append("layout")
+            reply = layout_reply(13, 11, self.boxes, faint=[self.boxes[-1]])
+        elif stage == args["planner"]:
+            self.assertIs(type(permit), PagePermit)
+            if argv[1:] == ["--version"]:
+                return host.VERSION
+            self.assertEqual(argv[1:], ["plan"])
+            self.events.append("plan")
+            self.request = json.loads(data)
+            steps = []
+            for region in self.request["regions"]:
+                action, required = {"print": ("recognize", [VISION]),
+                                    "cursive_line": ("recognize", [REVCITY]),
+                                    "mixed": ("segment", [])}[region["kind"]]
+                missing = [engine for engine in required if engine not in self.request["available"]]
+                steps.append(dict(region=region, action="manual" if missing else action,
+                                  engines=[] if missing else required, missing=missing))
+            if self.tamper_plan:
+                steps[-1].update(action="compare", engines=[VISION, REVCITY])
+            reply = dict(version=1, page=args["page"], policy=host.POLICY, review_required=True,
+                         steps=steps)
+        else:
+            self.assertEqual(stage, args["recognizer"])
+            self.assertIs(type(permit), PagePermit)
+            self.assertTrue(kwargs["disconnect"])
+            worker = argv[argv.index("--worker") + 1]
+            engine = {args["vision"]: VISION, args["revcity"]: REVCITY}[worker]
+            self.events.append(engine)
+            if engine == REVCITY and self.revoke_during_ocr:
+                self.parent.revoke()
+                self.assertTrue(permit.revoked())
+            status = self.ocr_status if engine == REVCITY else "text"
+            reply = dict(version=1, status=status, text="synthetic" if status == "text" else None)
+        return json.dumps(reply).encode()
+
+    def draft(self, **options):
+        args = self.inputs | options
+        self.parent = DraftPermit(**args)
+        return draft_page(**args, enabled=True, permit=self.parent)
+
+    def test_routes_each_line_once_and_keeps_layout_provenance(self):
+        report = self.draft()
+        self.assertEqual(report["baseline"], "script-slant-v1")
+        self.assertEqual(report["detected"], self.boxes)
+        self.assertEqual(self.events, ["layout", "plan", VISION, "verify", REVCITY, "verify"])
+        self.assertEqual(self.request["available"], [VISION, REVCITY])
+        lines = report["lines"]
+        self.assertEqual([line["classification"] for line in lines], self.labels)
+        self.assertEqual([line["region"]["kind"] for line in lines], ["print", "cursive_line", "mixed"])
+        self.assertEqual([line["detection"] for line in lines], ["primary", "primary", "faint"])
+        self.assertEqual([[a["engine"] for a in line["attempts"]] for line in lines],
+                         [[VISION], [REVCITY], []])
+        self.assertEqual(lines[1]["attempts"][0]["runtime_sha256"], PIN.lower())
+        self.assertEqual((lines[2]["status"], lines[2]["text"]), ("manual", None))
+        self.assertEqual(self.classify.call_args_list,
+                         [call(self.inputs["pixels"], 13, box) for box in self.boxes] * 2)
+
+    def test_default_shape_and_no_classifier_call(self):
+        report = self.draft(classify_script=False, revcity=None, revcity_pin=None)
+        self.assertEqual(report["baseline"], "print-grid-v5")
+        self.assertTrue(all("classification" not in line for line in report["lines"]))
+        self.assertEqual(self.events, ["layout", "plan", VISION, VISION, VISION])
+        self.classify.assert_not_called()
+        self.verify.assert_not_called()
+
+    def test_missing_workers_are_manual_without_fallback(self):
+        report = self.draft(revcity=None, revcity_pin=None)
+        self.assertEqual(self.events, ["layout", "plan", VISION])
+        self.assertEqual([(line["status"], line["missing"], line["attempts"])
+                          for line in report["lines"][1:]],
+                         [("manual", [REVCITY], []), ("manual", [], [])])
+        self.verify.assert_not_called()
+        self.events.clear()
+        print_line = self.draft(vision=None)["lines"][0]
+        self.assertEqual((print_line["status"], print_line["missing"], print_line["attempts"]),
+                         ("manual", [VISION], []))
+        self.assertEqual(self.events, ["layout", "plan", "verify", REVCITY, "verify"])
+
+    def test_failed_revcity_has_no_retry_or_vision_fallback(self):
+        self.boxes = self.boxes[1:]
+        self.labels = self.labels[1:]
+        self.ocr_status = "failed"
+        lines = self.draft()["lines"]
+        self.assertEqual(self.events, ["layout", "plan", "verify", REVCITY, "verify"])
+        attempt, = lines[0]["attempts"]
+        self.assertEqual((attempt["engine"], attempt["status"], lines[0]["text"]),
+                         (REVCITY, "failed", None))
+        self.assertEqual(lines[1]["attempts"], [])
+
+    def test_integrity_failure_discards_report_without_retry(self):
+        checks = iter([True, False])
+
+        def verify(*args, **kwargs):
+            self.verify_worker(*args, **kwargs)
+            return next(checks)
+
+        self.verify.side_effect = verify
+        self.assertIsNone(self.draft())
+        self.assertEqual(self.events, ["layout", "plan", VISION, "verify", REVCITY, "verify"])
+
+    def test_comparison_plan_is_rejected_before_ocr(self):
+        self.tamper_plan = True
+        self.assertIsNone(self.draft())
+        self.assertEqual(self.events, ["layout", "plan"])
+        self.verify.assert_not_called()
+
+    def test_revocation_stops_postverification_and_discards_report(self):
+        self.revoke_during_ocr = True
+        self.assertIsNone(self.draft())
+        self.assertEqual(self.events, ["layout", "plan", VISION, "verify", REVCITY])
+        self.assertTrue(self.parent.revoked())
+        self.assertIsNone(draft_page(**self.inputs, enabled=True, permit=self.parent))
+
+    def test_missing_classifier_fails_closed(self):
+        with patch.dict(sys.modules, {"consumer.script": None}):
+            self.assertIsNone(self.draft())
+        self.assertEqual(self.events, ["layout"])
+
+    def test_invalid_configuration_never_dispatches(self):
+        invalid = (dict(classify_script=False), dict(classify_script=1),
+                   dict(revcity=None), dict(revcity_pin=None), dict(revcity_pin="g" * 64),
+                   dict(revcity_pin="a" * 63), dict(revcity="relative"),
+                   dict(revcity="/synthetic-script/../revcity"),
+                   dict(revcity=Path(self.inputs["vision"])), dict(revcity=self.inputs["layout"]))
+        for change in invalid:
+            with self.subTest(change=change):
+                self.assertIsNone(self.draft(**change))
+        self.invoke.assert_not_called()
+
+    def test_stale_claims_do_not_consume_matching_one_shot_grant(self):
+        self.parent = DraftPermit(**(self.inputs | dict(revcity=Path(self.inputs["revcity"]))))
+        stale = (dict(classify_script=False, revcity=None, revcity_pin=None),
+                 dict(revcity=None, revcity_pin=None), dict(revcity_pin="0" * 64),
+                 dict(revcity="/other/revcity"), dict(vision="/other/vision"),
+                 dict(pixels=bytes(143)), dict(page=8))
+        for change in stale:
+            with self.subTest(change=change):
+                self.assertIsNone(draft_page(**(self.inputs | change), enabled=True, permit=self.parent))
+        self.invoke.assert_not_called()
+        self.assertIsNotNone(draft_page(**self.inputs, enabled=True, permit=self.parent))
+        self.invoke.reset_mock()
+        self.assertIsNone(draft_page(**self.inputs, enabled=True, permit=self.parent))
+        self.invoke.assert_not_called()
+
+    def test_label_change_on_recomputation_stops_before_planning(self):
+        self.classify.side_effect = [PRINT, CURSIVE, UNKNOWN, PRINT, PRINT]
+        self.assertIsNone(self.draft())
+        self.assertEqual(self.events, ["layout"])
+        self.assertEqual(self.classify.call_count, 5)
+
+    def test_child_recomputes_kinds_and_rejects_tampered_binding(self):
+        args = self.inputs
+        parent = DraftPermit(**args)
+        self.assertIsNotNone(parent._claim(**args))
+        box = self.boxes[1]
+        region = dict(id="line-1", kind="cursive_line", origin="detected",
+                      bbox=_planner_bounds(box, 13, 11))
+        review = {k: args[k] for k in ("page", "width", "height", "pixels", "planner", "recognizer",
+                                      "revcity_pin")}
+        review.update(regions=[region], workers={VISION: args["vision"], REVCITY: args["revcity"]})
+        for change in (dict(pixels=bytes(143)), dict(revcity_pin="0" * 64),
+                       dict(workers={VISION: args["vision"], REVCITY: "/other/revcity"}),
+                       *(dict(regions=[region | dict(kind=kind)])
+                         for kind in ("print", "mixed", "unknown_line"))):
+            with self.subTest(change=change):
+                self.assertIsNone(parent._derive(detected=[box], **(review | change)))
+        child = parent._derive(detected=[box], **review)
+        self.assertIs(type(child), PagePermit)
+        self.assertIsNone(parent._derive(detected=[box], **review))
+        parent.revoke()
+        self.assertTrue(child.revoked())
+        self.assertFalse(child.claim(**review))
+
+
+if __name__ == "__main__":
+    unittest.main()

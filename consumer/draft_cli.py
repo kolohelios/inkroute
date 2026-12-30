@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import select
 import signal
 import sys
@@ -15,8 +16,11 @@ from consumer.runtime import _absolute_normal
 
 
 _ALLOW = "--allow-synthetic-draft"
+_CLASSIFY = "--classify-script"
 _USAGE = (f"usage: inkroute draft {_ALLOW} --page N "
-          "[--vision-worker /absolute/operator/trusted/executable]")
+          "[--vision-worker /absolute/operator/trusted/executable] "
+          f"[{_CLASSIFY} [--revcity-worker /canonical/runtime/inkroute-revcity "
+          "--revcity-pin 64-hex]]")
 _INPUT_LIMIT = 8 * 1024 * 1024
 _REPORT_LIMIT = 16 * 1024 * 1024
 _PAGE_SECONDS = 180
@@ -31,9 +35,10 @@ def _parse(argv):
     values = {}
     args = iter(argv)
     for arg in args:
-        if arg in values or arg not in (_ALLOW, "--page", "--vision-worker"):
+        if arg in values or arg not in (_ALLOW, _CLASSIFY, "--page", "--vision-worker",
+                                         "--revcity-worker", "--revcity-pin"):
             raise ValueError
-        values[arg] = True if arg == _ALLOW else next(args, "")
+        values[arg] = True if arg in (_ALLOW, _CLASSIFY) else next(args, "")
     page = values.get("--page", "")
     if _ALLOW not in values or not page.isascii() or not page.isdecimal():
         raise ValueError
@@ -43,7 +48,19 @@ def _parse(argv):
     vision = values.get("--vision-worker")
     if vision is not None and (not _absolute_normal(_absolute(vision)) or vision == "/"):
         raise ValueError
-    return number, vision
+    classify = _CLASSIFY in values
+    revcity = values.get("--revcity-worker")
+    pin = values.get("--revcity-pin")
+    if revcity is not None or pin is not None:
+        # Check syntax only. The runtime verifier checks filesystem canonicality
+        # and the pin before RevCity dispatch.
+        if (not classify or revcity is None or pin is None
+                or not _absolute_normal(_absolute(revcity))
+                or os.path.basename(revcity) != "inkroute-revcity" or revcity == vision
+                or not re.fullmatch(r"[0-9a-fA-F]{64}", pin)):
+            raise ValueError
+    script_inputs = dict(classify_script=True, revcity=revcity, revcity_pin=pin) if classify else {}
+    return number, vision, script_inputs
 
 
 def _error(reason, status):
@@ -122,7 +139,7 @@ def main(argv, *, planner, layout, recognizer) -> int:
         print(_USAGE)
         return 0
     try:
-        page, vision = _parse(argv)
+        page, vision, script_inputs = _parse(argv)
     except ValueError:
         return _error("usage", 2)
 
@@ -162,7 +179,8 @@ def main(argv, *, planner, layout, recognizer) -> int:
         width, height, pixels = _read_page(check)
         check()
         inputs = dict(page=page, width=width, height=height, pixels=pixels,
-                      planner=planner, layout=layout, recognizer=recognizer, vision=vision)
+                      planner=planner, layout=layout, recognizer=recognizer, vision=vision,
+                      **script_inputs)
         permit = DraftPermit(**inputs)
         check()
         report = draft_page(**inputs, enabled=True, permit=permit)

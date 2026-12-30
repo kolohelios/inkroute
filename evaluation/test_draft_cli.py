@@ -16,6 +16,7 @@ import unittest
 from PIL import Image, ImageOps
 
 ALLOW = "--allow-synthetic-draft"
+CLASSIFY = "--classify-script"
 DRAFT = ("draft", ALLOW, "--page", "7")
 BOXES = [[5, 4, 39, 3], [9, 14, 30, 2], [68, 8, 34, 3], [72, 18, 41, 4]]
 WORKER = """
@@ -79,7 +80,9 @@ class DraftCLITests(unittest.TestCase):
             report = json.loads(r.stdout)
             self.assertIs(report["review_required"], True)
             self.assertEqual((report["draft_version"], report["page"], report["detected"]), (1, 7, BOXES))
+            self.assertEqual(report["baseline"], "print-grid-v5")
             lines = report["lines"]
+            self.assertTrue(all("classification" not in line for line in lines))
             self.assertEqual([(line["column"], line["pixel_bounds"]) for line in lines],
                              list(zip([1, 1, 2, 2], BOXES)))
             if enabled:
@@ -91,6 +94,57 @@ class DraftCLITests(unittest.TestCase):
                 for line in lines:
                     self.assertEqual((line["action"], line["status"], line["text"], line["attempts"]),
                                      ("manual", "manual", None, []))
+
+    def test_classify_script_without_workers_keeps_lines_manual(self):
+        result = self.invoke(*DRAFT, CLASSIFY, data=self.png)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        self.assertTrue(result.stdout.endswith(b"\n"))
+        report = json.loads(result.stdout)
+        self.assertIs(report["review_required"], True)
+        self.assertEqual((report["draft_version"], report["baseline"], report["detected"]),
+                         (1, "script-slant-v1", BOXES))
+        lines = report["lines"]
+        self.assertEqual([line["pixel_bounds"] for line in lines], BOXES)
+        for line in lines:
+            classification = line["classification"]
+            action = "segment" if classification["kind"] == "unknown" else "manual"
+            self.assertEqual((line["action"], line["status"], line["text"], line["attempts"]),
+                             (action, "manual", None, []))
+            self.assertEqual(classification.keys(), {"kind", "reason", "slant"})
+            self.assertIn(classification["kind"], ("print", "cursive_line", "unknown"))
+            self.assertIsInstance(classification["reason"], str)
+            slant = classification["slant"]
+            self.assertTrue(slant is None or type(slant) is int)
+        self.assertFalse((self.root / "frames").exists())
+
+    def test_offset_strokes_route_once_and_an_unverified_runtime_never_runs(self):
+        page = Image.new("L", (240, 165), 255)
+        for y, slope in ((15, 0), (105, 35)):
+            for i in range(5):
+                for dy in range(44):
+                    x = 42 + i * 20 + round(slope * dy / 100)
+                    page.paste(32, (x, y + dy, x + 3, y + dy + 1))
+        stream = io.BytesIO()
+        page.save(stream, format="PNG")
+        args = (*DRAFT, CLASSIFY, *self.worker_args)
+        result = self.invoke(*args, data=stream.getvalue())
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        upright, inclined = json.loads(result.stdout)["lines"]
+        self.assertEqual((upright["classification"]["kind"], upright["engines"]),
+                         ("print", ["apple_vision"]))
+        self.assertEqual((inclined["classification"]["kind"], inclined["missing"], inclined["attempts"]),
+                         ("cursive_line", ["revcity"], []))
+        tile = ImageOps.expand(page.crop((42, 15, 125, 59)), 12, fill=255)
+        self.assertEqual((self.root / "frames").read_bytes(),
+                         struct.pack(">4sII", b"INK1", *tile.size) + tile.tobytes())
+        worker = self.root / "inkroute-revcity"
+        worker.write_text(f"#!{Path(sys.executable).resolve()} -IB\nfrom pathlib import Path\n"
+                          "Path(__file__).with_name('unexpected').touch()\n")
+        worker.chmod(0o700)
+        result = self.invoke(*args, "--revcity-worker", worker, "--revcity-pin", "a" * 64,
+                             data=stream.getvalue())
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b"", b"inkroute draft: failed\n"))
+        self.assertFalse((self.root / "unexpected").exists())
 
     def test_draft_ignores_isolated_specks_without_changing_worker_pixels(self):
         page = Image.new("L", (113, 210), 255)
@@ -180,6 +234,60 @@ class DraftCLITests(unittest.TestCase):
             r = self.invoke(*DRAFT, *self.worker_args, data=image)
             self.assertEqual((r.returncode, r.stdout, r.stderr), (2, b"", b"inkroute draft: invalid_image\n"))
         self.assertFalse((self.root / "frames").exists())
+
+    def test_classify_script_option_validation(self):
+        worker = self.root / "inkroute-revcity"
+        revcity = ("--revcity-worker", worker)
+        pin = ("--revcity-pin", "aB" * 32)
+        for args in (
+            (*revcity, *pin),
+            (CLASSIFY, CLASSIFY),
+            (CLASSIFY, "true"),
+            (CLASSIFY, *revcity),
+            (CLASSIFY, *pin),
+            (CLASSIFY, *revcity, *pin, *pin),
+            (CLASSIFY, *revcity, *pin, *revcity),
+            (CLASSIFY, *revcity, "--revcity-pin"),
+            (CLASSIFY, *pin, "--revcity-worker"),
+            (CLASSIFY, *revcity, *pin, "--vision-worker", worker),
+            *((CLASSIFY, *revcity, "--revcity-pin", invalid)
+              for invalid in ("", "0" * 63, "0" * 65, "z" * 64, "０" * 64, "a" * 64 + "\n")),
+            *((CLASSIFY, "--revcity-worker", invalid, *pin)
+              for invalid in ("inkroute-revcity", "/", self.root / "worker", f"/{worker}",
+                              f"{self.root}//inkroute-revcity", f"{self.root}/./inkroute-revcity",
+                              f"{self.root}/../inkroute-revcity", f"{worker}/")),
+        ):
+            with self.subTest(args=args):
+                r = self.invoke(*DRAFT, *args, data=self.png)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (2, b"", b"inkroute draft: usage\n"))
+        # A well-formed pair passes argument validation without probing for a runtime.
+        r = self.invoke(*DRAFT, CLASSIFY, *revcity, *pin, data=b"not a PNG")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (2, b"", b"inkroute draft: invalid_image\n"))
+
+    def test_packaged_verifier_reads_trusted_adjacent_files(self):
+        package = Path(self.bin).resolve().parents[1] / "lib/inkroute"
+        missing = self.root / "missing-runtime"
+        # inspect reads all trusted references before it stats the runtime root.
+        # A missing reference must not look like the expected runtime refusal.
+        check = """
+import runpy
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from consumer.runtime import _VERIFIER
+
+inspect = runpy.run_path(_VERIFIER)["inspect"]
+try:
+    inspect(sys.argv[2])
+except FileNotFoundError as exc:
+    if exc.filename != sys.argv[2]:
+        raise
+else:
+    raise AssertionError("missing runtime was accepted")
+"""
+        result = subprocess.run([sys.executable, "-IBS", "-c", check, package, missing],
+                                capture_output=True, cwd=self.cwd, env={}, timeout=10)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_configured_missing_worker_is_not_manual_or_a_retry(self):
         result = self.invoke(*DRAFT, "--vision-worker", self.root / "missing", data=self.png)

@@ -89,6 +89,15 @@
             "runtime"
             "draft_cli"
             "draft_png"
+            "script"
+          ];
+          # Byte-for-byte reference files used by runtime_pin.py, not a worker runtime.
+          revcityVerifierFiles = [
+            "runtime_pin.py"
+            "inkroute-revcity"
+            "revcity.sb"
+            "macos-arm64.txt"
+            "worker.py"
           ];
         in
         {
@@ -101,6 +110,12 @@
               '') consumerModules
             )}
             touch "$out/lib/inkroute/consumer/__init__.py"
+            mkdir -p "$out/lib/inkroute/adapters/revcity"
+            ${builtins.concatStringsSep "\n" (
+              map (file: ''
+                install -m644 ${./adapters/revcity + "/${file}"} "$out/lib/inkroute/adapters/revcity/${file}"
+              '') revcityVerifierFiles
+            )}
             substitute ${launcher} "$out/bin/inkroute" --replace-fail '@consumerRoot@' "$out/lib/inkroute"
             chmod 755 "$out/bin/inkroute"
             ${installNotices}
