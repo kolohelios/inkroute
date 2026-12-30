@@ -74,8 +74,9 @@ jobs:
         env:
           INKROUTE_DRAFT_BIN: ${{ github.workspace }}/result-draft/bin/inkroute
         run: |
-          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_page_scores evaluation.test_pages evaluation.test_script_runner evaluation.test_compare_runner evaluation.test_compare_scores
+          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_page_scores evaluation.test_pages evaluation.test_script_runner evaluation.test_compare_runner evaluation.test_compare_scores evaluation.test_pen
           bash evaluation/pages.sh
+          bash evaluation/pages.sh --pen
       - name: Exercise live cancellation with packaged binaries and a synthetic worker
         env:
           INKROUTE_PLANNER_BIN: ${{ github.workspace }}/result/bin/inkroute

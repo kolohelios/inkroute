@@ -36,6 +36,57 @@ pixel hashes. Script typography does not simulate the variation of real hands.
 These fixed development examples are neither a held-out set nor evidence of
 historical accuracy. Keep future test documents, templates and hands separate.
 
+## Pen-stroke development suite
+
+`--pen` selects `synthetic-pen-v1` **instead of** the five font pages. It asks
+how the same invented five-line letter reads with and without extra slant and
+with and without connecting strokes between adjacent lowercase letters.
+These are four treatments of **one** script sample, not four writers, a
+held-out set, or a test of handwriting versus print classification.
+
+![Synthetic pen letter, no extra shear on the left and slanted on the right; separate above and joined below](pen-preview.png)
+
+[Original paths](pen_strokes.py) define the glyphs. The [renderer](pen_fixtures.py)
+uses Pillow without loading a font. It draws at 4× resolution, checks the
+strokes for clipping, and downsamples to 960×800 grayscale. The two columns
+above differ by a horizontal shear of 0.30 about each letter's baseline;
+“upright” means no added shear, not perfectly vertical stems. The bottom row
+adds a stroke across each lowercase join. Text, spacing, pressure, baseline
+drift and per-letter scale are otherwise fixed. The preview is illustrative;
+only full generated pages go to the packaged command. References use tight
+final ink bounds and stay with the scorer. Never supply the variant ID to OCR.
+
+```sh
+bash evaluation/pages.sh --pen           # portable layout only, also in CI
+bash evaluation/pages.sh --pen --vision  # native Vision on the same rendering
+# With the bench function below and separately trusted workers:
+bench --pen --compare-lines --revcity-worker "${runtime:?}/inkroute-revcity" \
+  --revcity-pin "${INKROUTE_REVCITY_PIN:?}" > "$out/pen-scores.json"
+```
+
+### First paired observation
+
+Apple Silicon, same four page pixel hashes in portable, Vision-only and
+paired runs. Compare reported hashes before comparing results across Pillow
+versions or machines. All 20 line instances were localized with no inversions.
+Each worker returned text for every proposal. Vision-only and paired Vision
+scores matched. Character edits below include line separators.
+
+| Variant | Vision edits / 71 | RevCity edits / 71 |
+| --- | ---: | ---: |
+| Upright, separate | 13 | 20 |
+| Slanted, separate | 11 | 15 |
+| Upright, joined | 13 | 22 |
+| Slanted, joined | 11 | 15 |
+| **Total / 284** | **48** | **72** |
+
+Vision read the date exactly in all four variants and the signature in three.
+RevCity supplied no exact lines. Thirteen lines were exact in neither stream.
+Word edits were 23/64 for Vision and 41/64 for RevCity. Slant reduced edits
+for **both** workers here. This small repeated example cannot establish an
+engine-selection rule, historical accuracy or human correction time. Do not
+pool these counts with the five-page font suite.
+
 ## Reading `synthetic-pages-v2` JSON
 
 - `pages` and `totals` report counts without images or transcriptions. Divide
