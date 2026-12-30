@@ -10,7 +10,7 @@ import sys
 from evaluation.vlm import PAGE, TRANSCRIBE, _fixtures
 
 
-# Exact native-font PNGs compared with the local 2B run, not file names or paths.
+# Exact native-font PNG images compared with the local 2B run, not names or paths.
 PINS = {
     "census": "fe7252265ae0d2a848b55c27bd4e37f0b71030b35bc4997e533f0e59759e3d04",
     "registration": "24375ed7d6efb2894ff0748cc794c4013cad13c0e340af070dfa0aa982a13111",
@@ -27,7 +27,13 @@ ROUTES = (
     ("qwen/qwen4-35b-a3b", "alibaba", "0.06", "0.36"),
     ("qwen/qwen4-max", "alibaba/us-east-1", "1.50", "4.50"),
 )
+ASSUMED_INPUT = 4096
 OUTPUT = 512
+
+
+def cache_write_factor(provider):
+    # Alibaba quotes cache writes separately at 125% of the normal input rate.
+    return Decimal("1.25") if provider.split("/")[0] == "alibaba" else Decimal(1)
 
 
 def _pages():
@@ -38,13 +44,18 @@ def _pages():
 
 
 def body(model, provider, task, png):
+    rates = {(m, p): (i, o) for m, p, i, o in ROUTES}
+    rate_in, rate_out = rates[model, provider]
     prompt, pin = PROMPTS[task]
     if sha256(prompt.encode()).hexdigest() != pin:
         raise ValueError("prompt mismatch")
     url = "data:image/png;base64," + b64encode(png).decode("ascii")
     content = [dict(type="image_url", image_url=dict(url=url)), dict(type="text", text=prompt)]
+    # These cap unit prices, NOT total spend or the provider's image token count.
+    limits = dict(prompt=rate_in, completion=rate_out, image="0", request="0")
     payload = dict(model=model, messages=[dict(role="user", content=content)],
-                   provider=dict(only=[provider], allow_fallbacks=False, require_parameters=True),
+                   provider=dict(only=[provider], order=[provider], allow_fallbacks=False,
+                                 require_parameters=True, max_price=limits),
                    temperature=0, max_tokens=OUTPUT, response_format=dict(type="json_object"))
     if model.startswith("qwen/qwen4-"):
         payload["reasoning"] = dict(enabled=False)
@@ -67,8 +78,9 @@ def plan():
                                      body_sha256=sha256(data).hexdigest(), bytes=len(data)))
         # Scenario, NOT a bound: PNG sizes cannot determine provider image tokens.
         calls = len(pages) * len(PROMPTS)
-        costs[model] = calls * (4096 * Decimal(rate_in) + OUTPUT * Decimal(rate_out)) / 1_000_000
-    return dict(paid_enabled=False, assumed_input_tokens_per_call=4096, max_tokens=OUTPUT,
+        input_rate = Decimal(rate_in) * cache_write_factor(provider)
+        costs[model] = calls * (ASSUMED_INPUT * input_rate + OUTPUT * Decimal(rate_out)) / 1_000_000
+    return dict(paid_enabled=False, assumed_input_tokens_per_call=ASSUMED_INPUT, max_tokens=OUTPUT,
                 estimated_usd=str(sum(costs.values())), model_usd={k: str(v) for k, v in costs.items()},
                 requests=requests)
 

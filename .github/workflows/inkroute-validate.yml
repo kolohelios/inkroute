@@ -99,7 +99,7 @@ jobs:
         run: |
           nix develop --no-update-lock-file . --command cargo test --locked --manifest-path tools/inkroute/Cargo.toml --example vlm_reply
           nix develop --no-update-lock-file . --command cargo build --locked --manifest-path tools/inkroute/Cargo.toml --example vlm_reply
-          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_vlm evaluation.test_vlm_fixtures evaluation.test_vlm_scores evaluation.test_vlm_text evaluation.test_vlm_view evaluation.test_cloud_plan
+          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_vlm evaluation.test_vlm_fixtures evaluation.test_vlm_scores evaluation.test_vlm_text evaluation.test_vlm_view evaluation.test_cloud_plan evaluation.test_cloud_routes
       - name: Exercise live cancellation with packaged binaries and a synthetic worker
         env:
           INKROUTE_PLANNER_BIN: ${{ github.workspace }}/result/bin/inkroute

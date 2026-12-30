@@ -64,7 +64,7 @@ On the native-font Mac, without a key or model:
 nix develop --offline --no-update-lock-file .#document --command python3 -B -m evaluation.cloud_plan
 ```
 
-This builds **no network connection**. It checks the four native PNGs and both
+This runs **offline**. It checks all four native PNG images and both
 prompt hashes, constructs 24 proposed JSON requests in memory, and prints
 only request hashes, sizes, routing metadata and a token-cost scenario.
 Different fonts or rasterization may deliberately fail the byte pins. CI tests
@@ -81,6 +81,38 @@ reservation nor permission to spend. There is no paid execution path.
 explicit approval of these whole pages, a protected main-only manual run,
 verified non-resetting provider limit, enforceable bounds, cumulative
 reservations including pending charges and billing reconciliation.
+
+### Check advertised cloud routes without inference
+
+```sh
+nix develop --offline --no-update-lock-file .#document --command \
+  python3 -B -m evaluation.cloud_routes --public-catalog
+```
+
+Here `--offline` applies to Nix, **not** the catalog check. The Python command
+makes three public HTTPS GETs to OpenRouter, sending only the fixed model paths.
+No credentials, prompts, images, redirect following or retries. This is never
+run in CI; tests mock transport and build responses in memory. Reject ambiguous
+routes, missing advertised capabilities, unavailable endpoints, unexpected
+charges and rates above plan. A passing catalog is not a guarantee that an
+inference request would work, be billed as expected or reach the same route.
+
+| Model | Provider tag | Input / output ceiling per million tokens | Cache write factor allowed |
+| --- | --- | ---: | ---: |
+| Qwen3-VL 235B Instruct | `deepinfra/fp8` | $0.20 / $0.88 | 1× |
+| Qwen4 35B | `alibaba` | $0.06 / $0.36 | 1.25× |
+| Qwen4 Max | `alibaba/us-east-1` | $1.50 / $4.50 | 1.25× |
+
+The proposed payloads cap unit prices and disallow separate per-image and
+per-request charges. Assuming all input tokens are charged at the allowed
+cache-write rate **instead of** the base input rate, 24 calls at 4,096 input
+and 512 output tokens each would cost $0.09396224. Neither this assumption
+nor `max_price` enforces a total spend ceiling. Uncertain billing blocks paid use.
+
+The `openrouter-synthetic` GitHub environment is restricted to the `main`
+branch with owner approval and no administrator bypass. Owner self-review is
+allowed. No workflow uses the environment yet. Never put a credential in a
+repository secret, a workflow input, a PR, a log or a chat message.
 
 ## Operator-provisioned local runtime
 
