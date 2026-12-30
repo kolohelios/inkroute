@@ -12,7 +12,10 @@ from evaluation import test_field_cli as stacked
 
 
 SIDE = "--side-fields"
+MISSING = "--allow-missing-value"
 SIDE_KEYS = {"side_fields_version", "side_fields"}
+UNPAIRED = "unpaired_label_line_id"
+SIDE_V2_KEYS = SIDE_KEYS | {UNPAIRED}
 SIZE = (300, 190)
 LEFT = [[15, 20, 55, 10], [15, 70, 65, 10], [15, 120, 60, 10]]
 RIGHT = [[155, 20, 115, 10], [155, 70, 120, 10], [155, 120, 110, 10]]
@@ -20,13 +23,32 @@ BOXES = LEFT + RIGHT
 GUTTER = [80, 155]
 
 
+def _link(number, label, value, box):
+    return dict(id=f"side-{number}", label_line_id=f"line-{label}", value_line_id=f"line-{value}",
+                pixel_bounds=box, reason="aligned_columns")
+
+
 def _expected(bounds):
-    return [dict(id=f"side-{i}", label_line_id=f"line-{i}", value_line_id=f"line-{i + 3}",
-                 pixel_bounds=box, reason="aligned_columns")
-            for i, box in enumerate(bounds, 1)]
+    return [_link(i, i, i + 3, box) for i, box in enumerate(bounds, 1)]
+
+
+def _frames(page, boxes):
+    frames = bytearray()
+    for x, y, w, h in boxes:
+        tile = ImageOps.expand(page.crop((x, y, x + w, y + h)), 12, fill=255)
+        frames += struct.pack(">4sII", b"INK1", *tile.size) + tile.tobytes()
+    return frames
 
 
 EXPECTED = _expected([[15, 20, 255, 10], [15, 70, 260, 10], [15, 120, 250, 10]])
+FOUR_LEFT = LEFT + [[15, 170, 65, 10]]
+FOUR_RIGHT = RIGHT + [[155, 170, 115, 10]]
+MISSING_RIGHT = [FOUR_RIGHT[i] for i in (0, 2, 3)]
+RECOVERED = [
+    _link(i, label, i + 4, box)
+    for i, (label, box) in enumerate(
+        [(1, [15, 20, 255, 10]), (3, [15, 120, 250, 10]), (4, [15, 170, 255, 10])], 1)
+]
 
 
 class SideFieldCLITests(unittest.TestCase):
@@ -40,13 +62,90 @@ class SideFieldCLITests(unittest.TestCase):
         return json.loads(result.stdout)
 
     def _assert_additive(self, plain, opted_in, expected):
-        self.assertTrue(SIDE_KEYS.isdisjoint(plain))
+        self.assertTrue(SIDE_V2_KEYS.isdisjoint(plain))
         self.assertEqual(opted_in["draft_version"], 1)
         self.assertIs(type(opted_in["side_fields_version"]), int)
         self.assertEqual(opted_in["side_fields_version"], 1)
         # Exact records also prohibit column and text keys.
         self.assertEqual(opted_in["side_fields"], expected)
         self.assertEqual({k: v for k, v in opted_in.items() if k not in SIDE_KEYS}, plain)
+
+    def _assert_v2(self, legacy, opted_in, expected, unpaired=None):
+        self.assertNotIn(UNPAIRED, legacy)
+        self.assertIs(type(opted_in["side_fields_version"]), int)
+        self.assertEqual(opted_in, dict(legacy, side_fields_version=2, side_fields=expected,
+                                       unpaired_label_line_id=unpaired))
+
+    def test_rendered_missing_side_value(self):
+        _, image, _, links = next(fixture for fixture in side_field_pages(native=False)
+                                  if fixture[0] == "missing_side_value")
+        png = stacked._png(image)
+        plain = self._report(png)
+        legacy = self._report(png, SIDE)
+        self._assert_additive(plain, legacy, [])
+        self.assertIsNotNone(plain["gutter"])
+        self.assertIsNone(plain["grid"])
+        self.assertEqual(len(plain["lines"]), 7)
+        expected = []
+        for i, (label, value) in enumerate(links, 1):
+            x, y, _, h = plain["lines"][label]["pixel_bounds"]
+            vx, vy, vw, vh = plain["lines"][value]["pixel_bounds"]
+            top = min(y, vy)
+            expected.append(_link(i, label + 1, value + 1,
+                                  [x, top, vx + vw - x, max(y + h, vy + vh) - top]))
+        self.assertEqual(len(expected), 3)
+        self._assert_v2(legacy, self._report(png, SIDE, MISSING), expected, "line-2")
+
+    def test_missing_value_preserves_worker_frames_and_report(self):
+        boxes = FOUR_LEFT + MISSING_RIGHT
+        page = stacked._page(boxes, SIZE)
+        png = stacked._png(page)
+        frames = _frames(page, boxes)
+        audit = self.root / "frames"
+        reports = []
+        for flags in ((), (SIDE,), (SIDE, MISSING)):
+            reports.append(self._report(png, *self.worker_args, *flags))
+            self.assertEqual(audit.read_bytes(), frames)
+            audit.unlink()
+        plain, legacy, recovered = reports
+        self.assertEqual((plain["gutter"], plain["grid"], plain["detected"]), (GUTTER, None, boxes))
+        self._assert_additive(plain, legacy, [])
+        self._assert_v2(legacy, recovered, RECOVERED, "line-2")
+
+    def test_missing_value_inside_deskew_draft(self):
+        png = stacked._png(stacked._page(FOUR_LEFT + MISSING_RIGHT, SIZE))
+        options = ("--deskew", "--paragraphs", stacked.FIELDS)
+        legacy = self._report(png, *options, SIDE)
+        recovered = self._report(png, *options, SIDE, MISSING)
+        self.assertEqual((recovered["draft_version"], recovered["baseline"]), (2, "deskew-v1"))
+        self.assertTrue(SIDE_V2_KEYS.isdisjoint(recovered))
+        self._assert_v2(legacy["draft"], recovered["draft"], RECOVERED, "line-2")
+        self.assertEqual(dict(recovered, draft=legacy["draft"]), legacy)
+
+    def test_missing_value_equal_counts_or_ineligible_layouts(self):
+        for name, boxes, expected in (
+            ("equal counts", BOXES, EXPECTED),
+            ("equal counts with weak overlap", LEFT + [RIGHT[0], [155, 76, 120, 10], RIGHT[2]], []),
+            ("leading missing", FOUR_LEFT + FOUR_RIGHT[1:], []),
+            ("trailing missing", FOUR_LEFT + FOUR_RIGHT[:-1], []),
+            ("multiple missing", FOUR_LEFT + [[15, 220, 65, 10]] + MISSING_RIGHT, []),
+            ("extra value", LEFT + FOUR_RIGHT, []),
+            ("only two values", LEFT + RIGHT[::2], []),
+            ("weak remaining pair", FOUR_LEFT + [RIGHT[0], [155, 126, 110, 10], FOUR_RIGHT[3]], []),
+            # The middle value pairs halfway with line-2 but clips line-3 by one pixel.
+            ("ambiguous partial overlap", [*LEFT[:2], [15, 90, 60, 10], FOUR_LEFT[3],
+                                          RIGHT[0], [155, 75, 120, 16], FOUR_RIGHT[3]], []),
+            # Lines 3 and 4 both have eligible matches, but their row unions share two pixels.
+            ("overlapping row unions", [*LEFT[:2], [15, 120, 60, 20], [15, 150, 65, 20],
+                                        RIGHT[0], [155, 130, 110, 22], [155, 162, 115, 10]], []),
+        ):
+            with self.subTest(name=name):
+                png = stacked._png(stacked._page(boxes, (300, 240)))
+                legacy = self._report(png, SIDE)
+                self.assertEqual((legacy["gutter"], legacy["grid"], legacy["detected"]),
+                                 (GUTTER, None, boxes))
+                self.assertEqual(legacy["side_fields"], expected)
+                self._assert_v2(legacy, self._report(png, MISSING, SIDE), expected)
 
     def test_rendered_forms_and_aligned_prose(self):
         for key, image, _, links in side_field_pages(native=False):
@@ -65,10 +164,7 @@ class SideFieldCLITests(unittest.TestCase):
         page = stacked._page(boxes, SIZE)
         png = stacked._png(page)
         expected = _expected([[15, 20, 255, 12], [15, 67, 260, 13], [15, 120, 250, 15]])
-        frames = bytearray()
-        for x, y, w, h in boxes:
-            tile = ImageOps.expand(page.crop((x, y, x + w, y + h)), 12, fill=255)
-            frames += struct.pack(">4sII", b"INK1", *tile.size) + tile.tobytes()
+        frames = _frames(page, boxes)
 
         audit = self.root / "frames"
         for options in ((), self.worker_args):
@@ -102,7 +198,9 @@ class SideFieldCLITests(unittest.TestCase):
             with self.subTest(side=bool(expected_side)):
                 png = stacked._png(stacked._page(boxes, size))
                 plain = self._report(png, *options)
-                self._assert_additive(plain, self._report(png, SIDE, *options), expected_side)
+                legacy = self._report(png, SIDE, *options)
+                self._assert_additive(plain, legacy, expected_side)
+                self._assert_v2(legacy, self._report(png, SIDE, MISSING, *options), expected_side)
                 self.assertEqual(plain["paragraphs_version"], 1)
                 self.assertTrue(plain["paragraphs"])
                 self.assertEqual((plain["field_pairs_version"], plain["field_pairs"]),
@@ -159,7 +257,9 @@ class SideFieldCLITests(unittest.TestCase):
                     self.assertEqual((plain["reason"], plain["detected"]), ("no_lines", []))
                 else:
                     self.assertEqual(len(plain["detected"]), 4)
-                self._assert_additive(plain, self._report(png, SIDE), [])
+                legacy = self._report(png, SIDE)
+                self._assert_additive(plain, legacy, [])
+                self._assert_v2(legacy, self._report(png, SIDE, MISSING), [])
 
     def test_compare_attempt_limit_has_no_line_ids_to_link(self):
         # 18 detections would need 36 attempts, so no recognition worker runs.
@@ -169,11 +269,16 @@ class SideFieldCLITests(unittest.TestCase):
         plain = self._report(png, *options)
         self.assertEqual((plain["reason"], plain["gutter"], plain["detected"], plain["lines"]),
                          ("attempt_limit", GUTTER, boxes, []))
-        self._assert_additive(plain, self._report(png, *options, SIDE), [])
-        # The longest valid invocation must not silently drop a trailing flag.
-        extra = self.invoke(*packaged.DRAFT, *options, SIDE, "--extra", data=png)
-        self.assertEqual((extra.returncode, extra.stdout, extra.stderr),
-                         (2, b"", b"inkroute draft: usage\n"))
+        legacy = self._report(png, *options, SIDE)
+        self._assert_additive(plain, legacy, [])
+        maximum = (*options, SIDE, MISSING)
+        self.assertEqual(len(packaged.DRAFT[1:]) + len(maximum), 14)
+        self._assert_v2(legacy, self._report(png, *maximum), [])
+        # Neither form may silently drop an unknown trailing flag.
+        for flags in ((*options, SIDE), maximum):
+            extra = self.invoke(*packaged.DRAFT, *flags, "--extra", data=png)
+            self.assertEqual((extra.returncode, extra.stdout, extra.stderr),
+                             (2, b"", b"inkroute draft: usage\n"))
         self.assertFalse((self.root / "frames").exists())
 
     def test_flag_is_strict_and_still_requires_allow(self):
@@ -183,6 +288,11 @@ class SideFieldCLITests(unittest.TestCase):
             (*packaged.DRAFT, SIDE, stacked.FIELDS, SIDE),
             (*packaged.DRAFT, SIDE, "true"),
             (*packaged.DRAFT, SIDE + "=true"),
+            (*packaged.DRAFT, MISSING),
+            (*packaged.DRAFT, MISSING, SIDE, MISSING),
+            (*packaged.DRAFT, SIDE, MISSING, "true"),
+            (*packaged.DRAFT, SIDE, MISSING + "=true"),
+            ("draft", "--page", "7", SIDE, MISSING),
         ):
             with self.subTest(args=args):
                 result = self.invoke(*args, *self.worker_args, data=png)

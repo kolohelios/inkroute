@@ -28,6 +28,7 @@ fn options(mode: Mode) -> DraftOptions {
         paragraphs: false,
         field_pairs: false,
         side_fields: false,
+        allow_missing_value: false,
         deskew: false,
         recognizer: missing("recognizer"),
         vision: None,
@@ -158,11 +159,14 @@ fn grid_rows_keep_empty_cells_and_do_not_label_headings_or_footers() {
             paragraphs: true,
             field_pairs: true,
             side_fields: true,
+            allow_missing_value: true,
             ..options(Mode::Print)
         },
     );
     assert_eq!(value["field_pairs"], json!([]));
     assert_eq!(value["side_fields"], json!([]));
+    assert_eq!(value["side_fields_version"], 2);
+    assert_eq!(value.get("unpaired_label_line_id"), Some(&Value::Null));
     let cells = json!([null, [1, 1], [1, 2], [2, 2], null]);
     for key in ["lines", "paragraphs"] {
         let entries = value[key].as_array().unwrap();
@@ -331,6 +335,10 @@ fn invalid_options_are_rejected_even_for_a_blank_page() {
     let mut bad_pin = revcity();
     bad_pin.pin = "g".repeat(64);
     for opts in [
+        DraftOptions {
+            allow_missing_value: true,
+            ..options(Mode::Print)
+        },
         DraftOptions {
             page: 0,
             ..options(Mode::Print)

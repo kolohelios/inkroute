@@ -175,12 +175,14 @@ def _validate_field_pairs(field_pairs, lines, grid=None):
         _check(starts.get(index - 2) == column or starts.get(index + 2) == column)
 
 
-def _validate_side_fields(side_fields, lines, gutter=None, grid=None):
-    """Validate a complete ordered pairing of trusted lines, not detector heuristics."""
+def _validate_side_fields(side_fields, lines, gutter=None, grid=None, *, unpaired_label_line_id=None):
+    """Validate an ordered pairing of trusted lines, not detector heuristics."""
     _check(type(side_fields) is list)
+    recovery = unpaired_label_line_id is not None
+    _check(not recovery or (type(unpaired_label_line_id) is str and bool(side_fields)))
     if not side_fields:
         return
-    _check(gutter is not None and grid is None and len(lines) == 2 * len(side_fields))
+    _check(gutter is not None and grid is None and len(lines) == 2 * len(side_fields) + recovery)
     columns = {1: [], 2: []}
     for line in lines:
         column = line["column"]
@@ -190,11 +192,22 @@ def _validate_side_fields(side_fields, lines, gutter=None, grid=None):
             _, y, _, h = members[-1]["pixel_bounds"]
             _check(y + h <= line["pixel_bounds"][1])
         members.append(line)
-    _check(len(columns[1]) == len(columns[2]) == len(side_fields) >= 3)
+    labels, values = columns[1], columns[2]
+    _check(len(values) == len(side_fields) >= 3 and len(labels) == len(values) + recovery)
+    if recovery:
+        _check(any(label["id"] == unpaired_label_line_id for label in labels[1:-1]))
     previous_bottom = 0
-    for number, (pair, label, value) in enumerate(zip(side_fields, columns[1], columns[2]), 1):
-        _check(type(pair) is dict)
+    pairs = enumerate(zip(side_fields, values), 1)
+    for label in labels:
         x, y, w, h = label["pixel_bounds"]
+        if recovery and label["id"] == unpaired_label_line_id:
+            # Treat the unpaired label as its own row. Disjoint ordered rows
+            # also rule out any vertical overlap with any value.
+            _check(x + w <= gutter[0] and y >= previous_bottom)
+            previous_bottom = y + h
+            continue
+        number, (pair, value) = next(pairs)
+        _check(type(pair) is dict)
         a, b, c, d = value["pixel_bounds"]
         _check(x + w <= gutter[0] < gutter[1] <= a)
         overlap = min(y + h, b + d) - max(y, b)
@@ -209,8 +222,10 @@ def _validate_side_fields(side_fields, lines, gutter=None, grid=None):
 
 def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
               revcity_digest=None, revcity_pin=None, compare_lines=False, paragraphs=False,
-              field_pairs=False, side_fields=False):
-    _check(all(type(flag) is bool for flag in (compare_lines, paragraphs, field_pairs, side_fields)))
+              field_pairs=False, side_fields=False, allow_missing_value=False):
+    _check(all(type(flag) is bool for flag in
+               (compare_lines, paragraphs, field_pairs, side_fields, allow_missing_value)))
+    _check(not allow_missing_value or side_fields)
     if compare_lines:
         _check(not classify_script and configured and digest is not None
                and revcity_digest is not None and _valid_pin(revcity_pin))
@@ -229,8 +244,10 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
         header["field_pairs_version"] = 1
         fields.add("field_pairs")
     if side_fields:
-        header["side_fields_version"] = 1
+        header["side_fields_version"] = 2 if allow_missing_value else 1
         fields.add("side_fields")
+    if allow_missing_value:
+        fields.add("unpaired_label_line_id")
     _check(type(report) is dict and report.keys() == header.keys() | fields)
     _check(all(type(report[k]) is type(v) and report[k] == v for k, v in header.items()))
     layout = dict(status=report["layout_status"], lines=report["detected"],
@@ -292,12 +309,13 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
     if field_pairs:
         _validate_field_pairs(report["field_pairs"], lines, report["grid"])
     if side_fields:
-        _validate_side_fields(report["side_fields"], lines, gutter, grid)
+        _validate_side_fields(report["side_fields"], lines, gutter, grid,
+                              unpaired_label_line_id=report.get("unpaired_label_line_id"))
     return report
 
 
 def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False, field_pairs=False,
-                     side_fields=False):
+                     side_fields=False, allow_missing_value=False):
     from evaluation.deskew_reference import correct
 
     _check(raw.endswith(b"\n") and raw.count(b"\n") == 1)
@@ -326,7 +344,8 @@ def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False,
     inner = json.dumps(report["draft"], separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     corrected = Image.frombytes("L", (width, rows), raster)
     draft = _validate((inner + "\n").encode(), corrected, raster, configured, digest,
-                      paragraphs=paragraphs, field_pairs=field_pairs, side_fields=side_fields)
+                      paragraphs=paragraphs, field_pairs=field_pairs, side_fields=side_fields,
+                      allow_missing_value=allow_missing_value)
     expected = dict(draft_version=2, baseline="deskew-v1", review_required=True, page=1,
                     width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
                     transform=dict(slope_per_mille=slope, reason=reason),
@@ -339,15 +358,19 @@ def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False,
 def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_script: bool = False,
            revcity: Path | None = None, revcity_pin: str | None = None,
            compare_lines: bool = False, deskew: bool = False, paragraphs: bool = False,
-           field_pairs: bool = False, side_fields: bool = False) -> tuple[dict, int]:
+           field_pairs: bool = False, side_fields: bool = False,
+           allow_missing_value: bool = False) -> tuple[dict, int]:
     """Return a validated report and subprocess wall time in ms, or raise RuntimeError.
 
     Comparison requires both workers and excludes script routing. RevCity requires a runtime pin.
     Paragraphs, field pairs, and side fields are opt-in and appear only in the v1 draft.
+    Missing-value recovery requires side fields and opts in to side-fields version 2.
     """
     try:
         _check(all(type(flag) is bool for flag in
-                   (classify_script, compare_lines, deskew, paragraphs, field_pairs, side_fields)))
+                   (classify_script, compare_lines, deskew, paragraphs, field_pairs, side_fields,
+                    allow_missing_value)))
+        _check(not allow_missing_value or side_fields)
         _check(not deskew or not (compare_lines or classify_script))
         if compare_lines:
             _check(not classify_script and vision is not None and isinstance(revcity, Path))
@@ -390,6 +413,9 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
         if side_fields:
             argv.append("--side-fields")
             options["side_fields"] = True
+        if allow_missing_value:
+            argv.append("--allow-missing-value")
+            options["allow_missing_value"] = True
         with TemporaryDirectory(prefix="inkroute-page-") as cwd:
             start = monotonic()
             raw = _capture(argv, png.getvalue(), cwd)

@@ -98,6 +98,7 @@ fn options(mode: Mode, vision: PathBuf, revcity: Option<RevCity>) -> DraftOption
         paragraphs: true,
         field_pairs: true,
         side_fields: true,
+        allow_missing_value: false,
         deskew: false,
         recognizer,
         vision: Some(vision),

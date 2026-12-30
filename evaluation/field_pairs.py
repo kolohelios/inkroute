@@ -55,7 +55,8 @@ def field_pair_pages(*, native):
     yield (*page.finish("indented_verse"), ())
 
 
-def score_field_pairs(reference, expected_links, report, *, native=False, side_fields=False):
+def score_field_pairs(reference, expected_links, report, *, native=False, side_fields=False,
+                      expected_unpaired=None):
     """Score directed links between IoU-localized reference lines, not pair boxes.
 
     Each expected link can earn credit once. Wrong or unattributed links count
@@ -86,6 +87,14 @@ def score_field_pairs(reference, expected_links, report, *, native=False, side_f
                   pair_tp=tp, pair_fp=emitted - tp, pair_fn=len(remaining))
     if native:
         counts["text_exact_pairs"] = text_exact
+    if side_fields and report.get("side_fields_version") == 2:
+        # Linking the three surviving rows is not enough if the detector
+        # dropped the unmatched label entirely. Score its localization too.
+        marker = report["unpaired_label_line_id"]
+        hit = (marker is not None and expected_unpaired is not None
+               and by_box.get(tuple(by_id[marker]["pixel_bounds"])) == expected_unpaired)
+        counts.update(unpaired_tp=int(hit), unpaired_fp=int(marker is not None and not hit),
+                      unpaired_fn=int(expected_unpaired is not None and not hit))
     return counts
 
 
@@ -94,10 +103,17 @@ def benchmark(binary, vision=None):
                          protocol="synthetic-field-pairs-v1")
 
 
-def run_benchmark(binary, vision, *, fixtures, count, protocol, side_fields=False):
+def run_benchmark(binary, vision, *, fixtures, count, protocol, side_fields=False,
+                  allow_missing_value=False, unpaired_targets=None):
     """Measure one opt-in link type at a time; publish counts, not text."""
     key_name = "side_fields" if side_fields else "field_pairs"
     version_key = key_name + "_version"
+    version = 2 if allow_missing_value else 1
+    options = {key_name: True}
+    if allow_missing_value:
+        if not side_fields:
+            raise ValueError("recovery requires side fields")
+        options["allow_missing_value"] = True
     native = vision is not None
     launcher = _worker_digest(binary)
     if launcher is None:
@@ -117,12 +133,12 @@ def run_benchmark(binary, vision, *, fixtures, count, protocol, side_fields=Fals
     for key, image, reference, links in fixtures(native=native):
         page_hash = sha256(image.tobytes()).hexdigest()
         check_worker()
-        report, elapsed = invoke(binary, image, vision, **{key_name: True})
+        report, elapsed = invoke(binary, image, vision, **options)
         if report.get("page_sha256") != page_hash:
             raise ValueError("mismatched source")
         if (type(report.get("draft_version")) is not int or report["draft_version"] != 1
                 or report.get("baseline") != BASELINE
-                or type(report.get(version_key)) is not int or report[version_key] != 1
+                or type(report.get(version_key)) is not int or report[version_key] != version
                 or type(report.get(key_name)) is not list):
             raise ValueError("invalid field link draft")
         if any(attempt["worker_sha256"] != worker
@@ -130,7 +146,8 @@ def run_benchmark(binary, vision, *, fixtures, count, protocol, side_fields=Fals
             raise ValueError("changed worker")
 
         counts = score_page(reference, report)
-        pairs = score_field_pairs(reference, links, report, native=native, side_fields=side_fields)
+        pairs = score_field_pairs(reference, links, report, native=native, side_fields=side_fields,
+                                  expected_unpaired=(unpaired_targets or {}).get(key))
         page_counts.append(counts)
         pair_totals.update(pairs)
         results.append(dict(fixture=key, page_sha256=page_hash, elapsed_ms=elapsed,
@@ -146,7 +163,7 @@ def run_benchmark(binary, vision, *, fixtures, count, protocol, side_fields=Fals
                 platform=platform.system(), macos=platform.mac_ver()[0] or None,
                 machine=platform.machine(), pillow=pillow_version,
                 launcher_sha256=launcher, worker_sha256=worker,
-                draft_version=1, **{version_key: 1}, baseline=BASELINE, review_seconds=None,
+                draft_version=1, **{version_key: version}, baseline=BASELINE, review_seconds=None,
                 elapsed_ms=sum(row["elapsed_ms"] for row in results), pages=results,
                 totals=publish(summarize(page_counts), pair_totals))
 
