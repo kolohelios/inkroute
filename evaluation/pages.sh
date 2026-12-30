@@ -1,15 +1,15 @@
 #!/bin/bash
 # Synthetic pages only; no supplied image or reference data.
 set -euo pipefail
-pen=false
-if [[ ${1:-} == --pen ]]; then
-  pen=true
-  shift
-fi
+suite=pages
+case ${1:-} in
+  --pen) suite=pen; shift ;;
+  --skew) suite=skew; shift ;;
+esac
 case "$#:${1:-}" in
   0:) native=false ;;
   1:--vision) native=true ;;
-  *) echo 'usage: bash evaluation/pages.sh [--pen] [--vision]' >&2; exit 2 ;;
+  *) echo 'usage: bash evaluation/pages.sh [--pen|--skew] [--vision]' >&2; exit 2 ;;
 esac
 if "$native" && [[ $(uname -s) != Darwin ]]; then
   echo 'Vision benchmark requires macOS and the native SDK' >&2
@@ -19,11 +19,13 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 binary=${INKROUTE_DRAFT_BIN:-$(nix build --no-update-lock-file --no-link --print-out-paths .#draft)/bin/inkroute}
 set -- "$binary"
-if "$pen"; then
-  set -- "$@" --pen
-fi
+module=evaluation.pages
+case $suite in
+  pen) set -- "$@" --pen ;;
+  skew) module=evaluation.skew ;;
+esac
 if "$native"; then
   xcrun swiftc -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
   set -- "$@" --vision "$out/vision"
 fi
-nix develop --no-update-lock-file .#document --command python3 -B -m evaluation.pages "$@"
+nix develop --no-update-lock-file .#document --command python3 -B -m "$module" "$@"

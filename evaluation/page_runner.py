@@ -179,15 +179,54 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
     return report
 
 
+def _validate_deskew(raw, page, pixels, configured, digest):
+    from consumer.deskew import correct
+
+    _check(raw.endswith(b"\n") and raw.count(b"\n") == 1)
+    report = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    _check(type(report) is dict)
+    width, height = page.size
+    raster, rows, slope, reason = correct(pixels, width, height, lambda: None)
+    # Reconstruct the mapping independently. Every corrected column must
+    # contain exactly the original samples surrounded by white fill.
+    offsets = [(slope * x + 500) // 1000 for x in range(width)]
+    shifts = [max(offsets[-1], 0) - offset for offset in offsets]
+    _check(rows == height + max(shifts))
+    for x, dy in enumerate(shifts):
+        _check(raster[x::width] == b"\xff" * dy + pixels[x::width] + b"\xff" * (rows - height - dy))
+
+    def envelope(box):
+        x, y, w, h = box
+        # A source column contributes iff its shifted interval intersects the box.
+        columns = [i for i in range(x, x + w) if shifts[i] < y + h and shifts[i] + height > y]
+        _check(bool(columns))
+        left, right = columns[0], columns[-1]
+        bounds = shifts[left], shifts[right]  # Monotone offsets, either sign.
+        top, bottom = max(0, y - max(bounds)), min(height, y + h - min(bounds))
+        return [left, top, right - left + 1, bottom - top]
+
+    inner = json.dumps(report["draft"], separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    corrected = Image.frombytes("L", (width, rows), raster)
+    draft = _validate((inner + "\n").encode(), corrected, raster, configured, digest)
+    expected = dict(draft_version=2, baseline="deskew-v1", review_required=True, page=1,
+                    width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
+                    transform=dict(slope_per_mille=slope, reason=reason),
+                    source_detected=[envelope(box) for box in draft["detected"]],
+                    draft=draft)
+    _check(json.dumps(report, sort_keys=True) == json.dumps(expected, sort_keys=True))
+    return report
+
+
 def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_script: bool = False,
            revcity: Path | None = None, revcity_pin: str | None = None,
-           compare_lines: bool = False) -> tuple[dict, int]:
+           compare_lines: bool = False, deskew: bool = False) -> tuple[dict, int]:
     """Return a validated report and subprocess wall time in ms, or raise RuntimeError.
 
     Comparison requires both workers and excludes script routing. RevCity requires a runtime pin.
     """
     try:
-        _check(type(classify_script) is bool and type(compare_lines) is bool)
+        _check(type(classify_script) is bool and type(compare_lines) is bool and type(deskew) is bool)
+        _check(not deskew or not (compare_lines or classify_script))
         if compare_lines:
             _check(not classify_script and vision is not None and isinstance(revcity, Path))
         if revcity is not None or revcity_pin is not None:
@@ -206,7 +245,9 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
             digest = _worker_digest(worker)
             _check(digest is not None)
         options = {}
-        if classify_script:
+        if deskew:
+            argv.append("--deskew")
+        elif classify_script:
             argv.append("--classify-script")
             options["classify_script"] = True
         elif compare_lines:
@@ -222,6 +263,8 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
             start = monotonic()
             raw = _capture(argv, png.getvalue(), cwd)
             elapsed_ms = int((monotonic() - start) * 1000)
+        if deskew:
+            return _validate_deskew(raw, page, pixels, vision is not None, digest), elapsed_ms
         return _validate(raw, page, pixels, vision is not None, digest, **options), elapsed_ms
     except (TimeoutError, subprocess.TimeoutExpired):
         raise RuntimeError("draft timed out") from None

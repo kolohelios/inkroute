@@ -42,6 +42,49 @@ script name and missed the faint filing note. These reports are for review,
 not a claim that every field was detected. The shell redirects stdout to
 files for inspection; remove your temporary directory when finished.
 
+## Automatic deskew for tilted print
+
+For a nearly upright synthetic print page, add `--deskew` to either ordinary
+example above. This is a separate CLI mode, with optional Vision, **not**
+compatible with script routing, comparison or RevCity arguments. No angle,
+boxes or labels are accepted. Authorize the source and analysis of its
+corrected copy before launch. The existing one-shot `DraftPermit` binds the
+actual analysis raster; it does not independently authenticate its source.
+The command runs one layout pass and never retries a second OCR orientation.
+
+**Expect a version 2 envelope even when the image is unchanged.**
+
+- `draft_version: 2`, `baseline: "deskew-v1"`, `review_required: true`,
+  `page`, `width`, `height` and `page_sha256` refer to the original decoded
+  grayscale page. `transform` gives `slope_per_mille` (signed integer y
+  displacement per 1,000 x pixels, positive downwards) and `reason`.
+- `draft` is the ordinary v1 report in **analysis coordinates**. Its height
+  and grayscale digest describe the corrected raster. All `pixel_bounds`,
+  planner boxes, cells, gutters, gaps and crop hashes in it use that frame.
+  The OCR worker sees the padded corrected crop, not a rectangular source crop.
+- `source_detected[i]` is the tight axis-aligned source envelope of pixels
+  contributing to `draft.detected[i]`, even if a limit withheld all lines.
+  Envelopes can overlap and include neighboring text. Do not use them for
+  extraction or to calculate uncovered pixels. For an exact highlight or to
+  map `draft.uncovered`, invert the shift separately for each pixel column.
+
+For zero-based column `x`, let `q(x) = floor((slope_per_mille * x + 500) / 1000)`.
+Set `end = q(width - 1)`. A source pixel `(x,y)` moves to
+`(x, y + max(0,end) - q(x))`. Subtract this offset to map back; ignore positions
+outside source rows `[0,height)`. Output height is `height + abs(end)`; added
+paper is white. This vertical shear preserves all source samples but is not
+a rotation: glyphs and vertical rules may still lean.
+
+The estimator samples at most 128 columns and 32,768 dark-run ends below
+gray 208. It scores alignment at integer slopes −120 through +120 and requires
+multiple separated peaks and a distinct improvement over zero for correction.
+`corrected` means a shift was applied, not that it was correct. `no_skew`,
+`insufficient_evidence` or `size_limit` give slope zero and the unmodified
+page. The expanded raster must fit the usual dimension and pixel limits.
+This is not 90° orientation detection, perspective correction or dewarping.
+Sparse writing, multiple slopes and ruled tables can mislead the estimator.
+See the [paired skew benchmark](../evaluation/PAGES.md#tilted-print-development-suite).
+
 ## Optional slant-routing experiment
 
 **Leave `--classify-script` off for the current development fixtures.** It made
@@ -115,11 +158,13 @@ route when configured.
   grayscale or RGB, with `IHDR`, up to 4,096 `IDAT` chunks, and `IEND`;
   no alpha, metadata chunks or trailing bytes. RGB is converted to grayscale.
 - Stdout is the report, **not a log**: one LF-terminated UTF-8 JSON object,
-  capped at 16 MiB, with integer `draft_version: 1`. It contains verbatim OCR
+  capped at 16 MiB, with integer `draft_version: 1` (or the version 2
+  [deskew envelope](#automatic-deskew-for-tilted-print)). It contains verbatim OCR
   text; keep it out of logs and telemetry. Keep stderr separate. Accept only
   exit 0, EOF and one complete report; discard partial output or files left
   by any failure or cancellation. Review locally; do not auto-accept or publish.
-- Expect `review_required: true`, `baseline` (default `"print-grid-v6"`), `page`,
+- In the v1 report expect `review_required: true`, `baseline` (default
+  `"print-grid-v6"`), `page`,
   `width`, `height`, and `page_sha256` of decoded grayscale pixels, not the PNG.
   Layout reports `layout_status`, `detected`, `faint` (a subset, not confidence),
   `uncovered`, `grid` and `gutter` (null or half-open x interval). Rectangles use

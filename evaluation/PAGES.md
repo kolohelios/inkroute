@@ -36,6 +36,48 @@ pixel hashes. Script typography does not simulate the variation of real hands.
 These fixed development examples are neither a held-out set nor evidence of
 historical accuracy. Keep future test documents, templates and hands separate.
 
+## Tilted print development suite
+
+```sh
+bash evaluation/pages.sh --skew           # portable layout only; also runs in CI
+bash evaluation/pages.sh --skew --vision  # native macOS Vision
+```
+
+`synthetic-skew-v1` renders one seven-line invented note at −6°, −4°, −2°,
+0°, +2°, +4° and +6° (positive counterclockwise). It uses Pillow bilinear
+rotation on each text layer. The portable font and native Arial differ;
+compare only within a mode and check source hashes. For each page, run the
+packaged command once normally and once with [automatic deskew](../consumer/DRAFT.md#automatic-deskew-for-tilted-print).
+The two calls differ only by `--deskew`. No angle, geometry or expected text
+enters recognition. A failed invocation stops the run. Valid refusals count.
+
+`page_sha256` identifies the shared input. `ordinary` and `deskew` have
+separate `raster_sha256`, `elapsed_ms` and `counts`. The scorer applies the
+reported shift to each reference ink mask independently before measuring its
+box in the analysis frame. This avoids treating the empty corners of a tilted
+rectangle as ink. The same attribution and edit rules apply to each stream.
+Uncorrected axis-aligned reference boxes can overlap; the geometry counts
+measure separately reviewable rectangles, not character recognition. Source
+envelopes and corrected worker frames are checked separately from scoring.
+
+### First native observation
+
+On Apple Silicon, all six tilted pages received nonzero corrections of the
+expected sign, and the 0° control stayed unchanged. The baseline yielded one
+merged proposal on each ±4° and ±6° page. The paired run gave:
+
+| Metric | Ordinary | Deskew |
+| --- | ---: | ---: |
+| Individually localized lines | 19/49 | 49/49 |
+| Merged proposals | 5 | 0 |
+| Exact attributed names / dates | 3/7 each | 7/7 each |
+| Normalized page character edits | 0/1,680 | 0/1,680 |
+
+Vision could already read the flattened text. Here the gain was separate
+source attribution, **not** fewer transcription edits. Portable localization
+also went from 19/49 to 49/49. These are repeated rotations of one clean
+layout, not independent notes, a supported angle range or historical evidence.
+
 ## Pen-stroke development suite
 
 `--pen` selects `synthetic-pen-v1` **instead of** the five font pages. It asks

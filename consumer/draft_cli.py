@@ -1,5 +1,6 @@
 """Launcher entry point for one explicitly authorized synthetic PNG draft."""
 
+from hashlib import sha256
 import json
 import os
 import re
@@ -18,13 +19,16 @@ from consumer.runtime import _absolute_normal
 _ALLOW = "--allow-synthetic-draft"
 _CLASSIFY = "--classify-script"
 _COMPARE = "--compare-lines"
+_DESKEW = "--deskew"
 _USAGE = (f"usage: inkroute draft {_ALLOW} --page N "
           "[--vision-worker /absolute/operator/trusted/executable] "
           f"[{_CLASSIFY} [--revcity-worker /canonical/runtime/inkroute-revcity "
           "--revcity-pin 64-hex]]\n"
           f"       inkroute draft {_ALLOW} --page N {_COMPARE} "
           "--vision-worker /absolute/operator/trusted/executable "
-          "--revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex")
+          "--revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex\n"
+          f"       inkroute draft {_ALLOW} --page N {_DESKEW} "
+          "[--vision-worker /absolute/operator/trusted/executable]")
 _INPUT_LIMIT = 8 * 1024 * 1024
 _REPORT_LIMIT = 16 * 1024 * 1024
 _PAGE_SECONDS = 180
@@ -38,7 +42,7 @@ class _InvalidImage(Exception):
 def _parse(argv):
     values = {}
     args = iter(argv)
-    flags = (_ALLOW, _CLASSIFY, _COMPARE)
+    flags = (_ALLOW, _CLASSIFY, _COMPARE, _DESKEW)
     for arg in args:
         if arg in values or arg not in (*flags, "--page", "--vision-worker",
                                          "--revcity-worker", "--revcity-pin"):
@@ -57,6 +61,9 @@ def _parse(argv):
     compare = _COMPARE in values
     revcity = values.get("--revcity-worker")
     pin = values.get("--revcity-pin")
+    deskew = _DESKEW in values
+    if deskew and (classify or compare or revcity is not None or pin is not None):
+        raise ValueError
     if compare and (classify or vision is None):
         raise ValueError
     if compare or revcity is not None or pin is not None:
@@ -71,7 +78,7 @@ def _parse(argv):
     if classify or compare:
         mode_inputs.update(revcity=revcity, revcity_pin=pin)
         mode_inputs["compare_lines" if compare else "classify_script"] = True
-    return number, vision, mode_inputs
+    return number, vision, mode_inputs, deskew
 
 
 def _error(reason, status):
@@ -117,7 +124,7 @@ def _read_page(check):
 
 
 def _write_report(report, check):
-    payload = (json.dumps(dict(report, draft_version=1), ensure_ascii=False,
+    payload = (json.dumps(report, ensure_ascii=False,
                           separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
     if len(payload) > _REPORT_LIMIT:
         raise ValueError
@@ -150,7 +157,7 @@ def main(argv, *, planner, layout, recognizer) -> int:
         print(_USAGE)
         return 0
     try:
-        page, vision, mode_inputs = _parse(argv)
+        page, vision, mode_inputs, deskew = _parse(argv)
     except ValueError:
         return _error("usage", 2)
 
@@ -192,11 +199,26 @@ def main(argv, *, planner, layout, recognizer) -> int:
         inputs = dict(page=page, width=width, height=height, pixels=pixels,
                       planner=planner, layout=layout, recognizer=recognizer, vision=vision,
                       **mode_inputs)
+        if deskew:
+            from consumer.deskew import correct, source_bounds
+
+            corrected_pixels, corrected_height, slope, reason = correct(pixels, width, height, check)
+            inputs.update(pixels=corrected_pixels, height=corrected_height)
         permit = DraftPermit(**inputs)
         check()
         report = draft_page(**inputs, enabled=True, permit=permit)
         check()
         if report is not None:
+            report = dict(report, draft_version=1)
+            if deskew:
+                report = dict(
+                    draft_version=2, baseline="deskew-v1", review_required=True,
+                    page=page, width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
+                    transform=dict(slope_per_mille=slope, reason=reason),
+                    source_detected=[source_bounds(box, width, height, slope)
+                                     for box in report["detected"]],
+                    draft=report,
+                )
             _write_report(report, check)
             error = None
     except _InvalidImage:
