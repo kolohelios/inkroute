@@ -162,9 +162,10 @@ Use `DraftGrant::new(&page, options)` only for a synthetic page already
 approved for local processing. `page` is the complete upright grayscale
 `Crop`, not an operator-selected line. `DraftOptions` owns the page number,
 mode, deskew and reconstruction flags, trusted recognizer and optional
-workers. Set `side_fields: false` in existing experimental `DraftOptions`
-literals to keep the prior report shape. `field_pairs` controls stacked
-links independently.
+workers. Add `allow_missing_value: false` to existing experimental
+`DraftOptions` literals to keep the prior report shape. Setting it to true
+requires `side_fields: true` and requests [side fields v2](../../consumer/DRAFT.md#one-unpaired-label).
+`field_pairs` controls stacked links independently.
 `RevCity` bundles a launcher, pin, host interpreter and verifier. Missing
 engines do not trigger discovery. Comparison requires both engines; deskew
 is print-only. No caller-supplied proposals, routing labels or answers are

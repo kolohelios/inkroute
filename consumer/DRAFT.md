@@ -116,12 +116,33 @@ space between rows. Each pair must overlap vertically by at least half the
 shorter line's height. `pixel_bounds` tightly encloses both boxes and the
 gap in analysis coordinates. For deskew, consult each line's source envelope.
 
-Links cover all emitted lines or none. A missing row on one side can therefore
+With `--side-fields` alone, links cover all emitted lines or none. A missing row on one side can therefore
 hide otherwise valid links. Grids, blocked drafts and pages without an accepted
 gutter return `[]`; a spanning heading can prevent gutter detection. No extra
 crops, OCR, text selection or change in reading order occurs. Two unrelated
 lists may look like a form. Check the [synthetic benchmark](../evaluation/PAGES.md#side-by-side-development-suite)
 for examples and failure cases.
+
+### One unpaired label
+
+Use `--side-fields --allow-missing-value` to request `side_fields_version: 2`.
+The draft version does not change. This mode adds `unpaired_label_line_id`
+inside the same report as `side_fields`. It is null on complete forms and
+when the pass abstains. A non-null ID points to an existing left-column line
+with **no detected counterpart**. It does not establish that a value was
+blank on the page. Check the original image for missed or faint writing.
+
+The left column must contain exactly one extra line, between matched rows,
+with no vertical overlap with any right-column line. At least three pairs
+must remain. The unpaired label still has to fit the column's margin, size
+and row spacing. If any required match fails, all links are withheld. An
+OCR failure on a detected line is not a missing line. Equal counts use the
+same rules as v1.
+
+For example, with labels `line-1` through `line-4` and the second value
+undetected, links can be `1 → 5`, `3 → 6`, `4 → 7` with
+`unpaired_label_line_id: "line-2"`. No substitute text, crop or new line
+is generated. Link IDs still run from `side-1` in row order.
 
 ## Automatic deskew for tilted print
 

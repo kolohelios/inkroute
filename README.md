@@ -49,7 +49,8 @@ both source and corrected coordinates. Add
 [`--paragraphs`](consumer/DRAFT.md#paragraph-candidates) to group lines.
 For label/value suggestions, use [`--field-pairs`](consumer/DRAFT.md#field-pair-candidates)
 for stacked lines or [`--side-fields`](consumer/DRAFT.md#side-by-side-field-candidates)
-for aligned columns. None of these options changes OCR. The print baseline
+for aligned columns. Add [`--allow-missing-value`](consumer/DRAFT.md#one-unpaired-label)
+to the latter to allow one unpaired interior label. None of these options changes OCR. The print baseline
 does not classify handwriting.
 The default planner package is unchanged. Run `bash evaluation/pages.sh` for
 the [five-page development benchmark](evaluation/PAGES.md), or add `--vision`

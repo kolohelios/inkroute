@@ -25,6 +25,8 @@ pub struct DraftOptions {
     pub field_pairs: bool,
     /// Propose aligned label/value links across a detected column gutter.
     pub side_fields: bool,
+    /// Permit one unpaired interior label in a side-fields v2 report.
+    pub allow_missing_value: bool,
     pub deskew: bool,
     pub recognizer: PathBuf,
     pub vision: Option<PathBuf>,
@@ -36,6 +38,7 @@ impl DraftOptions {
     pub fn valid(&self) -> bool {
         let executable = |p: &Path| normal(p) && p != Path::new("/");
         if self.page == 0
+            || (self.allow_missing_value && !self.side_fields)
             || !executable(&self.recognizer)
             || self.vision.as_deref().is_some_and(|v| !executable(v))
             || (self.deskew && self.mode != Mode::Print)

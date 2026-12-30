@@ -9,10 +9,15 @@ case ${1:-} in
   --field-pairs) suite=field_pairs; shift ;;
   --side-fields) suite=side_fields; shift ;;
 esac
+recovery=false
+if [[ $suite == side_fields && ${1:-} == --allow-missing-value ]]; then
+  recovery=true
+  shift
+fi
 case "$#:${1:-}" in
   0:) native=false ;;
   1:--vision) native=true ;;
-  *) echo 'usage: bash evaluation/pages.sh [--pen|--skew|--paragraphs|--field-pairs|--side-fields] [--vision]' >&2; exit 2 ;;
+  *) echo 'usage: bash evaluation/pages.sh [--pen|--skew|--paragraphs|--field-pairs|--side-fields [--allow-missing-value]] [--vision]' >&2; exit 2 ;;
 esac
 if "$native" && [[ $(uname -s) != Darwin ]]; then
   echo 'Vision benchmark requires macOS and the native SDK' >&2
@@ -30,6 +35,9 @@ case $suite in
   field_pairs) module=evaluation.field_pairs ;;
   side_fields) module=evaluation.side_fields ;;
 esac
+if "$recovery"; then
+  set -- "$@" --allow-missing-value
+fi
 if "$native"; then
   xcrun swiftc -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
   set -- "$@" --vision "$out/vision"
