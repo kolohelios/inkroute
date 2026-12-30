@@ -7,11 +7,12 @@ case ${1:-} in
   --skew) suite=skew; shift ;;
   --paragraphs) suite=paragraphs; shift ;;
   --field-pairs) suite=field_pairs; shift ;;
+  --side-fields) suite=side_fields; shift ;;
 esac
 case "$#:${1:-}" in
   0:) native=false ;;
   1:--vision) native=true ;;
-  *) echo 'usage: bash evaluation/pages.sh [--pen|--skew|--paragraphs|--field-pairs] [--vision]' >&2; exit 2 ;;
+  *) echo 'usage: bash evaluation/pages.sh [--pen|--skew|--paragraphs|--field-pairs|--side-fields] [--vision]' >&2; exit 2 ;;
 esac
 if "$native" && [[ $(uname -s) != Darwin ]]; then
   echo 'Vision benchmark requires macOS and the native SDK' >&2
@@ -27,6 +28,7 @@ case $suite in
   skew) module=evaluation.skew ;;
   paragraphs) module=evaluation.paragraphs ;;
   field_pairs) module=evaluation.field_pairs ;;
+  side_fields) module=evaluation.side_fields ;;
 esac
 if "$native"; then
   xcrun swiftc -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"

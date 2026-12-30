@@ -90,9 +90,38 @@ array means no proposals, including when the layout withheld all lines.
 - Geometry alone drives these suggestions, even for manual or comparison
   lines. No additional OCR, selected alternative, field type or normalized
   value is implied. A link says nothing about the accuracy of either reading.
-- Side-by-side, multi-line and isolated fields are not supported. Indented
+- This pass skips side-by-side, multi-line and isolated fields. Indented
   verse can look exactly like a form. Review against the image; see the
   [development examples and false links](../evaluation/PAGES.md#field-pair-development-suite).
+
+## Side-by-side field candidates
+
+Add `--side-fields` when labels may be in a left column and their values in
+a right column. It adds `side_fields_version: 1` and `side_fields` to the v1
+report (inside `draft` for deskew). It can run alongside `--field-pairs` and
+`--paragraphs`. Each is an independent suggestion, not a chosen interpretation.
+
+For example, on a three-row form, the first proposal links the first line of
+each column. The original `lines` array still reads down the left column,
+then down the right. Review text, alternatives and failures on those lines.
+
+```json
+{"id":"side-1","label_line_id":"line-1","value_line_id":"line-4","pixel_bounds":[15,20,255,10],"reason":"aligned_columns"}
+```
+
+The [Rust pass](../tools/inkroute/src/report/side.rs) requires a detected
+full-height gutter, at least three lines on each side and equal counts.
+It checks aligned left margins, compact labels, mostly longer values and
+space between rows. Each pair must overlap vertically by at least half the
+shorter line's height. `pixel_bounds` tightly encloses both boxes and the
+gap in analysis coordinates. For deskew, consult each line's source envelope.
+
+Links cover all emitted lines or none. A missing row on one side can therefore
+hide otherwise valid links. Grids, blocked drafts and pages without an accepted
+gutter return `[]`; a spanning heading can prevent gutter detection. No extra
+crops, OCR, text selection or change in reading order occurs. Two unrelated
+lists may look like a form. Check the [synthetic benchmark](../evaluation/PAGES.md#side-by-side-development-suite)
+for examples and failure cases.
 
 ## Automatic deskew for tilted print
 

@@ -1,6 +1,7 @@
 //! Assemble review-only wire reports from a private preparation and its execution.
 mod fields;
 mod lines;
+mod side;
 
 use crate::authorization::{DraftOptions, Report};
 use crate::deskew::{source_bounds, Deskewed};
@@ -58,6 +59,17 @@ pub(crate) fn assemble(
         };
         inner["field_pairs_version"] = json!(1);
         inner["field_pairs"] = serde_json::to_value(pairs).map_err(|_| Abort::InvalidReport)?;
+    }
+    if options.side_fields {
+        // Blocked layouts may retain detections, but have no line IDs to link.
+        let pairs = match layout.gutter {
+            Some(gutter) if layout.grid.is_none() && draft.reason.is_none() => {
+                side::pairs(&layout.lines, gutter)
+            }
+            _ => Vec::new(),
+        };
+        inner["side_fields_version"] = json!(1);
+        inner["side_fields"] = serde_json::to_value(pairs).map_err(|_| Abort::InvalidReport)?;
     }
     if options.paragraphs {
         let grid_top = layout

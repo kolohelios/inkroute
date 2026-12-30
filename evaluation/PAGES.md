@@ -74,6 +74,38 @@ read both lines exactly after normalization on all five correct links. These
 are two development forms, not held-out evidence of field semantics,
 historical handwriting accuracy or reduced review time.
 
+## Side-by-side development suite
+
+```sh
+bash evaluation/pages.sh --side-fields
+bash evaluation/pages.sh --side-fields --vision  # macOS
+```
+
+[`synthetic-side-fields-v1`](side_fields.py) tests the [across-gutter option](../consumer/DRAFT.md#side-by-side-field-candidates)
+on eight complete pages. It uses the [same directed-link scoring](field_pairs.py)
+as the stacked suite. References follow the detector's column order, not row
+order. Only the scorer sees the links. In the four-row form with one value
+removed, the other three links remain in the denominator even if the detector
+withholds the entire set.
+
+The portable and completed Apple Silicon Vision runs each localized 56/56
+lines and proposed ten links:
+
+| Page type | Correct | False | Missed |
+| --- | ---: | ---: | ---: |
+| Two complete forms | 7 | 0 | 0 |
+| Form with a missing value | 0 | 0 | 3 |
+| Aligned prose and short fragments | 0 | 0 | 0 |
+| Ruled census and stacked certificate | 0 | 0 | 0 |
+| Parallel verse with longer lines on the right | 0 | 3 | 0 |
+
+Vision matched both normalized strings on all seven correct links. A separate
+Vision run did not complete within the page budget; these counts describe
+completed runs, not availability. The verse deliberately mimics form geometry.
+The links are review suggestions, not evidence that the left column contains
+labels. This suite does not test
+spanning headings, historical handwriting or time saved in review.
+
 ## Paragraph development suite
 
 ```sh

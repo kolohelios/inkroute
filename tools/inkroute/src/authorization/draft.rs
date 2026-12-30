@@ -23,6 +23,8 @@ pub struct DraftOptions {
     pub paragraphs: bool,
     /// Propose stacked label/value links without changing OCR or line order.
     pub field_pairs: bool,
+    /// Propose aligned label/value links across a detected column gutter.
+    pub side_fields: bool,
     pub deskew: bool,
     pub recognizer: PathBuf,
     pub vision: Option<PathBuf>,

@@ -27,6 +27,7 @@ fn options(mode: Mode) -> DraftOptions {
         mode,
         paragraphs: false,
         field_pairs: false,
+        side_fields: false,
         deskew: false,
         recognizer: missing("recognizer"),
         vision: None,
@@ -156,10 +157,12 @@ fn grid_rows_keep_empty_cells_and_do_not_label_headings_or_footers() {
         DraftOptions {
             paragraphs: true,
             field_pairs: true,
+            side_fields: true,
             ..options(Mode::Print)
         },
     );
     assert_eq!(value["field_pairs"], json!([]));
+    assert_eq!(value["side_fields"], json!([]));
     let cells = json!([null, [1, 1], [1, 2], [2, 2], null]);
     for key in ["lines", "paragraphs"] {
         let entries = value[key].as_array().unwrap();

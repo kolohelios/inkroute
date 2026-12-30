@@ -175,9 +175,42 @@ def _validate_field_pairs(field_pairs, lines, grid=None):
         _check(starts.get(index - 2) == column or starts.get(index + 2) == column)
 
 
+def _validate_side_fields(side_fields, lines, gutter=None, grid=None):
+    """Validate a complete ordered pairing of trusted lines, not detector heuristics."""
+    _check(type(side_fields) is list)
+    if not side_fields:
+        return
+    _check(gutter is not None and grid is None and len(lines) == 2 * len(side_fields))
+    columns = {1: [], 2: []}
+    for line in lines:
+        column = line["column"]
+        _check(column in columns and line["cell"] is None)
+        members = columns[column]
+        if members:
+            _, y, _, h = members[-1]["pixel_bounds"]
+            _check(y + h <= line["pixel_bounds"][1])
+        members.append(line)
+    _check(len(columns[1]) == len(columns[2]) == len(side_fields) >= 3)
+    previous_bottom = 0
+    for number, (pair, label, value) in enumerate(zip(side_fields, columns[1], columns[2]), 1):
+        _check(type(pair) is dict)
+        x, y, w, h = label["pixel_bounds"]
+        a, b, c, d = value["pixel_bounds"]
+        _check(x + w <= gutter[0] < gutter[1] <= a)
+        overlap = min(y + h, b + d) - max(y, b)
+        _check(2 * overlap >= min(h, d))
+        top, bottom = min(y, b), max(y + h, b + d)
+        _check(top >= previous_bottom)
+        previous_bottom = bottom
+        expected = dict(id=f"side-{number}", label_line_id=label["id"], value_line_id=value["id"],
+                        pixel_bounds=[x, top, a + c - x, bottom - top], reason="aligned_columns")
+        _check(json.dumps(pair, sort_keys=True) == json.dumps(expected, sort_keys=True))
+
+
 def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
-              revcity_digest=None, revcity_pin=None, compare_lines=False, paragraphs=False, field_pairs=False):
-    _check(all(type(flag) is bool for flag in (compare_lines, paragraphs, field_pairs)))
+              revcity_digest=None, revcity_pin=None, compare_lines=False, paragraphs=False,
+              field_pairs=False, side_fields=False):
+    _check(all(type(flag) is bool for flag in (compare_lines, paragraphs, field_pairs, side_fields)))
     if compare_lines:
         _check(not classify_script and configured and digest is not None
                and revcity_digest is not None and _valid_pin(revcity_pin))
@@ -195,12 +228,15 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
     if field_pairs:
         header["field_pairs_version"] = 1
         fields.add("field_pairs")
+    if side_fields:
+        header["side_fields_version"] = 1
+        fields.add("side_fields")
     _check(type(report) is dict and report.keys() == header.keys() | fields)
     _check(all(type(report[k]) is type(v) and report[k] == v for k, v in header.items()))
     layout = dict(status=report["layout_status"], lines=report["detected"],
                   uncovered=report["uncovered"], faint=report["faint"],
                   gutter=report["gutter"], grid=report["grid"])
-    status, detected, _, faint, _, columns, _, cells = _validate_layout(
+    status, detected, _, faint, gutter, columns, grid, cells = _validate_layout(
         json.dumps(layout, separators=(",", ":")).encode(), width, height, pixels)
     reason = {"Unsplit": "unsplit", "LimitReached": "layout_limit",
               "UnresolvedColumns": "unresolved_columns", "UnresolvedGrid": "unresolved_grid"}.get(status)
@@ -255,10 +291,13 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
         _validate_paragraphs(report["paragraphs"], lines, report["grid"])
     if field_pairs:
         _validate_field_pairs(report["field_pairs"], lines, report["grid"])
+    if side_fields:
+        _validate_side_fields(report["side_fields"], lines, gutter, grid)
     return report
 
 
-def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False, field_pairs=False):
+def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False, field_pairs=False,
+                     side_fields=False):
     from evaluation.deskew_reference import correct
 
     _check(raw.endswith(b"\n") and raw.count(b"\n") == 1)
@@ -287,7 +326,7 @@ def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False,
     inner = json.dumps(report["draft"], separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     corrected = Image.frombytes("L", (width, rows), raster)
     draft = _validate((inner + "\n").encode(), corrected, raster, configured, digest,
-                      paragraphs=paragraphs, field_pairs=field_pairs)
+                      paragraphs=paragraphs, field_pairs=field_pairs, side_fields=side_fields)
     expected = dict(draft_version=2, baseline="deskew-v1", review_required=True, page=1,
                     width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
                     transform=dict(slope_per_mille=slope, reason=reason),
@@ -300,14 +339,15 @@ def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False,
 def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_script: bool = False,
            revcity: Path | None = None, revcity_pin: str | None = None,
            compare_lines: bool = False, deskew: bool = False, paragraphs: bool = False,
-           field_pairs: bool = False) -> tuple[dict, int]:
+           field_pairs: bool = False, side_fields: bool = False) -> tuple[dict, int]:
     """Return a validated report and subprocess wall time in ms, or raise RuntimeError.
 
     Comparison requires both workers and excludes script routing. RevCity requires a runtime pin.
-    Paragraphs and field pairs are opt-in and, with deskew, appear only in the corrected draft.
+    Paragraphs, field pairs, and side fields are opt-in and appear only in the v1 draft.
     """
     try:
-        _check(all(type(flag) is bool for flag in (classify_script, compare_lines, deskew, paragraphs, field_pairs)))
+        _check(all(type(flag) is bool for flag in
+                   (classify_script, compare_lines, deskew, paragraphs, field_pairs, side_fields)))
         _check(not deskew or not (compare_lines or classify_script))
         if compare_lines:
             _check(not classify_script and vision is not None and isinstance(revcity, Path))
@@ -347,6 +387,9 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
         if field_pairs:
             argv.append("--field-pairs")
             options["field_pairs"] = True
+        if side_fields:
+            argv.append("--side-fields")
+            options["side_fields"] = True
         with TemporaryDirectory(prefix="inkroute-page-") as cwd:
             start = monotonic()
             raw = _capture(argv, png.getvalue(), cwd)

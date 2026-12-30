@@ -55,7 +55,7 @@ def field_pair_pages(*, native):
     yield (*page.finish("indented_verse"), ())
 
 
-def score_field_pairs(reference, expected_links, report, *, native=False):
+def score_field_pairs(reference, expected_links, report, *, native=False, side_fields=False):
     """Score directed links between IoU-localized reference lines, not pair boxes.
 
     Each expected link can earn credit once. Wrong or unattributed links count
@@ -67,7 +67,8 @@ def score_field_pairs(reference, expected_links, report, *, native=False):
     by_id = {line["id"]: line for line in report["lines"]}
     remaining = set(expected_links)
     tp = text_exact = 0
-    for pair in report["field_pairs"]:
+    pairs = report["side_fields" if side_fields else "field_pairs"]
+    for pair in pairs:
         label = by_id[pair["label_line_id"]]
         value = by_id[pair["value_line_id"]]
         link = (by_box.get(tuple(label["pixel_bounds"])), by_box.get(tuple(value["pixel_bounds"])))
@@ -80,7 +81,7 @@ def score_field_pairs(reference, expected_links, report, *, native=False):
             truth = tuple(normalize(reference[i]["text"]) for i in link)
             text_exact += all(actual) and actual == truth
 
-    emitted = len(report["field_pairs"])
+    emitted = len(pairs)
     counts = dict(reference_pairs=tp + len(remaining), emitted_pairs=emitted,
                   pair_tp=tp, pair_fp=emitted - tp, pair_fn=len(remaining))
     if native:
@@ -89,7 +90,14 @@ def score_field_pairs(reference, expected_links, report, *, native=False):
 
 
 def benchmark(binary, vision=None):
-    """Measure only the field-pairs-enabled draft; publish counts, not text."""
+    return run_benchmark(binary, vision, fixtures=field_pair_pages, count=8,
+                         protocol="synthetic-field-pairs-v1")
+
+
+def run_benchmark(binary, vision, *, fixtures, count, protocol, side_fields=False):
+    """Measure one opt-in link type at a time; publish counts, not text."""
+    key_name = "side_fields" if side_fields else "field_pairs"
+    version_key = key_name + "_version"
     native = vision is not None
     launcher = _worker_digest(binary)
     if launcher is None:
@@ -103,42 +111,42 @@ def benchmark(binary, vision=None):
             raise ValueError("changed worker")
 
     def publish(page_counts, pair_counts):
-        return dict(page_counts if native else layout_only(page_counts), field_pairs=dict(pair_counts))
+        return {**(page_counts if native else layout_only(page_counts)), key_name: dict(pair_counts)}
 
     results, page_counts, pair_totals = [], [], Counter()
-    for key, image, reference, links in field_pair_pages(native=native):
+    for key, image, reference, links in fixtures(native=native):
         page_hash = sha256(image.tobytes()).hexdigest()
         check_worker()
-        report, elapsed = invoke(binary, image, vision, field_pairs=True)
+        report, elapsed = invoke(binary, image, vision, **{key_name: True})
         if report.get("page_sha256") != page_hash:
             raise ValueError("mismatched source")
         if (type(report.get("draft_version")) is not int or report["draft_version"] != 1
                 or report.get("baseline") != BASELINE
-                or type(report.get("field_pairs_version")) is not int or report["field_pairs_version"] != 1
-                or type(report.get("field_pairs")) is not list):
-            raise ValueError("invalid field-pairs draft")
+                or type(report.get(version_key)) is not int or report[version_key] != 1
+                or type(report.get(key_name)) is not list):
+            raise ValueError("invalid field link draft")
         if any(attempt["worker_sha256"] != worker
                for line in report["lines"] for attempt in line["attempts"]):
             raise ValueError("changed worker")
 
         counts = score_page(reference, report)
-        pairs = score_field_pairs(reference, links, report, native=native)
+        pairs = score_field_pairs(reference, links, report, native=native, side_fields=side_fields)
         page_counts.append(counts)
         pair_totals.update(pairs)
         results.append(dict(fixture=key, page_sha256=page_hash, elapsed_ms=elapsed,
                             counts=publish(counts, pairs)))
 
-    if len(results) != 8 or len({row["fixture"] for row in results}) != 8:
+    if len(results) != count or len({row["fixture"] for row in results}) != count:
         raise ValueError("incomplete development set")
     check_worker()
     if _worker_digest(binary) != launcher:
         raise ValueError("changed launcher")
-    return dict(protocol="synthetic-field-pairs-v1", split="development",
+    return dict(protocol=protocol, split="development",
                 mode="vision" if native else "portable_layout_only",
                 platform=platform.system(), macos=platform.mac_ver()[0] or None,
                 machine=platform.machine(), pillow=pillow_version,
                 launcher_sha256=launcher, worker_sha256=worker,
-                draft_version=1, field_pairs_version=1, baseline=BASELINE, review_seconds=None,
+                draft_version=1, **{version_key: 1}, baseline=BASELINE, review_seconds=None,
                 elapsed_ms=sum(row["elapsed_ms"] for row in results), pages=results,
                 totals=publish(summarize(page_counts), pair_totals))
 
