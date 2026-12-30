@@ -33,7 +33,7 @@ repository. No research collection, models or cloud credentials are required.
 
 ## Try a synthetic page draft
 
-The experimental [draft package](consumer/DRAFT.md) accepts one upright PNG
+The experimental [native Rust draft CLI](consumer/DRAFT.md) accepts one upright PNG
 on stdin and returns ordered, review-only JSON. It includes layout, planning
 and recognition orchestration. Without a configured worker it returns manual
 lines, not OCR text. For local text on macOS, follow the [Vision example](consumer/DRAFT.md#run-from-the-inkroute-root).

@@ -1,4 +1,4 @@
-"""Launcher entry point for one explicitly authorized synthetic PNG draft."""
+"""Python reference launcher for synthetic tests; not shipped in .#draft."""
 
 from hashlib import sha256
 import json

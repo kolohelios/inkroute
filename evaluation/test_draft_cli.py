@@ -75,8 +75,9 @@ class DraftCLITests(unittest.TestCase):
         audit = self.root / "frames"
         for enabled in (False, True):
             args = self.worker_args if enabled else ()
-            env = (dict.fromkeys(("PYTHONPATH", "NIX_PYTHONPATH", "PATH"), str(self.root / "poison"))
-                   if enabled else {})
+            poison = ("PYTHONPATH", "NIX_PYTHONPATH", "PATH",
+                      "INKROUTE_DRAFT_ROOT", "INKROUTE_DRAFT_PYTHON")
+            env = dict.fromkeys(poison, str(self.root / "poison")) if enabled else {}
             r = self.invoke(*DRAFT, *args, data=self.png, env=env)
             self.assertEqual((r.returncode, r.stderr), (0, b""))
             self.assertTrue(r.stdout.endswith(b"\n"))
@@ -347,6 +348,8 @@ class DraftCLITests(unittest.TestCase):
 
     def test_packaged_verifier_reads_trusted_adjacent_files(self):
         package = Path(self.bin).resolve().parents[1] / "lib/inkroute"
+        self.assertFalse((package / "consumer").exists())
+        verifier = package / "adapters/revcity/runtime_pin.py"
         missing = self.root / "missing-runtime"
         # inspect reads all trusted references before it stats the runtime root.
         # A missing reference must not look like the expected runtime refusal.
@@ -354,10 +357,7 @@ class DraftCLITests(unittest.TestCase):
 import runpy
 import sys
 
-sys.path.insert(0, sys.argv[1])
-from consumer.runtime import _VERIFIER
-
-inspect = runpy.run_path(_VERIFIER)["inspect"]
+inspect = runpy.run_path(sys.argv[1])["inspect"]
 try:
     inspect(sys.argv[2])
 except FileNotFoundError as exc:
@@ -366,7 +366,7 @@ except FileNotFoundError as exc:
 else:
     raise AssertionError("missing runtime was accepted")
 """
-        result = subprocess.run([sys.executable, "-IBS", "-c", check, package, missing],
+        result = subprocess.run([sys.executable, "-IBS", "-c", check, verifier, missing],
                                 capture_output=True, cwd=self.cwd, env={}, timeout=10)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 

@@ -28,7 +28,8 @@ pub struct DraftOptions {
 }
 
 impl DraftOptions {
-    fn valid(&self) -> bool {
+    /// Validate mode and trusted path syntax without inspecting the filesystem.
+    pub fn valid(&self) -> bool {
         let executable = |p: &Path| normal(p) && p != Path::new("/");
         if self.page == 0
             || !executable(&self.recognizer)

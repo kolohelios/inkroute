@@ -71,14 +71,12 @@ For a nearly upright synthetic print page, add `--deskew` to either ordinary
 example above. This is a separate CLI mode, with optional Vision, **not**
 compatible with script routing, comparison or RevCity arguments. No angle,
 boxes or labels are accepted. Authorize the source and analysis of its
-corrected copy before launch. The existing one-shot `DraftPermit` binds the
-actual analysis raster; it does not independently authenticate its source.
+corrected copy before launch. The one-shot Rust `DraftGrant` binds the decoded
+source before analysis; it does not independently authenticate that source.
 The command runs one layout pass and never retries a second OCR orientation.
-The packaged [Rust helper](../tools/inkroute/src/deskew.rs) estimates and
-applies the shear before the grant is created. The launcher monitors that
-process for cancellation under the page deadline. For a corrected page it
-sends only dimensions, slope and detected boxes back to the helper to map
-source coordinates. No worker receives the full page for deskew.
+[Rust deskew](../tools/inkroute/src/deskew.rs) estimates and applies the shear
+and maps detected boxes back to source coordinates in-process. No worker
+receives the full page for deskew.
 
 **Expect a version 2 envelope even when the image is unchanged.**
 
@@ -150,10 +148,9 @@ Italic print can appear cursive and upright handwriting can appear printed.
 
 The [Rust classifier](../tools/inkroute/src/script.rs) measures stroke paths
 at two scales. Rust first classifies unpadded lines during page preparation.
-Before granting OCR the launcher sends a separate batch of the same unpadded
-pixels to the trusted helper, without supplying the proposed labels. A failed
-helper or any mismatch in kind, reason or slant discards the draft; neither
-is treated as an `unknown` reading.
+Before dispatch the Rust grant recomputes each classification from the same
+unpadded pixels. A failed check or any mismatch in kind, reason or slant
+discards the draft rather than producing an `unknown` reading.
 
 ## Compare two independent readings
 
@@ -237,18 +234,25 @@ route when configured.
 `--vision-worker` takes only a normalized absolute path to an executable the
 operator controls and trusts. Protect the binary and path ancestors from
 replacement; never take this path from a document or untrusted configuration.
-The trusted Rust helper sees the PNG for decoding and the grayscale page for
-layout; each selected worker receives padded line crops. This is not
-a sandbox. The launcher does not fetch anything when processing the page.
+The [native Rust CLI](../tools/inkroute/src/draft_cli.rs) handles the PNG,
+layout and report in one process. Each selected worker receives padded line
+crops via the package's private recognizer. Only RevCity verification needs
+host Python; Vision and manual drafts run without starting Python. The package
+fixes the recognizer, verifier and interpreter paths at build time. This is
+not a sandbox. The launcher does not fetch anything when processing the page.
 
 Use dedicated pipes with a single reader and writer. Drain output while
 waiting for exit. Usage and image errors exit 2; processing failures and
 observed cancellation exit 1. The opt-in flag is a caller signal, not proof
-of human consent or a test that the page is synthetic.
+of human consent or a test that the page is synthetic. Unlike the Python
+reference, the native command withholds the entire page if the recognizer
+process itself dies by signal. Ordinary reported worker failures remain visible
+in their original positions.
 
 The 180-second monotonic budget starts after argument validation and covers
 stdin through stdout. `SIGINT`, `SIGTERM`, expiry or a change in the initial
-direct parent requests cooperative cancellation. This is not a hard deadline
+direct parent requests cooperative cancellation. In-process PNG decoding and
+analysis can finish before the next checkpoint. This is not a hard deadline
 for platform I/O or helper cleanup; hard kills can leave descendants or scratch,
 and bytes already written cannot be recalled. A supervisor owns containment,
 reaping, and rechecking consent and source freshness before showing any report.
