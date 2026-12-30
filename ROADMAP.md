@@ -59,9 +59,10 @@ preparation (layout, limits, ordered regions and classification) and paragraph
 grouping. The Rust [page executor](tools/inkroute/src/execution.rs) shares
 the planner. A Rust [one-shot grant](tools/inkroute/src/authorization.rs)
 wraps execution with revocation, launcher checks and RevCity admission.
-These library APIs are not yet wired into `.#draft`. Python still authorizes
-and supervises the work and assembles reports. Port process supervision,
-trusted verifier invocation and report assembly before switching the launcher.
+Its [local supervisor](tools/inkroute/src/authorization/supervision.rs) runs
+the recognizer and trusted installation verifier. These library APIs are not
+yet wired into `.#draft`. Port report assembly, automatic page authorization
+and launcher-level cancellation before switching the packaged command.
 Compare each port on identical synthetic rasters and workers before retiring
 its predecessor; preserve contracts, limits, cancellation and explicit failures.
 

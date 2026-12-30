@@ -125,4 +125,33 @@ that process; do not resume work without confirming cleanup. The host
 must supply an independent, trusted installation verifier, including physical
 path and interpreter checks as in [runtime.py](../../consumer/runtime.py).
 These samples do not authenticate provisioning or exclude replacement between
-checks. This library boundary does not yet supervise processes itself.
+checks.
+
+### Native supervision (`PageGrant::execute_local`)
+
+This Rust library method supplies both callbacks. Pass the trusted absolute
+`inkroute-recognize` path and, for scheduled RevCity, the trusted host Python
+and physical `runtime_pin.py` paths. Never derive these from a document or
+an unverified installation. It invokes the recognizer directly with the host
+PID, disconnect cancellation and the existing 90-second worker budget. The
+host allows 100 seconds for the CLI including transfer and cleanup, and at
+most 65,664 reply bytes. It requires complete input delivery, EOF, success
+and the v1 envelope. Ordinary OCR failures remain per-attempt results.
+
+Each admitted RevCity attempt requires silent success from
+`HOST_PYTHON -IB SCRIPT verify RUNTIME PIN` before and after OCR, including
+ordinary OCR failures. Each invocation has empty stdin and a 30-second
+budget. Neither host path may traverse the runtime, even through an alias.
+The launcher and verifier must be physical paths. These checks do not make
+an operator-supplied interpreter or script trustworthy.
+
+Use a dedicated noninteractive host with exclusive responsibility for
+reaping its children (no competing waiter or automatic `SIGCHLD` reaping).
+Children run in `/` with empty environments, private pipes, discarded stderr
+and separate process groups, not detached terminal sessions. Revocation
+closes the recognizer pipes and allows two seconds for cooperative cleanup.
+A signalled recognizer, forced escalation or unconfirmed group cleanup
+withholds the page; killing the CLI cannot guarantee worker cleanup. These
+are cooperative budgets, not hard deadlines. The caller must monitor its
+own parent, signals and page deadline, revoke as needed, and check again
+before publication. The standalone draft command still uses the Python host.

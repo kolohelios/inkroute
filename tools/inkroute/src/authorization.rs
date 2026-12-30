@@ -1,8 +1,9 @@
 //! Host-local, synthetic-only grant for a prepared page. Not proof of consent.
-//! Trusted callbacks own worker supervision and full installation verification.
+//! Use `PageGrant::execute_local` for supervised recognition and verification.
 
 mod digest;
 mod revoke;
+mod supervision;
 
 use crate::execution::{Abort, Execution, Frame, PreparedPage};
 use crate::plan::Engine;

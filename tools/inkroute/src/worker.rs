@@ -3,6 +3,7 @@ use rustix::fs::{fcntl_getfl, fcntl_setfl, open, Mode, OFlags};
 use rustix::io::Errno;
 use rustix::process::{
     kill_process_group, test_kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions,
+    WaitIdStatus,
 };
 use serde::Deserialize;
 use std::fs::{self, File};
@@ -39,22 +40,55 @@ fn decode(bytes: &[u8]) -> Result<Option<String>, Failure> {
     Ok((!reply.text.is_empty()).then_some(reply.text))
 }
 
-struct Group {
+pub(crate) struct Group {
     child: Child,
     owns_pid: bool,
 }
 
 impl Group {
-    fn new(child: Child) -> Self {
+    pub(crate) fn new(child: Child) -> Self {
         Self {
             child,
             owns_pid: true,
         }
     }
 
-    fn cleanup(&mut self, confirm_group_gone: bool) -> io::Result<()> {
-        if !std::mem::replace(&mut self.owns_pid, false) {
+    #[cfg(feature = "local-recognition")]
+    pub(crate) fn pipes(
+        &mut self,
+    ) -> (
+        Option<std::process::ChildStdin>,
+        Option<std::process::ChildStdout>,
+    ) {
+        (self.child.stdin.take(), self.child.stdout.take())
+    }
+
+    /// Observe exit without releasing the group leader's PID before cleanup.
+    pub(crate) fn poll_exit(&mut self) -> io::Result<Option<WaitIdStatus>> {
+        if !self.owns_pid {
+            return Err(Errno::CHILD.into());
+        }
+        let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        match waitid(WaitId::Pid(Pid::from_child(&self.child)), flags) {
+            Err(Errno::INTR) => Ok(None),
+            Err(Errno::CHILD) => {
+                // We no longer own the PID; Drop must not signal it.
+                self.owns_pid = false;
+                Err(Errno::CHILD.into())
+            }
+            result => result.map_err(Into::into),
+        }
+    }
+
+    pub(crate) fn cleanup(&mut self, confirm_group_gone: bool) -> io::Result<()> {
+        if !self.owns_pid {
             return Ok(());
+        }
+        // Cancellation can skip the normal exit poll. Never signal after an
+        // observed ECHILD. The embedding host must still reserve reaping for us.
+        let observed = self.poll_exit();
+        if !std::mem::replace(&mut self.owns_pid, false) {
+            return observed.map(|_| ());
         }
         // NOWAIT leaves the leader unreaped, reserving its PID until we wait.
         // Signal before reaping, and never signal this PGID again afterward.
@@ -127,11 +161,11 @@ fn cleanup_kills_the_entire_group() {
     assert_eq!(helper.wait().unwrap().signal(), Some(Signal::KILL.as_raw()));
 }
 
-fn nonblocking(fd: impl AsFd) -> rustix::io::Result<()> {
+pub(crate) fn nonblocking(fd: impl AsFd) -> rustix::io::Result<()> {
     fcntl_setfl(&fd, fcntl_getfl(&fd)? | OFlags::NONBLOCK)
 }
 
-fn transient(error: &io::Error) -> bool {
+pub(crate) fn transient(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
@@ -185,7 +219,7 @@ fn scripts_require_an_explicit_absolute_interpreter() {
     assert!(!supported_format(&truncated));
 }
 
-fn preflight(executable: &Path) -> io::Result<bool> {
+pub(crate) fn preflight(executable: &Path) -> io::Result<bool> {
     // This is a format guard, not a trust check: the host must pin the path
     // and file against replacement or modification through spawn.
     if !executable.is_absolute() || !fs::metadata(executable)?.is_file() {
@@ -309,7 +343,6 @@ pub(super) fn run(
         scratch
     };
     let mut group = Group::new(command.spawn().map_err(|_| Failure::Unavailable)?);
-    let pid = Pid::from_child(&group.child);
     let mut input = group.child.stdin.take();
     let mut output = group.child.stdout.take().ok_or(Failure::Failed)?;
     nonblocking(input.as_ref().ok_or(Failure::Failed)?).map_err(|_| Failure::Failed)?;
@@ -339,18 +372,7 @@ pub(super) fn run(
         }
         match output.read(&mut buffer) {
             Ok(0) => {
-                let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-                let status = match waitid(WaitId::Pid(pid), flags) {
-                    Ok(status) => status,
-                    Err(Errno::INTR) => continue,
-                    Err(Errno::CHILD) => {
-                        // We no longer own the PID; Drop must not signal it.
-                        group.owns_pid = false;
-                        return Err(Failure::Failed);
-                    }
-                    Err(_) => return Err(Failure::Failed),
-                };
-                if let Some(status) = status {
+                if let Some(status) = group.poll_exit().map_err(|_| Failure::Failed)? {
                     let result = match status.exit_status() {
                         Some(0) if frame.is_empty() => decode(&reply),
                         Some(3) => Err(Failure::Unavailable),
