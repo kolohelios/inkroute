@@ -6,14 +6,14 @@ import os
 import re
 import select
 import signal
+import struct
 import sys
 from threading import Event, Thread
 from time import monotonic
 
 from consumer.draft import DraftPermit, draft_page
-from consumer.draft_png import decode_png
 from consumer.host import invoke, unique
-from consumer.permit import _absolute
+from consumer.permit import MAX_PIXELS, _absolute
 from consumer.runtime import _absolute_normal
 
 
@@ -103,7 +103,21 @@ def _wait(poller, check):
             return
 
 
-def _read_page(check):
+def _decode_page(layout, data, check, timeout):
+    # Only an explicit decoder refusal is a user input error. A failed helper
+    # or a malformed frame must not be mistaken for an invalid document.
+    frame = invoke([layout, "--decode-png-v1"], data, MAX_PIXELS + 12, timeout=timeout, check=check)
+    if frame == b"invalid_image":
+        raise _InvalidImage
+    if len(frame) < 12 or not frame.startswith(b"PNG1"):
+        raise ValueError("invalid decoder reply")
+    width, height = struct.unpack_from(">II", frame, 4)
+    if not (1 <= width <= 10_000 and 1 <= height <= 10_000 and len(frame) == 12 + width * height):
+        raise ValueError("invalid decoder dimensions")
+    return width, height, frame[12:]
+
+
+def _read_page(layout, check, deadline):
     data = bytearray()
     fd = sys.stdin.fileno()
     poller = _poller(fd, select.POLLIN)
@@ -119,10 +133,7 @@ def _read_page(check):
     if len(data) > _INPUT_LIMIT:
         raise _InvalidImage
     check()
-    try:
-        return decode_png(bytes(data))
-    except ValueError:
-        raise _InvalidImage from None
+    return _decode_page(layout, data, check, deadline - monotonic())
 
 
 def _write_report(report, check):
@@ -196,7 +207,7 @@ def main(argv, *, planner, layout, recognizer) -> int:
         monitor = Thread(target=watch)
         monitor.start()
         watcher = monitor
-        width, height, pixels = _read_page(check)
+        width, height, pixels = _read_page(layout, check, deadline)
         check()
         inputs = dict(page=page, width=width, height=height, pixels=pixels,
                       planner=planner, layout=layout, recognizer=recognizer, vision=vision,

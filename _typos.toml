@@ -1,0 +1,3 @@
+[default.extend-words]
+# PNG filter type 4 is named after Alan Paeth.
+paeth = "paeth"
