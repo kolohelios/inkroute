@@ -225,7 +225,7 @@ class PageTests(unittest.TestCase):
                 pages.main(argv)
             self.assertEqual(json.loads(output.getvalue()), {"mode": "script_routing"})
             run.assert_called_once_with(Path(argv[0]), Path(argv[2]), classify_script=True, compare_lines=False,
-                                        revcity=Path(argv[5]), revcity_pin=argv[7])
+                                        pen=False, revcity=Path(argv[5]), revcity_pin=argv[7])
         for invalid in (argv[:-2], argv[:3] + argv[4:], argv[:1] + argv[3:], argv + ["/synthetic/document"]):
             with (self.subTest(invalid=invalid), redirect_stdout(StringIO()) as output,
                   redirect_stderr(StringIO()) as diagnostic, self.assertRaises(SystemExit)):

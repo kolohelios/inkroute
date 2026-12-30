@@ -38,8 +38,8 @@ def _score_routing(reference, report):
 
 
 def benchmark(binary, vision=None, *, classify_script=False, compare_lines=False,
-              revcity=None, revcity_pin=None):
-    """Score the five fixtures. Never select text from the paired attempts."""
+              revcity=None, revcity_pin=None, pen=False):
+    """Score one development suite. Never select text from the paired attempts."""
     if (type(classify_script) is not bool or type(compare_lines) is not bool
             or (classify_script and compare_lines)):
         raise ValueError("invalid benchmark mode")
@@ -80,7 +80,12 @@ def benchmark(binary, vision=None, *, classify_script=False, compare_lines=False
     # Every fixture gets a separate process and exactly the same arguments.
     # Only the image enters invoke; reference order and fields stay here.
     results, script_counts = [], []
-    for key, image, reference in pages(native=vision is not None):
+    if pen:
+        from evaluation.pen_fixtures import pen_pages
+        fixtures, expected = pen_pages(), 4
+    else:
+        fixtures, expected = pages(native=vision is not None), 5
+    for key, image, reference in fixtures:
         report, elapsed = invoke(binary, image, vision, **options)
         if compare_lines:
             # A worker can change between otherwise valid page invocations.
@@ -93,7 +98,7 @@ def benchmark(binary, vision=None, *, classify_script=False, compare_lines=False
                             elapsed_ms=elapsed, counts=counts))
         if classify_script:
             script_counts.append(_score_routing(reference, report))
-    if len(results) != 5 or len({r["fixture"] for r in results}) != 5:
+    if len(results) != expected or len({r["fixture"] for r in results}) != expected:
         raise ValueError("incomplete development set")
     totals = aggregate(r["counts"] for r in results)
     if classify_script:
@@ -118,7 +123,7 @@ def benchmark(binary, vision=None, *, classify_script=False, compare_lines=False
         for result in results:
             result["counts"] = layout_only(result["counts"])
         totals = layout_only(totals)
-    return dict(protocol="synthetic-pages-v2", split="development",
+    return dict(protocol="synthetic-pen-v1" if pen else "synthetic-pages-v2", split="development",
                 mode=mode,
                 platform=platform.system(), macos=platform.mac_ver()[0] or None,
                 machine=platform.machine(), pillow=pillow_version,
@@ -140,6 +145,8 @@ def main(argv=None):
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--vision", type=Path)
+    parser.add_argument("--pen", action="store_true",
+                        help="use the separate synthetic pen-stroke suite instead of the five font pages")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--classify-script", action="store_true",
                        help="score script routing on native fixtures (requires --vision)")
@@ -152,7 +159,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         result = benchmark(args.binary, args.vision, classify_script=args.classify_script,
-                           compare_lines=args.compare_lines,
+                           compare_lines=args.compare_lines, pen=args.pen,
                            revcity=args.revcity_worker, revcity_pin=args.revcity_pin)
     except (ValueError, OSError, RuntimeError):
         parser.exit(1, "page benchmark failed\n")
