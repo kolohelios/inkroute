@@ -60,9 +60,11 @@ grouping. The Rust [page executor](tools/inkroute/src/execution.rs) shares
 the planner. A Rust [one-shot grant](tools/inkroute/src/authorization.rs)
 wraps execution with revocation, launcher checks and RevCity admission.
 Its [local supervisor](tools/inkroute/src/authorization/supervision.rs) runs
-the recognizer and trusted installation verifier. These library APIs are not
-yet wired into `.#draft`. Port report assembly, automatic page authorization
-and launcher-level cancellation before switching the packaged command.
+the recognizer and trusted installation verifier. The Rust
+[automatic draft grant](tools/inkroute/src/authorization/draft.rs) binds the
+source before analysis and returns a complete review-only JSON report.
+`.#draft` still uses the Python host. Port the CLI input, cancellation and
+publication lifecycle before switching the packaged command.
 Compare each port on identical synthetic rasters and workers before retiring
 its predecessor; preserve contracts, limits, cancellation and explicit failures.
 

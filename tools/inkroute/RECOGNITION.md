@@ -155,3 +155,30 @@ withholds the page; killing the CLI cannot guarantee worker cleanup. These
 are cooperative budgets, not hard deadlines. The caller must monitor its
 own parent, signals and page deadline, revoke as needed, and check again
 before publication. The standalone draft command still uses the Python host.
+
+### Automatic source-to-report grant (`local-recognition`)
+
+Use `DraftGrant::new(&page, options)` only for a synthetic page already
+approved for local processing. `page` is the complete upright grayscale
+`Crop`, not an operator-selected line. `DraftOptions` owns the page number,
+mode, deskew and paragraph flags, trusted recognizer and optional workers.
+`RevCity` bundles a launcher, pin, host interpreter and verifier. Missing
+engines do not trigger discovery. Comparison requires both engines; deskew
+is print-only. No caller-supplied proposals, routing labels or answers are
+accepted.
+
+Keep the `revoker()` handle. `execute_local(self)` consumes the grant, derives
+layout and routes internally, checks the pixel round trip and rechecks script
+labels, then shares the source revocation state with the derived `PageGrant`.
+Revocation is cooperative: in-memory analysis can finish before a checkpoint.
+The caller still owns deadlines, parent monitoring and publication checks.
+This is a host signal, not evidence of consent or source identity.
+
+Success is one compact UTF-8 JSON report with a trailing LF (16 MiB maximum),
+following the [draft contract](../../consumer/DRAFT.md). A blocked layout is
+still reviewable and runs no workers. Manual lines omit crop provenance;
+comparisons retain both attempts without selecting text. Optional paragraphs
+belong to the analysis report. Deskew wraps it with source geometry and hash,
+even at zero slope. An abort returns no report. Unlike the Python reference,
+a recognizer killed by a signal withholds the page rather than continuing
+with a failed attempt. This library API does not change the packaged CLI.

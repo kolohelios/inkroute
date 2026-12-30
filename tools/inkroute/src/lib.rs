@@ -12,6 +12,8 @@ pub mod paragraphs;
 pub mod plan;
 #[cfg(feature = "draft-png")]
 pub mod png;
+#[cfg(feature = "local-recognition")]
+mod report;
 pub mod script;
 mod worker;
 

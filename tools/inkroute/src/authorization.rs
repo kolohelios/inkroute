@@ -2,8 +2,11 @@
 //! Use `PageGrant::execute_local` for supervised recognition and verification.
 
 mod digest;
+mod draft;
 mod revoke;
 mod supervision;
+
+pub use draft::{DraftGrant, DraftOptions, RevCity};
 
 use crate::execution::{Abort, Execution, Frame, PreparedPage};
 use crate::plan::Engine;
@@ -99,6 +102,15 @@ impl<'a> PageGrant<'a> {
         workers: BTreeMap<Engine, PathBuf>,
         revcity_pin: Option<String>,
     ) -> Result<Self, Abort> {
+        Self::with_state(prepared, workers, revcity_pin, Revocation::new())
+    }
+
+    fn with_state(
+        prepared: PreparedPage<'a>,
+        workers: BTreeMap<Engine, PathBuf>,
+        revcity_pin: Option<String>,
+        state: Revocation,
+    ) -> Result<Self, Abort> {
         let plan = prepared.plan();
         if !workers.keys().eq(plan.available.iter()) || workers.values().any(|p| !normal(p)) {
             return Err(Abort::InvalidPlan);
@@ -118,7 +130,7 @@ impl<'a> PageGrant<'a> {
             prepared,
             workers,
             pin,
-            state: Revocation::new(),
+            state,
         })
     }
 

@@ -14,6 +14,7 @@ pub enum Abort {
     InvalidPlan,
     InvalidCrop,
     AttemptLimit,
+    InvalidReport,
     /// The host can no longer vouch for the grant, input or installation.
     Stale,
 }
