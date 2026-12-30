@@ -30,6 +30,21 @@ See the [wire contract](tools/inkroute/SPEC.md) and the
 [CLI example](tools/inkroute/README.md). Only synthetic inputs belong in this
 repository. No research collection, models or cloud credentials are required.
 
+## Try a synthetic page draft
+
+The experimental [draft package](consumer/DRAFT.md) accepts one upright PNG
+on stdin and returns ordered, review-only JSON. It includes layout, planning
+and recognition orchestration. Without a configured worker it returns manual
+lines, not OCR text. For local text on macOS, follow the [Vision example](consumer/DRAFT.md#run-from-the-inkroute-root).
+
+```sh
+nix build --no-update-lock-file --out-link result-draft .#draft
+./result-draft/bin/inkroute draft --allow-synthetic-draft --page 1 < evaluation/register.png
+```
+
+Use synthetic fixtures only. This print baseline does not classify handwriting.
+The default planner package is unchanged.
+
 ## Opt-in local recognition
 
 Run `nix build --out-link result-recognition .#recognition` to get the separate

@@ -1,0 +1,191 @@
+"""Launcher entry point for one explicitly authorized synthetic PNG draft."""
+
+import json
+import os
+import select
+import signal
+import sys
+from threading import Event, Thread
+from time import monotonic
+
+from consumer.draft import DraftPermit, draft_page
+from consumer.draft_png import decode_png
+from consumer.permit import _absolute
+from consumer.runtime import _absolute_normal
+
+
+_ALLOW = "--allow-synthetic-draft"
+_USAGE = (f"usage: inkroute draft {_ALLOW} --page N "
+          "[--vision-worker /absolute/operator/trusted/executable]")
+_INPUT_LIMIT = 8 * 1024 * 1024
+_REPORT_LIMIT = 16 * 1024 * 1024
+_PAGE_SECONDS = 180
+_POLL_MS = 50
+
+
+class _InvalidImage(Exception):
+    pass
+
+
+def _parse(argv):
+    values = {}
+    args = iter(argv)
+    for arg in args:
+        if arg in values or arg not in (_ALLOW, "--page", "--vision-worker"):
+            raise ValueError
+        values[arg] = True if arg == _ALLOW else next(args, "")
+    page = values.get("--page", "")
+    if _ALLOW not in values or not page.isascii() or not page.isdecimal():
+        raise ValueError
+    page = page.lstrip("0")
+    if not 1 <= len(page) <= 10 or (number := int(page)) > 0xFFFF_FFFF:
+        raise ValueError
+    vision = values.get("--vision-worker")
+    if vision is not None and (not _absolute_normal(_absolute(vision)) or vision == "/"):
+        raise ValueError
+    return number, vision
+
+
+def _error(reason, status):
+    print(f"inkroute draft: {reason}", file=sys.stderr)
+    return status
+
+
+def _poller(fd, events):
+    # Do not change O_NONBLOCK on an inherited open file description.
+    poller = select.poll()  # Also supports regular-file stdin/stdout.
+    poller.register(fd, events)
+    return poller
+
+
+def _wait(poller, check):
+    while True:
+        check()
+        if poller.poll(_POLL_MS):
+            check()
+            return
+
+
+def _read_page(check):
+    data = bytearray()
+    fd = sys.stdin.fileno()
+    poller = _poller(fd, select.POLLIN)
+    while len(data) <= _INPUT_LIMIT:
+        _wait(poller, check)
+        try:
+            chunk = os.read(fd, min(65536, _INPUT_LIMIT + 1 - len(data)))
+        except BlockingIOError:
+            continue
+        if not chunk:
+            break
+        data.extend(chunk)
+    if len(data) > _INPUT_LIMIT:
+        raise _InvalidImage
+    check()
+    try:
+        return decode_png(bytes(data))
+    except ValueError:
+        raise _InvalidImage from None
+
+
+def _write_report(report, check):
+    payload = (json.dumps(dict(report, draft_version=1), ensure_ascii=False,
+                          separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+    if len(payload) > _REPORT_LIMIT:
+        raise ValueError
+    remaining = memoryview(payload)
+    fd = sys.stdout.fileno()
+    poller = _poller(fd, select.POLLOUT)
+    while remaining:
+        _wait(poller, check)
+        try:
+            # A dedicated writable pipe can accept PIPE_BUF without blocking.
+            written = os.write(fd, remaining[:select.PIPE_BUF])
+        except BlockingIOError:
+            continue
+        if not written:
+            raise OSError
+        remaining = remaining[written:]
+
+
+def main(argv, *, planner, layout, recognizer) -> int:
+    """Run on the launcher main thread; only the initial direct parent is watched.
+
+    The 180s monotonic budget starts after argument validation and covers input
+    through report output. Cancellation is cooperative, not a hard deadline on
+    platform I/O or helper cleanup. Bytes already written cannot be recalled;
+    clients must require both exit 0 and a complete LF-terminated report.
+    """
+    parent = os.getppid()
+    argv = tuple(argv)
+    if argv == ("--help",):
+        print(_USAGE)
+        return 0
+    try:
+        page, vision = _parse(argv)
+    except ValueError:
+        return _error("usage", 2)
+
+    deadline = monotonic() + _PAGE_SECONDS
+    cancelled = False
+    done = Event()
+    permit = watcher = None
+    handlers = {}
+
+    def request_cancel(*_):
+        nonlocal cancelled
+        cancelled = True  # No locks or permit operations in a signal handler.
+
+    def cancellation_pending():
+        if not cancelled and (os.getppid() != parent or monotonic() >= deadline):
+            request_cancel()
+        return cancelled
+
+    def check():
+        if cancellation_pending():
+            raise InterruptedError
+
+    def watch():
+        while not done.wait(_POLL_MS / 1000):
+            if cancellation_pending():
+                if permit is not None:
+                    permit.revoke()
+                return
+
+    error = "failed"
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            handlers[sig] = signal.signal(sig, request_cancel)
+        monitor = Thread(target=watch)
+        monitor.start()
+        watcher = monitor
+        width, height, pixels = _read_page(check)
+        check()
+        inputs = dict(page=page, width=width, height=height, pixels=pixels,
+                      planner=planner, layout=layout, recognizer=recognizer, vision=vision)
+        permit = DraftPermit(**inputs)
+        check()
+        report = draft_page(**inputs, enabled=True, permit=permit)
+        check()
+        if report is not None:
+            _write_report(report, check)
+            error = None
+    except _InvalidImage:
+        error = "invalid_image"
+    except Exception:
+        pass  # Keep infrastructure errors and their arguments off stderr.
+    finally:
+        done.set()
+        if watcher is not None:
+            watcher.join()
+        try:
+            if cancellation_pending():
+                if permit is not None:
+                    permit.revoke()
+                error = "cancelled"
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
+    if error is None:
+        return 0
+    return _error(error, 2 if error == "invalid_image" else 1)

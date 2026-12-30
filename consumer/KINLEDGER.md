@@ -14,11 +14,11 @@ uncovered areas; keep corrections in memory and provide **Discard**, not Save.
 Time the complete review, including OCR and finding omissions, against a
 comparable manual task. A successful render alone does not show time savings.
 
-Use the [page draft operation](README.md#experimental-page-draft) from one
-reviewed post-#36 revision, including its matching layout helper. The older
-pins below do not implement that operation. The helper is a development build,
-not part of the released planner. Inkroute runs segmentation and OCR; the app
-only grants scope, invalidates stale work and renders the result. Test with a
+Pin a reviewed revision that exports the [draft package](DRAFT.md). Run its
+absolute `bin/inkroute draft` once per grant, not Nix or individual helpers.
+The older pins below do not supply this operation. Inkroute runs segmentation
+and OCR. The app grants scope, sends SIGTERM on invalidation, discards stale
+results even after exit 0 and renders only a complete, validated report. Test with a
 fake worker first. For a real text demo, separately opt in to local Vision on
 macOS with the bundled fixture only. No document picker, collection access,
 cloud service, analytics or persistent output. A grant must cover the synthetic

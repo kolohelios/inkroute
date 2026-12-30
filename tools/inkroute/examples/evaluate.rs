@@ -1,4 +1,4 @@
-//! Test driver for evaluation/run.py. Not installed with the CLI.
+//! Evaluation driver and private layout helper for the opt-in draft package.
 use inkroute::layout::Layout;
 use inkroute::Crop;
 use serde_json::json;

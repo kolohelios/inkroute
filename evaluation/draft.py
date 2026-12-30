@@ -2,7 +2,11 @@
 
 import argparse
 from hashlib import sha256
+from io import BytesIO
+import json
+import os
 from pathlib import Path
+import subprocess
 import struct
 import sys
 from tempfile import TemporaryDirectory
@@ -273,6 +277,19 @@ def run(planner, layout, recognizer, vision=None):
                                                        worker_sha=vision_sha)
                 score = score_vision(reference, native, native_matches, baseline_matches)
                 message += f"; Vision: {score}"
+                # Exercise the packaged path on the two-column page, without
+                # exposing reference regions or Python imports to the command.
+                if gutter and (binary := os.environ.get("INKROUTE_DRAFT_BIN")):
+                    image = BytesIO()
+                    page.save(image, "PNG")
+                    result = subprocess.run(
+                        [binary, "draft", "--allow-synthetic-draft", "--page", "1",
+                         "--vision-worker", vision], input=image.getvalue(), cwd=tmp, env={},
+                        capture_output=True, timeout=200, check=True)
+                    packaged = json.loads(result.stdout)
+                    require(packaged["draft_version"] == 1 and not result.stderr, "draft CLI contract")
+                    rows, matched = check_report(packaged, page, reference, gutter, worker_sha=vision_sha)
+                    message += f"; packaged Vision: {score_vision(reference, rows, matched, None)}"
             require(audit.read_text(encoding="ascii").splitlines() == observed,
                     "unexpected fallback to fake worker")
             print(message, file=sys.stderr)
