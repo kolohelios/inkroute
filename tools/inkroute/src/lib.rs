@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+#[cfg(feature = "local-recognition")]
+pub mod authorization;
 pub mod deskew;
 pub mod draft;
 pub mod execution;
