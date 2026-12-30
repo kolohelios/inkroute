@@ -56,6 +56,32 @@ whitespace. Invalid or missing text scores as empty. `score_limit` means
 edit counts are null, not zero. These are development examples, not evidence
 of historical accuracy or a supported Kinledger interface.
 
+## Offline cloud comparison rehearsal
+
+On the native-font Mac, without a key or model:
+
+```sh
+nix develop --offline --no-update-lock-file .#document --command python3 -B -m evaluation.cloud_plan
+```
+
+This builds **no network connection**. It checks the four native PNGs and both
+prompt hashes, constructs 24 proposed JSON requests in memory, and prints
+only request hashes, sizes, routing metadata and a token-cost scenario.
+Different fonts or rasterization may deliberately fail the byte pins. CI tests
+the planning logic with synthetic stand-ins, never cloud access. No private
+files, arbitrary inputs, strips, retries or provider fallback. The proposed
+JSON-object response format is not the local grammar; endpoint support,
+image accounting and reasoning controls remain unverified.
+
+The rates in [cloud_plan.py](cloud_plan.py) are a snapshot of OpenRouter
+provider quotes before discounts, not live prices. The 4,096 input tokens
+per call are **an assumption**, not a cap. The estimate is neither a budget
+reservation nor permission to spend. There is no paid execution path.
+[Issue #19](https://github.com/kolohelios/inkroute/issues/19) still requires
+explicit approval of these whole pages, a protected main-only manual run,
+verified non-resetting provider limit, enforceable bounds, cumulative
+reservations including pending charges and billing reconciliation.
+
 ## Operator-provisioned local runtime
 
 Use a trusted directory outside the checkout, with no untrusted writers.
