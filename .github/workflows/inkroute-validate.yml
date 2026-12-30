@@ -51,7 +51,7 @@ jobs:
         if: runner.os == 'macOS'
         run: nix develop --no-update-lock-file .#revcity --command python3.11 -IB adapters/revcity/test_confinement.py
       - name: Test the opt-in reviewed-page consumer
-        run: nix develop --no-update-lock-file .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime consumer.test_permit
+        run: nix develop --no-update-lock-file .#revcity --command python3.11 -B -m unittest consumer.test_document consumer.test_runtime consumer.test_permit consumer.test_draft
       - name: Verify held-out splits and evaluation metrics
         run: python3 -B evaluation/test_metrics.py
       - name: Exercise Apple Vision with synthetic crops

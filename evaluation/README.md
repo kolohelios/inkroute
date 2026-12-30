@@ -12,6 +12,28 @@ there is no input-document option. The `document` Nix shell
 provides Pillow to decode the fixture and independently verify crop hashes.
 Pillow is not part of the CLI package.
 
+## Unassisted synthetic print
+
+The script first runs [two page drafts](draft.py) using rearranged print from
+this fixture, including one page with non-round dimensions and a faint note in
+the middle. Only pixels, dimensions, page number, trusted paths and a synthetic
+grant enter [`draft_page`](../consumer/README.md#experimental-page-draft).
+The fixture builder keeps the reference boxes and text for scoring. There is
+no manual recovery in this pass.
+
+Both platforms check exact detected crops, padding, order, verbatim replies,
+provenance and attempt counts with a fake worker. Its tokens test transport,
+not accuracy. With no worker configured, every detected line stays manual.
+On macOS, Vision also reads the detected lines. Score normalized edits per
+reference line and sum across the **whole** page, including the omitted
+`Filed 1863` as 10 character and two word deletions. Incorrect geometry,
+extra or reordered detections fail the fixture check before scoring. Uncovered
+rectangles include background; the detector does not know a note is missing.
+These are regression fixtures, not independent held-out pages. Diagnostics go
+to stderr, leaving the assisted register JSON output unchanged.
+
+## Assisted register
+
 1. The packaged planner must request segmentation for the whole mixed page.
 2. The Rust layout API must locate the title, date and script name in order.
    The faint filing note is deliberately below the detector's ink threshold.

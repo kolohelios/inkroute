@@ -70,7 +70,8 @@ prior candidates for comparison in the caller, not an Inkroute database.
    reach a reviewed transcription with manual work. A correct route or a good
    reading on a reference crop cannot compensate for a missing paragraph.
 
-Today the [register example](evaluation/document.py) detects real line boxes,
+The first [synthetic print baseline](consumer/README.md#experimental-page-draft)
+now runs without annotations. The [mixed register example](evaluation/document.py) detects real line boxes,
 but a simulated reviewer supplies labels and adds a missed faint annotation.
 It remains an assisted regression test. Start with synthetic pages only;
 real-page evaluation requires separate data approval. Deployment safety

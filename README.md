@@ -20,8 +20,10 @@ The experimental Rust library also [proposes lines and ruled table cells](tools/
 for manual review. It reports uncovered areas and never sends proposals to OCR.
 
 Run `bash evaluation/document.sh` for the [synthetic register test](evaluation/README.md).
-It starts with a full page, detects regions and runs printed OCR on macOS.
-A simulated reviewer still labels lines and adds a missed annotation. The separate held-out harness
+It now starts with [unassisted synthetic print drafts](consumer/README.md#experimental-page-draft):
+Inkroute detects and orders lines, then runs printed OCR on macOS without
+caller labels or boxes. The separate mixed register still uses a simulated
+reviewer to label lines and add a missed annotation. The held-out harness
 compares both workers on identical reference crops.
 
 See the [wire contract](tools/inkroute/SPEC.md) and the
