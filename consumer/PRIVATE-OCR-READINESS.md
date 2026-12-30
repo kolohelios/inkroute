@@ -1,13 +1,35 @@
 # Private OCR readiness: native macOS
 
-**NO-GO for private documents.** At [the reviewed revision](https://github.com/kolohelios/inkroute/commit/3f654d54855236cef8f7425cf4c843a02bc553da),
-Inkroute supports synthetic integration, not a private pilot. The [Kinledger
-handoff](KINLEDGER.md) needs no model or private source. This review covers
-Inkroute, not a Kinledger implementation or an installed machine. Keep
+**Supported private deployment: not approved.** The [reviewed revision](https://github.com/kolohelios/inkroute/commit/3f654d54855236cef8f7425cf4c843a02bc553da)
+provides evidence about Inkroute, not a Kinledger implementation or an installed
+machine. The repo and the [proposed Kinledger demo](KINLEDGER.md) remain synthetic-only.
+This document does not authorize real-data use. Keep
 [#23](https://github.com/kolohelios/inkroute/issues/23) open.
 
-## Evidence and outstanding gates
+## Personal local experiment (not deployment approval)
 
+A person may separately decide whether the remaining risk is acceptable for a
+one-page experiment on their own trusted machine. That decision does not
+require an independent installation audit, a hard memory ceiling or proof of
+recovery from every crash.
+
+**Essentials:** Only run on an explicit request for a page you have permission
+to process. Check the exact setup with a synthetic page first: no unexpected
+network calls or uploads, no unintended logging or saving of images or text,
+and no automatic acceptance. The evaluation scripts print diagnostics and may
+emit candidate text; they are not private-document tools.
+
+**Useful safeguards:** Keep timeouts and cancellation, check scratch cleanup,
+and discard late replies after cancellation or a source change. Stop if work
+appears to be continuing unexpectedly.
+
+**Is it useful?** Time manual transcription and draft correction on different
+passages of similar difficulty, to the same review standard. Count wait time and check for missed text and errors,
+especially in names and dates. If OCR is not faster at the same quality, stay manual.
+
+## Evidence and gates for supported private deployment
+
+These are deployment approval requirements, not a personal experiment checklist.
 Each row needs evidence on the proposed deployment, not just passing CI.
 
 | Owner / gate | Observed control and limit | Required before approval |
@@ -25,7 +47,9 @@ Each row needs evidence on the proposed deployment, not just passing CI.
   one empty directory in 12 trials, with the staged checkpoint gone and lock
   free. A simulated inconclusive parent lookup at cleanup reproduced the
   omission. That does not establish the precise cause of the intermittent run.
-  Recheck the guard and its installation pin after any fix.
+  The [#31 fix](https://github.com/kolohelios/inkroute/pull/31) addresses a
+  cleanup case, not complete recovery after supervisor loss. Recheck the guard
+  and its installation pin on the proposed deployment.
 - A mocked worker boundary accepted a full-page `print` box: all 48 pixels of
   an 8×6 fixture plus white padding. A distinct byte copy also matched the
   permit. Neither geometry validation nor pixel equality proves user intent.
@@ -35,13 +59,14 @@ Each row needs evidence on the proposed deployment, not just passing CI.
   on reference crops, a missed faint date and no human review timings cannot
   establish historical accuracy, safe automatic routing or reviewer savings.
 
-## Decision to record
+## Deployment decision to record
 
-Before changing the default, require a separate deployment decision in #23
+Before supporting private deployment, require a separate decision in #23
 identifying the reviewed builds, enabled engines, test results, residual risks,
 owner and rollback trigger. Keep machine-specific secrets and source identifiers
-out of public evidence. Any unresolved gate means manual review only for private
-material. A qualification decision is not per-document consent.
+out of public evidence. Any unresolved gate means manual review only in the
+supported workflow for private material. Deployment approval is not per-document
+consent.
 
 A later save feature requires its own review. Confirm the chosen or corrected
 text explicitly and revalidate the source revision and grant in the commit
