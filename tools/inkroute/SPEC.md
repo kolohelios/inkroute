@@ -111,6 +111,23 @@ discards all proposals with `LimitReached`; the [draft host](../../consumer/READ
 separately refuses OCR above 32 lines. A second detection pass is not an OCR
 retry. It does not change the reviewed register or ruled-table detector.
 
+`Crop::segment_print_page()` first looks for a full-height run of whitespace
+(all pixels ≥208) between ink spans. A gutter must be at least 24 pixels and
+one twelfth of page width, with ink spanning at least one sixth of the width
+on each side. No qualifying gutter uses the single-column path. Multiple
+candidates return `UnresolvedColumns`. For one candidate, run `segment_print`
+independently on both sides. Require two primary bands per column and positive
+overlap of the columns' first-to-last primary y extents. Otherwise return
+`UnresolvedColumns` without proposals. The 512-band cap applies across both
+columns; `LimitReached` also discards all proposals.
+
+`PrintPage` returns a merged review, its faint subset, and an optional
+half-open `[left_end, right_start]` gutter in page x coordinates. Read down
+the left column, then down the right. All rectangles, including uncovered
+areas, remain in page coordinates. This is a proposal: aligned word spaces
+can look like a gutter; a spanning title or stray ink can hide one. It cannot
+infer table semantics or right-to-left reading order.
+
 ## Experimental adapter v1 (Rust library only, Linux and macOS)
 
 The planner never invokes this API. See the [experimental recognition CLI

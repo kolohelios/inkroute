@@ -26,11 +26,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             json!({"status": format!("{:?}", review.status), "lines": lines, "uncovered": uncovered})
         }
         (Some(mode), None) if mode == "--draft-print" => {
-            let (review, faint) = crop.segment_print().map_err(|_| "invalid scope")?;
+            let page = crop.segment_print_page().map_err(|_| "invalid scope")?;
+            let review = page.review;
             let lines: Vec<_> = review.lines().iter().map(|line| line.bounds).collect();
             let uncovered: Vec<_> = review.uncovered().collect();
             json!({"status": format!("{:?}", review.status), "lines": lines,
-                   "uncovered": uncovered, "faint": faint})
+                   "uncovered": uncovered, "faint": page.faint, "gutter": page.gutter})
         }
         (Some(worker), None) => {
             // One process per attempt so the runner can measure peak RSS independently.

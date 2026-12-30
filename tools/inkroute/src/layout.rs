@@ -24,6 +24,7 @@ pub enum Invalid {
 pub enum Status {
     Scanned,
     UnresolvedGrid,
+    UnresolvedColumns,
     Unsplit,
     LimitReached,
 }
@@ -43,6 +44,32 @@ pub struct Review {
     scope: Rect,
     manual: Vec<Rect>,
     lines: Vec<Line>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PrintPage {
+    pub review: Review,
+    /// Additional faint proposals, also included in `review.lines()`.
+    pub faint: Vec<Rect>,
+    /// Half-open horizontal interval of an accepted gutter, in page pixels.
+    pub gutter: Option<[u32; 2]>,
+}
+
+impl PrintPage {
+    fn rejected(scope: Rect, status: Status) -> Self {
+        Self {
+            review: Review {
+                status,
+                cells: Vec::new(),
+                suppressed: 0,
+                scope,
+                manual: Vec::new(),
+                lines: Vec::new(),
+            },
+            faint: Vec::new(),
+            gutter: None,
+        }
+    }
 }
 
 impl Review {
@@ -204,6 +231,107 @@ impl Crop<'_> {
         Ok((review, faint))
     }
 
+    /// Analyze an entire upright print page, allowing a single full-height gutter.
+    /// An accepted split orders proposals top-down on the left, then on the right.
+    pub fn segment_print_page(&self) -> Result<PrintPage, Invalid> {
+        let scope = [0, 0, self.width, self.height];
+        let [left_end, right_start] = match self.print_gutter() {
+            Ok(Some(gutter)) => gutter,
+            Ok(None) => {
+                let (review, faint) = self.segment_print()?;
+                return Ok(PrintPage {
+                    review,
+                    faint,
+                    gutter: None,
+                });
+            }
+            Err(status) => return Ok(PrintPage::rejected(scope, status)),
+        };
+        let (mut left, mut faint) = self.segment_print_column(0..left_end)?;
+        let (mut right, mut right_faint) = self.segment_print_column(right_start..self.width)?;
+        // The per-column reviews already count faint proposals in their lines.
+        if left.status == Status::LimitReached
+            || right.status == Status::LimitReached
+            || left.lines.len() + right.lines.len() > LIMIT
+        {
+            return Ok(PrintPage::rejected(scope, Status::LimitReached));
+        }
+        let extents = primary_extent(&left, &faint).zip(primary_extent(&right, &right_faint));
+        if !extents.is_some_and(|(a, b)| a.start < b.end && b.start < a.end) {
+            return Ok(PrintPage::rejected(scope, Status::UnresolvedColumns));
+        }
+
+        for bounds in right
+            .lines
+            .iter_mut()
+            .map(|line| &mut line.bounds)
+            .chain(&mut right_faint)
+        {
+            bounds[0] += right_start;
+        }
+        left.scope = scope;
+        left.lines.extend(right.lines);
+        faint.extend(right_faint);
+        Ok(PrintPage {
+            review: left,
+            faint,
+            gutter: Some([left_end, right_start]),
+        })
+    }
+
+    fn print_gutter(&self) -> Result<Option<[u32; 2]>, Status> {
+        let min_gap = self.width.div_ceil(12).max(24);
+        let min_side = self.width.div_ceil(6);
+        if self.width < min_gap + 2 * min_side {
+            return Ok(None);
+        }
+        let has_ink = |x: u32| {
+            self.pixels[x as usize..]
+                .iter()
+                .step_by(self.width as usize)
+                .any(|&p| p < FAINT_INK)
+        };
+        // Visit each column at most once, retaining only the current run and
+        // the first qualifying gutter. Exterior paper margins cannot qualify.
+        let mut ink = (0..self.width).filter(|&x| has_ink(x));
+        let (Some(first), Some(last)) = (ink.next(), ink.next_back()) else {
+            return Ok(None);
+        };
+        let mut start = None;
+        let mut gutter = None;
+        for x in first + 1..=last {
+            if x != last && !has_ink(x) {
+                start.get_or_insert(x);
+                continue;
+            }
+            let Some(left_end) = start.take() else {
+                continue;
+            };
+            if x - left_end < min_gap || left_end - first < min_side || last + 1 - x < min_side {
+                continue;
+            }
+            if gutter.replace([left_end, x]).is_some() {
+                return Err(Status::UnresolvedColumns);
+            }
+        }
+        Ok(gutter)
+    }
+
+    fn segment_print_column(&self, cols: Range<u32>) -> Result<(Review, Vec<Rect>), Invalid> {
+        let width = cols.end - cols.start;
+        let mut pixels = Vec::with_capacity((width * self.height) as usize);
+        let cols = cols.start as usize..cols.end as usize;
+        for row in self.pixels.chunks_exact(self.width as usize) {
+            pixels.extend_from_slice(&row[cols.clone()]);
+        }
+        Crop {
+            width,
+            height: self.height,
+            pixels: &pixels,
+        }
+        .segment_print()
+    }
+
     fn faint_gap(&self, gap: Range<u32>, budget: usize, out: &mut Vec<Rect>) -> Result<(), Status> {
         let mut top = gap.start;
         // Split on actual paper rows at the faint threshold. Reject, rather than
@@ -335,6 +463,26 @@ impl Crop<'_> {
         }
         Ok(())
     }
+}
+
+/// Extent of at least two primary bands, excluding the sorted faint subset.
+fn primary_extent(review: &Review, faint: &[Rect]) -> Option<Range<u32>> {
+    let mut faint = faint.iter().peekable();
+    let mut primary = 0;
+    let (mut start, mut end) = (0, 0);
+    for line in &review.lines {
+        if faint.peek().copied() == Some(&line.bounds) {
+            faint.next();
+            continue;
+        }
+        let [_, top, _, height] = line.bounds;
+        if primary == 0 {
+            start = top;
+        }
+        end = top + height;
+        primary += 1;
+    }
+    (primary >= 2).then_some(start..end)
 }
 
 /// Maximal non-rule runs between full-span rules, excluding thick borders.

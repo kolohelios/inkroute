@@ -10,6 +10,7 @@ from consumer.permit import MAX_PIXELS, PADDING, _pixel_bounds
 
 
 _LAYOUT_LIMIT = 128 * 1024
+_INK_THRESHOLD = 208
 _SCALE = 10_000
 
 
@@ -34,20 +35,35 @@ def _exact_cover(rectangles, width, height):
     return True
 
 
-def _validate_layout(data, width, height):
+def _validate_layout(data, width, height, pixels):
     if len(data) > _LAYOUT_LIMIT:
         raise ValueError("oversized layout reply")
     reply = json.loads(data.decode("utf-8"), object_pairs_hook=host.unique)
-    if type(reply) is not dict or reply.keys() != {"status", "lines", "uncovered", "faint"}:
+    if type(reply) is not dict or reply.keys() != {"status", "lines", "uncovered", "faint", "gutter"}:
         raise ValueError("invalid layout fields")
     status, detected, uncovered = reply["status"], reply["lines"], reply["uncovered"]
-    if (type(status) is not str or status not in ("Scanned", "Unsplit", "LimitReached")
+    gutter = reply["gutter"]
+    if (type(status) is not str
+            or status not in ("Scanned", "Unsplit", "LimitReached", "UnresolvedColumns")
             or type(detected) is not list or type(uncovered) is not list):
         raise ValueError("invalid layout status or rectangles")
-    # The mixed-layout detector discards all proposals on an incomplete scan.
-    if ((status != "Scanned" and detected) or len(detected) > 512
-            or len(uncovered) > 3 * len(detected) + 1):
+    # Incomplete or unresolved scans must discard all proposals.
+    if (status != "Scanned" and (detected or gutter is not None)) or len(detected) > 512:
         raise ValueError("inconsistent layout result")
+    if gutter is None:
+        gap_limit = 3 * len(detected) + 1
+    else:
+        if type(gutter) is not list or len(gutter) != 2 or any(type(v) is not int for v in gutter):
+            raise ValueError("invalid gutter")
+        left_end, right_start = gutter
+        margin = (width + 5) // 6
+        if (left_end < margin or width - right_start < margin
+                or right_start - left_end < max(24, (width + 11) // 12)):
+            raise ValueError("invalid gutter geometry")
+        # At most 2N+1 row intervals, with at most three gaps in each.
+        gap_limit = 3 * (2 * len(detected) + 1)
+    if len(uncovered) > gap_limit:
+        raise ValueError("too many uncovered rectangles")
     rectangles = detected + uncovered
     for box in rectangles:
         if type(box) is not list or len(box) != 4 or any(type(v) is not int for v in box):
@@ -55,11 +71,20 @@ def _validate_layout(data, width, height):
         x, y, w, h = box
         if not (0 <= x < x + w <= width and 0 <= y < y + h <= height):
             raise ValueError("rectangle outside page or empty")
-    prior_bottom = 0
+    columns = []
+    prior_column, prior_bottom = 1, 0
     for x, y, w, h in detected:
-        if y < prior_bottom or (w, h) == (width, height):
-            raise ValueError("invalid single-column line geometry")
-        prior_bottom = y + h
+        if gutter is None or x + w <= left_end:
+            column = 1
+        elif x >= right_start:
+            column = 2
+        else:
+            raise ValueError("line crosses gutter")
+        if (column < prior_column or (column == prior_column and y < prior_bottom)
+                or (w, h) == (width, height)):
+            raise ValueError("invalid line order or geometry")
+        columns.append(column)
+        prior_column, prior_bottom = column, y + h
     if not _exact_cover(rectangles, width, height):
         raise ValueError("uncovered rectangles are not the exact complement")
     faint = reply["faint"]
@@ -71,7 +96,47 @@ def _validate_layout(data, width, height):
         if (type(box) is not list or len(box) != 4 or any(type(v) is not int for v in box)
                 or box not in remaining):
             raise ValueError("unmatched faint line")
-    return status, detected, uncovered, faint
+    if gutter is not None:
+        _validate_columns(detected, faint, columns, gutter, width, height, pixels)
+    return status, detected, uncovered, faint, gutter, columns
+
+
+def _validate_columns(detected, faint, columns, gutter, width, height, pixels):
+    faint_boxes = {tuple(box) for box in faint}
+    primary = ([], [])
+    for box, column in zip(detected, columns, strict=True):
+        x, y, w, h = box
+        # Do not let a mislabeled faint band satisfy primary column support.
+        darkest = min(min(pixels[start:start + w])
+                      for start in range(y * width + x, (y + h) * width + x, width))
+        if tuple(box) in faint_boxes:
+            if not 128 <= darkest < _INK_THRESHOLD:
+                raise ValueError("invalid faint column band")
+        else:
+            if darkest >= 128:
+                raise ValueError("missing primary column ink")
+            primary[column - 1].append((y, y + h))
+    if any(len(spans) < 2 for spans in primary):
+        raise ValueError("too few primary lines in either column")
+    top = max(spans[0][0] for spans in primary)
+    bottom = min(spans[-1][1] for spans in primary)
+    if top >= bottom:
+        raise ValueError("primary column extents do not overlap")
+
+    left_end, right_start = gutter
+    minimum = (width + 5) // 6
+    left_span = right_span = False
+    for y in range(height):
+        row = pixels[y * width:(y + 1) * width]
+        if min(row[left_end:right_start]) < _INK_THRESHOLD:
+            raise ValueError("gutter contains ink")
+        left_span = left_span or min(row[:left_end - minimum + 1]) < _INK_THRESHOLD
+        right_span = right_span or min(row[right_start + minimum - 1:]) < _INK_THRESHOLD
+    if not (left_span and right_span):
+        raise ValueError("insufficient ink span beside gutter")
+    if (min(pixels[left_end - 1::width]) >= _INK_THRESHOLD
+            or min(pixels[right_start::width]) >= _INK_THRESHOLD):
+        raise ValueError("gutter must reach both ink edges")
 
 
 def _planner_bounds(box, width, height):
@@ -105,7 +170,7 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
     try:
         argv = [snapshot.layout, str(width), str(height), "--draft-print"]
         data = host.invoke(argv, pixels, _LAYOUT_LIMIT, permit=permit)
-        status, detected, uncovered, faint = _validate_layout(data, width, height)
+        status, detected, uncovered, faint, gutter, columns = _validate_layout(data, width, height, pixels)
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
         return None
     if permit.revoked():
@@ -115,6 +180,8 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         reason = "unsplit"
     elif status == "LimitReached":
         reason = "layout_limit"
+    elif status == "UnresolvedColumns":
+        reason = "unresolved_columns"
     elif not detected:
         reason = "no_lines"
     elif len(detected) > 32:
@@ -125,8 +192,9 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         reason = None
 
     result = dict(page=page, width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
-                  review_required=True, baseline="single-column-print-v2", layout_status=status,
-                  detected=detected, faint=faint, uncovered=uncovered, reason=reason, lines=[])
+                  review_required=True, baseline="print-columns-v3", layout_status=status,
+                  detected=detected, faint=faint, uncovered=uncovered, gutter=gutter,
+                  reason=reason, lines=[])
     if reason is not None:
         return None if permit.revoked() else result
 
@@ -148,10 +216,10 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
     if report is None or permit.revoked():
         return None
 
-    for box, step in zip(detected, report["steps"], strict=True):
+    for box, column, step in zip(detected, columns, report["steps"], strict=True):
         attempts = step["attempts"]  # At most one, because only print/Vision is permitted.
         text, outcome = (attempts[0]["text"], attempts[0]["status"]) if attempts else (None, "manual")
-        result["lines"].append(dict(step, id=step["region"]["id"], pixel_bounds=box,
+        result["lines"].append(dict(step, id=step["region"]["id"], pixel_bounds=box, column=column,
                                     detection="faint" if box in faint else "primary",
                                     policy=report["policy"], text=text, status=outcome))
     return None if permit.revoked() else result
