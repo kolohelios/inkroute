@@ -24,6 +24,16 @@ SCRIPT_BASELINE = "script-slant-v2"
 COMPARE_BASELINE = "compare-lines-v2"
 _TIMEOUT = 200
 _TERM_GRACE = 2
+_PARAGRAPH_REASONS = {
+    "page_start", "column_change", "cell_change", "grid_break", "y_overlap", "size_jump",
+    "horizontal_separation", "vertical_gap", "first_line_indent", "left_shift", "short_lead",
+}
+# Rust str::trim uses Unicode White_Space; Python's default strip also removes U+001C–U+001F.
+_RUST_WHITESPACE = (
+    "\t\n\v\f\r \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
 
 
 def _check(ok):
@@ -105,9 +115,38 @@ def _expected_attempt(attempt, engine, crop_size, digest, pin):
                 runtime_sha256=runtime_digest)
 
 
+def _validate_paragraphs(paragraphs, lines, grid=None):
+    """Validate the reported partition of trusted lines, not the choice of boundaries."""
+    _check(type(paragraphs) is list and len(paragraphs) <= len(lines))
+    offset = 0
+    for number, paragraph in enumerate(paragraphs, 1):
+        _check(type(paragraph) is dict)
+        ids, reason = paragraph.get("line_ids"), paragraph.get("start_reason")
+        _check(type(ids) is list and 0 < len(ids) <= len(lines) - offset)
+        _check(type(reason) is str and reason in _PARAGRAPH_REASONS
+               and (reason == "page_start") == (number == 1))
+        members = lines[offset:offset + len(ids)]
+        offset += len(ids)
+        column, cell = members[0]["column"], members[0]["cell"]
+        _check(all(line["column"] == column and line["cell"] == cell for line in members))
+        boxes = [line["pixel_bounds"] for line in members]
+        _check(all(a[1] + a[3] <= b[1] for a, b in zip(boxes, boxes[1:])))
+        left, top = min(x for x, _, _, _ in boxes), boxes[0][1]
+        right, bottom = max(x + w for x, _, w, _ in boxes), boxes[-1][1] + boxes[-1][3]
+        if grid:
+            _check(not top < grid["horizontal"][0][0] < bottom)
+        resolved = all(line["status"] == "text" and line["text"].strip(_RUST_WHITESPACE)
+                       for line in members)
+        expected = dict(id=f"paragraph-{number}", line_ids=[line["id"] for line in members],
+                        pixel_bounds=[left, top, right - left, bottom - top], column=column, cell=cell,
+                        start_reason=reason, text=" ".join(line["text"] for line in members) if resolved else None)
+        _check(json.dumps(paragraph, sort_keys=True) == json.dumps(expected, sort_keys=True))
+    _check(offset == len(lines))
+
+
 def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
-              revcity_digest=None, revcity_pin=None, compare_lines=False):
-    _check(type(compare_lines) is bool)
+              revcity_digest=None, revcity_pin=None, compare_lines=False, paragraphs=False):
+    _check(type(compare_lines) is bool and type(paragraphs) is bool)
     if compare_lines:
         _check(not classify_script and configured and digest is not None
                and revcity_digest is not None and _valid_pin(revcity_pin))
@@ -118,9 +157,11 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
                   page_sha256=sha256(pixels).hexdigest(), review_required=True,
                   baseline=(COMPARE_BASELINE if compare_lines else
                             SCRIPT_BASELINE if classify_script else BASELINE))
-    layout_fields = {"detected", "uncovered", "faint", "gutter", "grid"}
-    _check(type(report) is dict and
-           report.keys() == header.keys() | layout_fields | {"layout_status", "reason", "lines"})
+    fields = {"detected", "uncovered", "faint", "gutter", "grid", "layout_status", "reason", "lines"}
+    if paragraphs:
+        header["paragraphs_version"] = 1
+        fields.add("paragraphs")
+    _check(type(report) is dict and report.keys() == header.keys() | fields)
     _check(all(type(report[k]) is type(v) and report[k] == v for k, v in header.items()))
     layout = dict(status=report["layout_status"], lines=report["detected"],
                   uncovered=report["uncovered"], faint=report["faint"],
@@ -176,10 +217,12 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
                             missing=[], status=status, text=text, attempts=attempts,
                             padding=PADDING, crop_sha256=sha256(crop.tobytes()).hexdigest())
         _check(json.dumps(line, sort_keys=True) == json.dumps(expected, sort_keys=True))
+    if paragraphs:
+        _validate_paragraphs(report["paragraphs"], lines, report["grid"])
     return report
 
 
-def _validate_deskew(raw, page, pixels, configured, digest):
+def _validate_deskew(raw, page, pixels, configured, digest, *, paragraphs=False):
     from consumer.deskew import correct
 
     _check(raw.endswith(b"\n") and raw.count(b"\n") == 1)
@@ -207,7 +250,7 @@ def _validate_deskew(raw, page, pixels, configured, digest):
 
     inner = json.dumps(report["draft"], separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     corrected = Image.frombytes("L", (width, rows), raster)
-    draft = _validate((inner + "\n").encode(), corrected, raster, configured, digest)
+    draft = _validate((inner + "\n").encode(), corrected, raster, configured, digest, paragraphs=paragraphs)
     expected = dict(draft_version=2, baseline="deskew-v1", review_required=True, page=1,
                     width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
                     transform=dict(slope_per_mille=slope, reason=reason),
@@ -219,13 +262,14 @@ def _validate_deskew(raw, page, pixels, configured, digest):
 
 def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_script: bool = False,
            revcity: Path | None = None, revcity_pin: str | None = None,
-           compare_lines: bool = False, deskew: bool = False) -> tuple[dict, int]:
+           compare_lines: bool = False, deskew: bool = False, paragraphs: bool = False) -> tuple[dict, int]:
     """Return a validated report and subprocess wall time in ms, or raise RuntimeError.
 
     Comparison requires both workers and excludes script routing. RevCity requires a runtime pin.
+    Paragraph grouping is opt-in and, with deskew, appears only in the corrected draft.
     """
     try:
-        _check(type(classify_script) is bool and type(compare_lines) is bool and type(deskew) is bool)
+        _check(all(type(flag) is bool for flag in (classify_script, compare_lines, deskew, paragraphs)))
         _check(not deskew or not (compare_lines or classify_script))
         if compare_lines:
             _check(not classify_script and vision is not None and isinstance(revcity, Path))
@@ -259,12 +303,15 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
             revcity_digest = _worker_digest(revcity_worker)
             _check(revcity_digest is not None)
             options.update(revcity_digest=revcity_digest, revcity_pin=revcity_pin)
+        if paragraphs:
+            argv.append("--paragraphs")
+            options["paragraphs"] = True
         with TemporaryDirectory(prefix="inkroute-page-") as cwd:
             start = monotonic()
             raw = _capture(argv, png.getvalue(), cwd)
             elapsed_ms = int((monotonic() - start) * 1000)
         if deskew:
-            return _validate_deskew(raw, page, pixels, vision is not None, digest), elapsed_ms
+            return _validate_deskew(raw, page, pixels, vision is not None, digest, **options), elapsed_ms
         return _validate(raw, page, pixels, vision is not None, digest, **options), elapsed_ms
     except (TimeoutError, subprocess.TimeoutExpired):
         raise RuntimeError("draft timed out") from None

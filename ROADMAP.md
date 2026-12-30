@@ -49,6 +49,16 @@ split, merge, reorder or exclude regions and request a new reading within a
 fresh grant. Distinguish those overrides from automatic findings. Preserve
 prior candidates for comparison in the caller, not an Inkroute database.
 
+## Rust-first engine
+
+Put new recognition and reconstruction logic in the Rust library behind the
+CLI. Keep the Python evaluation harness as an independent consumer, Swift for
+Apple Vision and Python where Kraken requires it. The current `.#draft` still
+uses a Python launcher and Pillow. Move deskew and script classification next,
+then bounded image decoding, orchestration and the launcher. Compare each port
+on identical synthetic rasters and workers before retiring its predecessor;
+preserve report contracts, limits, cancellation and explicit failure states.
+
 ## Delivery order
 
 1. **[First unassisted page](https://github.com/kolohelios/inkroute/issues/34).**

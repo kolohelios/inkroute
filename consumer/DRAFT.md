@@ -42,6 +42,29 @@ script name and missed the faint filing note. These reports are for review,
 not a claim that every field was detected. The shell redirects stdout to
 files for inspection; remove your temporary directory when finished.
 
+## Paragraph candidates
+
+Add `--paragraphs` to any draft invocation. The packaged CLI sends ordered line
+geometry, the grid's top edge if present, and resolved line text to the
+[local Rust grouping pass](../tools/inkroute/src/paragraphs.rs). No new layout
+or recognition attempts run. Only the v1 report gains `paragraphs_version: 1`
+and `paragraphs` (inside `draft` for `--deskew`). No emitted lines means `[]`.
+
+- Each `id` (`paragraph-1`, …) links to contiguous `line_ids`. Together they
+  cover every emitted line once in draft order, never crossing columns, cells
+  or an empty grid. `pixel_bounds` encloses those lines tightly in the same
+  coordinate space; `column` and `cell` match their lines. For deskew, use the
+  member lines to find individual source envelopes, not the paragraph box.
+- `start_reason` records `page_start`, `column_change`, `cell_change`,
+  `grid_break`, `y_overlap`, `size_jump`, `horizontal_separation`, `vertical_gap`,
+  `first_line_indent`, `left_shift` or `short_lead`. Geometry alone determines
+  the breaks. Unusual spacing, headings, hanging indents and missed lines can
+  produce incorrect groups. Review boundaries against the image.
+- `text` joins verbatim line strings with one ASCII space only if every member
+  has status `text` and nonblank content. Otherwise it is null, including in
+  comparison mode. No hyphen repair, gap filling, ranking or approval. The
+  original line records and attempts remain authoritative for review.
+
 ## Automatic deskew for tilted print
 
 For a nearly upright synthetic print page, add `--deskew` to either ordinary
