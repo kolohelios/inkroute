@@ -2,15 +2,14 @@
 
 use serde::Serialize;
 
+use crate::execution::{padded_size, ATTEMPT_LIMIT};
 use crate::layout::{Grid, Invalid, Rect, Status};
 use crate::script::{Classification, Kind};
-use crate::{pixel_bounds, Crop, MAX_PIXELS};
+use crate::{pixel_bounds, Crop};
 
 const SCALE: u32 = 10_000;
 const UNCOVERED_LIMIT: usize = 4096;
-const ATTEMPT_LIMIT: usize = 32;
 const COMPARE_LINE_LIMIT: usize = ATTEMPT_LIMIT / 2;
-const PADDING: u32 = 12;
 
 #[derive(Debug, Eq, PartialEq, Copy, Clone)]
 pub enum Mode {
@@ -135,9 +134,10 @@ impl Crop<'_> {
             Status::Scanned if layout.lines.is_empty() => Some(Reason::NoLines),
             Status::Scanned if layout.lines.len() > limit => Some(Reason::AttemptLimit),
             Status::Scanned
-                if layout.lines.iter().any(|&[_, _, w, h]| {
-                    u64::from(w + 2 * PADDING) * u64::from(h + 2 * PADDING) > MAX_PIXELS as u64
-                }) =>
+                if layout
+                    .lines
+                    .iter()
+                    .any(|&bounds| padded_size(bounds).is_none()) =>
             {
                 Some(Reason::CropLimit)
             }

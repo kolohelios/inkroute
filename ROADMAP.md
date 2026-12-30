@@ -56,10 +56,13 @@ CLI. Keep the Python evaluation harness as an independent consumer, Swift for
 Apple Vision and Python where Kraken requires it. The current `.#draft` still
 uses a Python launcher. Rust handles bounded PNG decoding, deskew, page
 preparation (layout, limits, ordered regions and classification) and paragraph
-grouping. The host still validates the proposals and authorizes OCR. Move
-recognition execution and report assembly next, then the launcher. Compare
-each port on identical synthetic rasters and workers before retiring its
-predecessor; preserve contracts, limits, cancellation and explicit failures.
+grouping. The Rust [page executor](tools/inkroute/src/execution.rs) shares
+the planner and can run ordered attempts through host callbacks. It is not yet
+wired into `.#draft`: Python still authorizes and supervises the work and
+assembles reports. Port those host checks and report assembly before switching
+the launcher. Compare each port on identical synthetic rasters and workers
+before retiring its predecessor; preserve contracts, limits, cancellation and
+explicit failures.
 
 ## Delivery order
 

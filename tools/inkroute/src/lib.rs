@@ -4,8 +4,10 @@
 
 pub mod deskew;
 pub mod draft;
+pub mod execution;
 pub mod layout;
 pub mod paragraphs;
+pub mod plan;
 #[cfg(feature = "draft-png")]
 pub mod png;
 pub mod script;
