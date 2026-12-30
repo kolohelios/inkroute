@@ -4,6 +4,11 @@ For the optional [POPP historical census layout pilot](POPP.md), use the
 separate public layout mode. It runs without OCR, never downloads data
 implicitly and does not put historical pages in the checkout.
 
+For the [local VLM experiment](VLM.md), use `bash evaluation/vlm.sh` to
+prepare and validate synthetic inputs without model inference. Model-backed
+runs require a separately provisioned local runtime. Neither this command
+nor the experimental draft CLI accepts a remote provider.
+
 ## Synthetic document smoke test
 
 For a scored baseline across certificates, census rows, letters, registers and
