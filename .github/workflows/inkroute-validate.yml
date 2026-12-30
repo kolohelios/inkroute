@@ -70,6 +70,12 @@ jobs:
         env:
           INKROUTE_DRAFT_BIN: ${{ github.workspace }}/result-draft/bin/inkroute
         run: nix develop --no-update-lock-file .#document --command python3 -B -m unittest consumer.test_draft_png evaluation.test_draft_cli
+      - name: Score complete synthetic pages with the packaged draft (layout only)
+        env:
+          INKROUTE_DRAFT_BIN: ${{ github.workspace }}/result-draft/bin/inkroute
+        run: |
+          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_page_scores evaluation.test_pages
+          bash evaluation/pages.sh
       - name: Exercise live cancellation with packaged binaries and a synthetic worker
         env:
           INKROUTE_PLANNER_BIN: ${{ github.workspace }}/result/bin/inkroute

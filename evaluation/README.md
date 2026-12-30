@@ -1,5 +1,9 @@
 # Synthetic document smoke test
 
+For a scored baseline across certificates, census rows, letters, registers and
+noisy print, see the [whole-page benchmark](PAGES.md). It runs the packaged
+`inkroute draft` command without fixture annotations.
+
 For the separate, opt-in [RevCity VM feasibility checks](vm/README.md),
 no document, model or guest installation is needed.
 
