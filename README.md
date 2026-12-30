@@ -1,9 +1,13 @@
 # Inkroute
 
-A standalone Rust CLI for planning document recognition by region. One page may
-have a printed heading, handwritten lines and a table. Inkroute takes labeled
-rectangles and returns an explicit plan for each one. The `inkroute` planner
-does **not** run recognizers, read images, or choose a winning transcription.
+Inkroute is building a local-first document recognition engine. The [goal](ROADMAP.md)
+is to turn an authorized page image into a structured transcription draft for
+human review, without asking the researcher to label handwriting, draw line
+boxes or choose an OCR engine.
+
+**Available today:** the standalone `inkroute` planner takes labeled rectangles
+and returns an explicit plan for each one. It does **not** run recognizers,
+read images, or choose a winning transcription.
 Separate [Apple Vision](tools/inkroute/SPEC.md#apple-vision-worker) and
 [RevCity](adapters/revcity/README.md) workers exercise the experimental Rust
 adapter on macOS. Neither worker is bundled.
@@ -16,11 +20,11 @@ The experimental Rust library also [proposes lines and ruled table cells](tools/
 for manual review. It reports uncovered areas and never sends proposals to OCR.
 
 Run `bash evaluation/document.sh` for the [synthetic register test](evaluation/README.md).
-It starts with a full page and checks planning, detected regions and manual
-fallback, plus real printed OCR on macOS. The separate held-out harness
+It starts with a full page, detects regions and runs printed OCR on macOS.
+A simulated reviewer still labels lines and adds a missed annotation. The separate held-out harness
 compares both workers on identical reference crops.
 
-See the [wire contract and roadmap](tools/inkroute/SPEC.md) and the
+See the [wire contract](tools/inkroute/SPEC.md) and the
 [CLI example](tools/inkroute/README.md). Only synthetic inputs belong in this
 repository. No research collection, models or cloud credentials are required.
 

@@ -1,0 +1,78 @@
+# From an authorized page to a transcription draft
+
+**Product objective · [#33](https://github.com/kolohelios/inkroute/issues/33)**
+
+A researcher opens a handwritten census, a typed birth certificate or a
+handwritten letter and chooses **Draft transcription**. The same operation
+returns a draft they can inspect alongside the original. They can follow an
+uncertain reading back to the page, compare alternatives, repair an omission
+or correct the text. They need not identify the script, draw boxes or pick a
+model before starting.
+
+## One boundary for every page type
+
+- **The application** preserves and renders the original, verifies its revision
+  and obtains explicit, revocable permission for this page and processing scope.
+  It supplies bounded image pixels, not collection access. The installation
+  determines which local workers are trusted and permitted, not the document.
+- **Inkroute** derives the structure and recognition work, executes it locally
+  and returns a structured draft. It owns the adapters, worker confinement,
+  provenance and recognition evaluation. The planner is one internal step;
+  its [v1 CLI](tools/inkroute/SPEC.md#implemented-inkroute-plan) remains usable
+  independently. A plan never grants permission.
+- **The application** verifies the source, generation and permission again
+  before showing results. It owns the review UI, corrections, explicit approval,
+  version history and saving. For Kinledger this includes sources, citations,
+  evidence and conclusions. None belong in the recognition contract.
+
+A page grant must explicitly cover analysis and the permitted derived crops.
+Never expand a selection-only grant into page processing. Invalidation stops
+new dispatch, requests cancellation and discards the stale draft. The current
+[reviewed-region permit](consumer/README.md#experimental-reviewed-page-host)
+is not page-level consent. Private use remains [blocked](consumer/PRIVATE-OCR-READINESS.md).
+
+## What Inkroute must derive
+
+| Stage | Result the reviewer can inspect |
+| --- | --- |
+| Page analysis | Orientation, text blocks, columns and table boundaries, with a transform back to original page coordinates. |
+| Classification | Print, handwriting, mixed, non-text or uncertain regions. A mixed block may need further subdivision. |
+| Segmentation | Paragraphs, lines, table rows and cells with parent relationships and proposed reading order. |
+| Engine selection | A policy chooses among permitted, available adapters for each region. Record the reason for comparison or abstention. |
+| Recognition | Bounded attempts on derived crops. Preserve independent verbatim readings, including disagreements, and explicit failure states. |
+| Reconstruction | Ordered paragraphs for a letter, labels beside values for a certificate, rows and cells for a census. Preserve gaps and ambiguous order rather than silently flattening or filling them. |
+| Review preparation | Each draft span or unresolved slot links to its region, geometry, crop transform, attempt, engine/model and policy provenance where applicable. Flag weak coverage, disagreements and failures without treating different engines' scores as comparable. |
+
+A draft is a proposal, never an accepted transcription. A reviewer can add,
+split, merge, reorder or exclude regions and request a new reading within a
+fresh grant. Distinguish those overrides from automatic findings. Preserve
+prior candidates for comparison in the caller, not an Inkroute database.
+
+## Delivery order
+
+1. **[First unassisted page](https://github.com/kolohelios/inkroute/issues/34).**
+   Start with upright, single-column synthetic print.
+   Feed a bounded grayscale page to one experimental operation. Generate IDs,
+   boxes and order from pixels. Use a documented print-only baseline, not a
+   claim of script detection. Run the existing planner and permitted local
+   adapter on detected lines. Return ordered, review-only text with linked
+   candidates, uncovered areas and explicit partial or unsupported outcomes.
+   No whole-page OCR fallback. Keep fixture answers outside the operation.
+2. **Broaden layout.** Add rotation, columns, paragraph grouping and table
+   reconstruction. Test coordinate round trips, merged lines, missing cells,
+   margins and conflicting reading orders. Preserve the same page interface.
+3. **Broaden routing.** Evaluate script and non-text classification, mixed
+   regions and competing local readings on detected crops. Show why a region
+   needs attention. Add optional corrections to geometry and order, measuring
+   assisted recovery separately from the original draft.
+4. **Qualify complete pages.** Use the [whole-page evaluation protocol](evaluation/README.md#complete-page-acceptance-target)
+   across all three document families. Compare the time and edits needed to
+   reach a reviewed transcription with manual work. A correct route or a good
+   reading on a reference crop cannot compensate for a missing paragraph.
+
+Today the [register example](evaluation/document.py) detects real line boxes,
+but a simulated reviewer supplies labels and adds a missed faint annotation.
+It remains an assisted regression test. Start with synthetic pages only;
+real-page evaluation requires separate data approval. Deployment safety
+[#23](https://github.com/kolohelios/inkroute/issues/23) is an independent gate,
+not a substitute for recognition quality. No cloud service is required.
