@@ -8,6 +8,7 @@ rust-version = "1.95"
 version      = "0.1.0"
 
 [features]
+draft-cli         = ["local-recognition", "draft-png", "dep:signal-hook"]
 draft-png         = ["dep:zlib-rs"]
 local-recognition = ["rustix/event", "dep:sha2"]
 
@@ -29,6 +30,11 @@ rustix     = { version = "1", features = ["fs", "process"] }
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2       = { version = "0.10.9", optional = true }
+
+[dependencies.signal-hook]
+default-features = false
+optional         = true
+version          = "0.3.18"
 
 [dependencies.zlib-rs]
 default-features = false

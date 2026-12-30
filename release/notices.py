@@ -17,6 +17,7 @@ MIT_OPTIONS = {
 # Exact package/version/expression matches for reviewed registry quirks.
 REVIEWED_LICENSE_FILES = {
     ("generic-array", "0.14.7", "MIT"): "LICENSE",
+    ("signal-hook", "0.3.18", "Apache-2.0/MIT"): "LICENSE-MIT",
     ("version_check", "0.9.5", "MIT/Apache-2.0"): "LICENSE-MIT",
 }
 

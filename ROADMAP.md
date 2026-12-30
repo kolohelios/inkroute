@@ -53,8 +53,8 @@ prior candidates for comparison in the caller, not an Inkroute database.
 
 Put new recognition and reconstruction logic in the Rust library behind the
 CLI. Keep the Python evaluation harness as an independent consumer, Swift for
-Apple Vision and Python where Kraken requires it. The current `.#draft` still
-uses a Python launcher. Rust handles bounded PNG decoding, deskew, page
+Apple Vision and Python for Kraken and its trusted installation verifier.
+The native `.#draft` command handles bounded PNG decoding, deskew, page
 preparation (layout, limits, ordered regions and classification) and paragraph
 grouping. The Rust [page executor](tools/inkroute/src/execution.rs) shares
 the planner. A Rust [one-shot grant](tools/inkroute/src/authorization.rs)
@@ -63,10 +63,11 @@ Its [local supervisor](tools/inkroute/src/authorization/supervision.rs) runs
 the recognizer and trusted installation verifier. The Rust
 [automatic draft grant](tools/inkroute/src/authorization/draft.rs) binds the
 source before analysis and returns a complete review-only JSON report.
-`.#draft` still uses the Python host. Port the CLI input, cancellation and
-publication lifecycle before switching the packaged command.
-Compare each port on identical synthetic rasters and workers before retiring
-its predecessor; preserve contracts, limits, cancellation and explicit failures.
+The [Rust launcher](tools/inkroute/src/draft_cli.rs) monitors the direct parent,
+signals and page deadline through publication. The Python host remains a
+separate reference, not a step in the packaged page pipeline. Evaluate further
+changes with identical synthetic rasters and workers; preserve contracts,
+limits, cancellation and explicit failures.
 
 ## Delivery order
 

@@ -109,8 +109,9 @@ in a separate adoption PR. No worker or private collection is needed.
 
 For **synthetic fixtures only**, [`draft_page`](draft.py) accepts an upright,
 grayscale print page without boxes, labels or a requested engine.
-The opt-in [standalone draft CLI](DRAFT.md) packages this operation and its
-helpers for a single PNG on stdin. The CLI also offers opt-in
+This Python host is an independent reference. The opt-in [standalone draft
+CLI](DRAFT.md) implements the page pipeline in Rust for a single PNG on
+stdin, without importing these modules. The CLI also offers opt-in
 [Rust paragraph grouping](DRAFT.md#paragraph-candidates) over the resulting lines.
 Neither interface is a stable release.
 Try the separate synthetic checks with

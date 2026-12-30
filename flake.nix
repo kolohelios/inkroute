@@ -41,56 +41,6 @@
             cargoBuildFeatures = (old.cargoBuildFeatures or [ ]) ++ [ "local-recognition" ];
             cargoCheckFeatures = (old.cargoCheckFeatures or [ ]) ++ [ "local-recognition" ];
           });
-          # Keep the example out of both public Rust packages and their runtime closures.
-          draftTools = recognition.overrideAttrs (old: {
-            pname = "inkroute-draft-tools";
-            cargoBuildFeatures = old.cargoBuildFeatures ++ [ "draft-png" ];
-            cargoCheckFeatures = old.cargoCheckFeatures ++ [ "draft-png" ];
-            outputs = [
-              "out"
-              "layout"
-            ];
-            cargoBuildFlags = (old.cargoBuildFlags or [ ]) ++ [
-              "--bins"
-              "--example"
-              "evaluate"
-            ];
-            postInstall = (old.postInstall or "") + ''
-              install -Dm755 "target/${pkgs.stdenv.targetPlatform.rust.cargoShortTarget}/$cargoBuildType/examples/evaluate" \
-                "$layout/libexec/inkroute-draft-layout"
-            '';
-          });
-          launcher = pkgs.writeText "inkroute-draft-launcher" ''
-            #!${pkgs.python3.interpreter} -IBS
-            import os
-            import sys
-
-            planner = "${recognition}/bin/inkroute"
-            if sys.argv[1:2] != ["draft"]:
-                os.execv(planner, ["inkroute", *sys.argv[1:]])
-
-            # Skip Nix's sitecustomize (which honors NIX_PYTHONPATH even with -I).
-            sys.path.insert(0, "@consumerRoot@")
-            from consumer.draft_cli import main
-
-            raise SystemExit(main(
-                sys.argv[2:],
-                planner=planner,
-                layout="${draftTools.layout}/libexec/inkroute-draft-layout",
-                recognizer="${recognition}/bin/inkroute-recognize",
-            ))
-          '';
-          consumerModules = [
-            "document"
-            "draft"
-            "draft_permit"
-            "permit"
-            "host"
-            "runtime"
-            "draft_cli"
-            "deskew"
-            "script"
-          ];
           # Byte-for-byte reference files used by runtime_pin.py, not a worker runtime.
           revcityVerifierFiles = [
             "runtime_pin.py"
@@ -102,24 +52,26 @@
         in
         {
           inherit default recognition;
-          draft = pkgs.runCommand "inkroute-draft" { meta.mainProgram = "inkroute"; } ''
-            mkdir -p "$out/bin" "$out/lib/inkroute/consumer"
-            ${builtins.concatStringsSep "\n" (
-              map (module: ''
-                install -m644 ${./consumer + "/${module}.py"} "$out/lib/inkroute/consumer/${module}.py"
-              '') consumerModules
-            )}
-            touch "$out/lib/inkroute/consumer/__init__.py"
-            mkdir -p "$out/lib/inkroute/adapters/revcity"
-            ${builtins.concatStringsSep "\n" (
-              map (file: ''
-                install -m644 ${./adapters/revcity + "/${file}"} "$out/lib/inkroute/adapters/revcity/${file}"
-              '') revcityVerifierFiles
-            )}
-            substitute ${launcher} "$out/bin/inkroute" --replace-fail '@consumerRoot@' "$out/lib/inkroute"
-            chmod 755 "$out/bin/inkroute"
-            ${installNotices}
-          '';
+          draft = default.overrideAttrs (old: {
+            pname = "inkroute-draft";
+            meta = (old.meta or { }) // { mainProgram = "inkroute"; };
+            cargoBuildFeatures = (old.cargoBuildFeatures or [ ]) ++ [ "draft-cli" ];
+            cargoCheckFeatures = (old.cargoCheckFeatures or [ ]) ++ [ "draft-cli" ];
+            # Pin paths at build time. Never discover helpers via argv[0], PATH or cwd.
+            preBuild = (old.preBuild or "") + ''
+              export INKROUTE_DRAFT_ROOT="$out"
+              export INKROUTE_DRAFT_PYTHON="${pkgs.python311.interpreter}"
+            '';
+            postInstall = (old.postInstall or "") + ''
+              mkdir -p "$out/libexec" "$out/lib/inkroute/adapters/revcity"
+              mv "$out/bin/inkroute-recognize" "$out/libexec/inkroute-recognize"
+              ${builtins.concatStringsSep "\n" (
+                map (file: ''
+                  install -m644 ${./adapters/revcity + "/${file}"} "$out/lib/inkroute/adapters/revcity/${file}"
+                '') revcityVerifierFiles
+              )}
+            '';
+          });
         }
       ) cli.packages;
       apps = builtins.mapAttrs (system: apps: {

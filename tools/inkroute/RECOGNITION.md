@@ -93,9 +93,9 @@ or callback error discards the whole return value, not just the current line.
 
 The schedule is **not** a one-shot grant. Callbacks must guard launch and I/O,
 handle active cancellation, enforce runtime verification and admission, and
-withhold provisional results. The packaged draft still uses the
-[Python host](../../consumer/document.py) for these duties and execution;
-there is no new command or worker protocol.
+withhold provisional results. The packaged draft uses the grant and local
+supervisor below. The [Python host](../../consumer/document.py) is a separate
+reference implementation.
 
 ### One-shot scheduled-page grant (`local-recognition`)
 
@@ -154,7 +154,7 @@ A signalled recognizer, forced escalation or unconfirmed group cleanup
 withholds the page; killing the CLI cannot guarantee worker cleanup. These
 are cooperative budgets, not hard deadlines. The caller must monitor its
 own parent, signals and page deadline, revoke as needed, and check again
-before publication. The standalone draft command still uses the Python host.
+before publication.
 
 ### Automatic source-to-report grant (`local-recognition`)
 
@@ -181,4 +181,19 @@ comparisons retain both attempts without selecting text. Optional paragraphs
 belong to the analysis report. Deskew wraps it with source geometry and hash,
 even at zero slope. An abort returns no report. Unlike the Python reference,
 a recognizer killed by a signal withholds the page rather than continuing
-with a failed attempt. This library API does not change the packaged CLI.
+with a failed attempt.
+
+### Native synthetic launcher (`draft-cli`)
+
+Only `.#draft` enables this command. The [launcher](src/draft_cli.rs) decodes
+one bounded PNG and runs the source grant in-process. The package binds the
+private recognizer, trusted verifier and CPython interpreter at build time;
+no runtime environment variable supplies them. An unconfigured Cargo build
+cannot process drafts. Neither the default nor the recognition package enables
+this feature. Non-draft invocations use the ordinary planner entry point.
+
+The launcher polls dedicated descriptors without changing their blocking mode.
+During grant execution a monitor checks atomic signal flags, the original
+parent and a monotonic deadline every 50 ms and requests revocation. Input,
+decode and output have their own checkpoints under the same 180-second budget.
+Only accept a complete report with exit zero. No output rollback is possible.
