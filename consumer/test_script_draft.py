@@ -2,8 +2,8 @@
 
 import json
 from pathlib import Path
+import struct
 import sys
-from types import ModuleType
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -15,9 +15,9 @@ from consumer.test_draft import layout_reply
 
 VISION, REVCITY = host.VISION, host.REVCITY
 PIN = "Ab" * 32
-PRINT = dict(kind="print", reason="upright", slant=0)
-CURSIVE = dict(kind="cursive_line", reason="slanted", slant=-18)
-UNKNOWN = dict(kind="unknown", reason="weak_signal", slant=None)
+PRINT = dict(kind="print", reason="upright_strokes", slant=0)
+CURSIVE = dict(kind="cursive_line", reason="inclined_strokes", slant=-20)
+UNKNOWN = dict(kind="unknown", reason="weak_strokes", slant=None)
 
 
 class ScriptDraftTests(unittest.TestCase):
@@ -35,18 +35,13 @@ class ScriptDraftTests(unittest.TestCase):
         self.tamper_plan = False
         self.revoke_during_ocr = False
 
-        # The classifier itself is tested independently; stand in for its local API.
-        script = ModuleType("consumer.script")
-        self.classify = script.classify = Mock(side_effect=self.classify_line)
-        self.enterContext(patch.dict(sys.modules, {"consumer.script": script}))
+        self.classify = Mock(side_effect=self.classify_line)
         self.invoke = self.enterContext(patch("consumer.host.invoke", side_effect=self.dispatch))
         self.enterContext(patch("consumer.document._worker_digest", return_value="d" * 64))
         self.verify = self.enterContext(patch("consumer.document.verify_revcity", side_effect=self.verify_worker))
 
-    def classify_line(self, pixels, width, box):
-        self.assertIs(pixels, self.inputs["pixels"])
-        self.assertEqual(width, self.inputs["width"])
-        return self.labels[self.boxes.index(list(box))].copy()
+    def classify_line(self, box):
+        return self.labels[self.boxes.index(box)].copy()
 
     def verify_worker(self, worker, pin, *, permit):
         self.assertIs(type(permit), PagePermit)
@@ -61,6 +56,17 @@ class ScriptDraftTests(unittest.TestCase):
         stage = argv[0]
         if stage == args["layout"]:
             self.assertIs(permit, self.parent)
+            if argv[1:] == ["--script-slant-v2"]:
+                # Unique sequential grayscale bytes identify each source rectangle.
+                labels = []
+                while data:
+                    w, h = struct.unpack(">II", data[:8])
+                    y, x = divmod(data[8], 13)
+                    self.assertEqual(data[8:8+w*h], bytes(row * 13 + col for row in range(y, y + h)
+                                                          for col in range(x, x + w)))
+                    labels.append(self.classify([x, y, w, h]))
+                    data = data[8+w*h:]
+                return json.dumps(labels).encode()
             self.assertEqual(argv[1:], ["13", "11", "--draft-print-v6"])
             self.assertIs(data, args["pixels"])
             self.events.append("layout")
@@ -118,7 +124,7 @@ class ScriptDraftTests(unittest.TestCase):
         self.assertEqual(lines[1]["attempts"][0]["runtime_sha256"], PIN.lower())
         self.assertEqual((lines[2]["status"], lines[2]["text"]), ("manual", None))
         self.assertEqual(self.classify.call_args_list,
-                         [call(self.inputs["pixels"], 13, box) for box in self.boxes] * 2)
+                         [call(box) for box in self.boxes] * 2)
 
     def test_default_shape_and_no_classifier_call(self):
         report = self.draft(classify_script=False, revcity=None, revcity_pin=None)
@@ -208,14 +214,33 @@ class ScriptDraftTests(unittest.TestCase):
         self.invoke.assert_not_called()
 
     def test_label_change_on_recomputation_stops_before_planning(self):
-        self.classify.side_effect = [PRINT, CURSIVE, UNKNOWN, PRINT, PRINT]
+        self.classify.side_effect = [PRINT, CURSIVE, UNKNOWN, PRINT, PRINT, UNKNOWN]
         self.assertIsNone(self.draft())
         self.assertEqual(self.events, ["layout"])
-        self.assertEqual(self.classify.call_count, 5)
+        self.assertEqual(self.classify.call_count, 6)
+        self.assertEqual(self.invoke.call_count, 3)  # Layout plus two classification batches.
+
+    def test_classification_failure_or_revocation_blocks_planning(self):
+        for failure in (PermissionError(), TimeoutError(), dict(PRINT, slant=True)):
+            with self.subTest(failure=failure):
+                self.events.clear()
+                self.classify.side_effect = [PRINT, CURSIVE, UNKNOWN, failure, CURSIVE, UNKNOWN]
+                self.assertIsNone(self.draft())
+                self.assertEqual(self.events, ["layout"])
+        self.events.clear()
+
+        def revoke(box):
+            self.parent.revoke()
+            return self.classify_line(box)
+
+        self.classify.side_effect = revoke
+        self.assertIsNone(self.draft())
+        self.assertEqual(self.events, ["layout"])
+        self.verify.assert_not_called()
 
     def test_child_recomputes_kinds_and_rejects_tampered_binding(self):
         args = self.inputs
-        parent = DraftPermit(**args)
+        self.parent = parent = DraftPermit(**args)
         self.assertIsNotNone(parent._claim(**args))
         box = self.boxes[1]
         region = dict(id="line-1", kind="cursive_line", origin="detected",

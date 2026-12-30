@@ -178,7 +178,7 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
     lines = report["lines"]
     _check(report["reason"] == reason and type(lines) is list and len(lines) == (0 if reason else len(detected)))
     if classify_script and lines:
-        from consumer.script import classify
+        from evaluation.script_reference import classify
 
     for i, line in enumerate(lines):
         box, key = detected[i], f"line-{i + 1}"

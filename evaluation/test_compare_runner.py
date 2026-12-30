@@ -70,7 +70,7 @@ class CompareRunnerTests(unittest.TestCase):
 
     def test_agreement_and_disagreement_stay_review_only(self):
         page, report = self.fixture()
-        with patch("consumer.script.classify") as classify_line:
+        with patch("evaluation.script_reference.classify") as classify_line:
             self.invoke(page, report)
             report["lines"][0]["attempts"][1]["text"] = "different"
             self.invoke(page, report)

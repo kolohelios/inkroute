@@ -134,8 +134,10 @@ draft = draft_page(**inputs, enabled=True, permit=grant)
 For the [slant-routing experiment](DRAFT.md#optional-slant-routing-experiment),
 add `classify_script=True` and optionally `revcity=absolute_launcher` plus
 `revcity_pin=expected_digest` to `inputs` **before** granting permission.
-The grant binds those settings; the child checks the proposed routes against
-the page pixels again. Authorize every configured route, not just print crops.
+The grant binds those settings. The matching Rust layout helper must support
+private `--script-slant-v2` batches (at most 32 lines and 4,194,304 pixels).
+The host checks the proposed routes against the page pixels again before
+deriving the child permit. Authorize every configured route, not just print crops.
 This mode performed worse on the synthetic development pages and is off by default.
 
 Alternatively, set `compare_lines=True` with **both** worker paths and the

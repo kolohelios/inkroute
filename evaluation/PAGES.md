@@ -267,6 +267,16 @@ observations below used the prior layout.
 
 ## Slant-routing experiment
 
+The runner checks `script-slant-v2` against the [frozen Python classifier](script_reference.py),
+not the packaged Rust implementation. During migration the two packages
+produced identical parsed reports on 19 portable and 19 native inputs (five
+font pages, seven rotations without deskew, four pen variants and three
+paragraph pages with grouping). Each mode produced 107 proposals. The native
+run configured only Vision: 65 print, 33 cursive and nine unknown labels;
+non-print lines stayed manual. The five native font pages alone cost 313/681
+normalized character edits in both versions. This tests parity, **not** better
+routing or the performance of a two-worker installation.
+
 `script-slant-v1` was a negative result against the `print-grid-v5` Vision
 baseline. Keep the default Vision route. Reuse one packaged binary and one native
 Vision worker from the [draft instructions](../consumer/DRAFT.md) for both

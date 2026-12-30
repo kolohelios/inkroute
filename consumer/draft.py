@@ -5,7 +5,7 @@ import json
 import subprocess
 
 from consumer import document, host
-from consumer.draft_permit import DraftPermit, _COMPARE_LINE_LIMIT, _classify_line, _planner_kind
+from consumer.draft_permit import DraftPermit, _COMPARE_LINE_LIMIT, _classify_lines, _planner_kind
 from consumer.permit import MAX_PIXELS, PADDING, _pixel_bounds
 
 
@@ -303,14 +303,12 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
 
     regions, classifications = [], []
     try:
+        if classify_script:
+            classifications = _classify_lines(pixels, width, detected, layout=snapshot.layout, permit=permit)
         for i, box in enumerate(detected, 1):
             kind = "unknown_line" if compare_lines else "print"
             if classify_script:
-                if permit.revoked():
-                    return None
-                label = _classify_line(pixels, width, box)
-                classifications.append(label)
-                kind = _planner_kind(label)
+                kind = _planner_kind(classifications[i - 1])
             regions.append(dict(id=f"line-{i}", kind=kind, origin="detected",
                                 bbox=_planner_bounds(box, width, height)))
     except (ImportError, ValueError):

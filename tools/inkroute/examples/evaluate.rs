@@ -24,6 +24,34 @@ fn read_input(limit: u64) -> io::Result<Vec<u8>> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let first = args.next().ok_or("missing width")?;
+    if first == "--script-slant-v2" && args.next().is_none() {
+        // Each unpadded grayscale line has a big-endian width and height.
+        const MAX_LINES: usize = 32;
+        const MAX_PIXELS: usize = 4 * 1024 * 1024;
+        let bytes = read_input((MAX_PIXELS + 8 * MAX_LINES) as u64)?;
+        let mut frames = bytes.as_slice();
+        let mut remaining = MAX_PIXELS;
+        let mut labels = Vec::new();
+        while !frames.is_empty() {
+            if labels.len() == MAX_LINES {
+                return Err("too many lines".into());
+            }
+            let (w, rest) = frames.split_first_chunk().ok_or("missing width")?;
+            let (h, rest) = rest.split_first_chunk().ok_or("missing height")?;
+            let (width, height) = (u32::from_be_bytes(*w), u32::from_be_bytes(*h));
+            let size = u64::from(width) * u64::from(height);
+            if size == 0 || size > remaining as u64 || size > rest.len() as u64 {
+                return Err("invalid line frame".into());
+            }
+            let (pixels, next) = rest.split_at(size as usize);
+            let crop = Crop::new(width, height, pixels).map_err(|_| "invalid line")?;
+            labels.push(crop.classify_script());
+            remaining -= pixels.len();
+            frames = next;
+        }
+        println!("{}", serde_json::to_string(&labels)?);
+        return Ok(());
+    }
     if first == "--source-bounds-v1" && args.next().is_none() {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]

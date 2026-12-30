@@ -1,80 +1,59 @@
-"""Synthetic geometry tests for the pixel-only inclination heuristic."""
+"""Private Rust classifier transport; no OCR workers or external pages."""
 
-import random
+import json
+import struct
+import subprocess
 import unittest
+from unittest.mock import patch
 
 from consumer.script import classify
 
 
-WIDTH, HEIGHT = 240, 66
-BOX = (12, 7, 214, 50)
+PRINT = dict(kind="print", reason="upright_strokes", slant=0)
 
 
-def _strokes(slopes, *, paper=249, ink=33, thickness=3):
-    pixels = bytearray([paper]) * (WIDTH * HEIGHT)
-    for i, slope in enumerate(slopes):
-        for dy in range(i % 3, 44 - i % 4):
-            x = 33 + 35*i + round(slope * (dy - 22) / 100)
-            pos = (10 + dy) * WIDTH + x
-            pixels[pos:pos+thickness] = bytes([ink]) * thickness
-    return bytes(pixels)
+class ScriptTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.invoke = self.enterContext(patch("consumer.host.invoke"))
+        self.permit = object()
 
+    def classify(self, boxes):
+        return classify(bytes(range(96)), 12, boxes, layout="/layout", permit=self.permit)
 
-class ScriptTests(unittest.TestCase):
-    def test_upright_and_both_signs(self):
-        for slope, kind in ((0, 'print'), (35, 'cursive_line'), (-40, 'cursive_line'),
-                            (100, 'cursive_line')):
-            with self.subTest(slope=slope):
-                result = classify(_strokes([slope]*5), WIDTH, BOX)
-                self.assertEqual(set(result), {'kind', 'reason', 'slant'})
-                self.assertEqual(result['kind'], kind)
-                self.assertRegex(result['reason'], r'^[a-z]+(?:_[a-z]+)*$')
-                self.assertIs(type(result['slant']), int)
-                self.assertLessEqual(abs(result['slant'] - slope), 5)
+    def test_batch_is_ordered_unpadded_and_permit_bound(self):
+        boxes = [[5, 5, 3, 2], [1, 0, 4, 2]]
+        labels = [dict(kind="unknown", reason="uncertain_slant", slant=-125),
+                  dict(kind="cursive_line", reason="inclined_strokes", slant=35)]
+        self.invoke.return_value = json.dumps(labels).encode()
+        self.assertEqual(self.classify(boxes), labels)
+        frames = (struct.pack(">II", 3, 2) + b"ABCMNO" + struct.pack(">II", 4, 2)
+                  + bytes([1, 2, 3, 4, 13, 14, 15, 16]))
+        self.invoke.assert_called_once_with(["/layout", "--script-slant-v2"], frames, 4096,
+                                            permit=self.permit)
 
-    def test_faint_ink(self):
-        result = classify(_strokes([-30]*5, paper=217, ink=210), WIDTH, BOX)
-        self.assertEqual(result['kind'], 'cursive_line')
-        self.assertLessEqual(abs(result['slant'] + 30), 5)
+    def test_invalid_dimensions_or_counts_never_dispatch(self):
+        for boxes in ([], [[0, 0, 1, 1]] * 33, [[-1, 0, 1, 1]], [[0, 1, 13, 1]],
+                      [[0, 1, 1, 0]], [[0, 7, 2, 2]]):
+            with self.subTest(boxes=boxes), self.assertRaises(ValueError):
+                self.classify(boxes)
+        self.invoke.assert_not_called()
 
-    def test_only_half_open_box_affects_result(self):
-        original = _strokes([25]*5)
-        l, t, w, h = BOX
-        r, b = l + w, t + h
-        pixels = bytearray(WIDTH * HEIGHT)
-        for y in range(t, b):
-            pixels[y*WIDTH+l:y*WIDTH+r] = original[y*WIDTH+l:y*WIDTH+r]
-        cropped = b''.join(original[y*WIDTH+l:y*WIDTH+r] for y in range(t, b))
-        expected = classify(original, WIDTH, BOX)
-        self.assertEqual(expected['kind'], 'cursive_line')
-        self.assertEqual(classify(bytes(pixels), WIDTH, list(BOX)), expected)
-        self.assertEqual(classify(cropped, r-l, (0, 0, r-l, b-t)), expected)
+    def test_malformed_replies_are_not_abstentions(self):
+        cases = [None, PRINT, [], [PRINT, PRINT], [None], [dict(PRINT, extra=1)]]
+        cases.extend([dict(PRINT, **change)] for change in (
+            dict(slant=False), dict(slant=0.0), dict(slant=1), dict(slant=10), dict(slant=None),
+            dict(kind="cursive_line"), dict(reason="weak_strokes"), dict(kind="mixed"),
+            dict(kind="unknown", reason="weak_strokes"),
+            dict(kind="cursive_line", reason="inclined_strokes", slant=125)))
+        for raw in [json.dumps(case).encode() for case in cases] + [
+                b'[{"kind":"print","reason":"upright_strokes","slant":0,"slant":0}]',
+                b"[" * 4000, b"\xff"]:
+            self.invoke.return_value = raw
+            with self.subTest(raw=raw[:96]), self.assertRaises(ValueError):
+                self.classify([[0, 0, 10, 3]])
 
-    def test_insufficient_or_conflicting_strokes(self):
-        rng = random.Random(13)
-        noise = bytes(37 if rng.randrange(13) == 0 else 247 for _ in range(WIDTH*HEIGHT))
-        for pixels in (_strokes([]), _strokes([35]), _strokes([35, -35, 35, -35]), noise):
-            with self.subTest(case=pixels.count(33)):
-                self.assertEqual(classify(pixels, WIDTH, BOX)['kind'], 'unknown')
-
-    def test_horizontal_rule(self):
-        pixels = b'\xff' * (20*WIDTH) + b'\x00' * (2*WIDTH) + b'\xff' * (44*WIDTH)
-        self.assertEqual(classify(pixels, WIDTH, BOX)['kind'], 'unknown')
-
-    def test_at_pixel_budget(self):
-        width = height = 2000
-        row = (b'\x20'*22 + b'\xff'*28) * 40
-        self.assertEqual(classify(row*height, width, (0, 0, width, height))['kind'], 'print')
-
-    def test_invalid_and_over_budget(self):
-        for pixels, stride, box in ((b'', 0, BOX), (b'\xff', WIDTH, BOX),
-                                    (_strokes([]), WIDTH, (0, 0, WIDTH+1, HEIGHT)),
-                                    (bytes(4_200_000), 2000, (0, 0, 2000, 2100))):
-            with self.subTest(stride=stride, box=box):
-                result = classify(pixels, stride, box)
-                self.assertEqual(result['kind'], 'unknown')
-                self.assertIsNone(result['slant'])
-
-
-if __name__ == '__main__':
-    unittest.main()
+    def test_dispatch_failures_propagate_as_invalid_classification(self):
+        for failure in (PermissionError(), FileNotFoundError(), subprocess.TimeoutExpired([], 5)):
+            self.invoke.side_effect = failure
+            with self.subTest(failure=failure), self.assertRaises(ValueError):
+                self.classify([[0, 0, 10, 3]])
