@@ -62,14 +62,18 @@ pub(crate) fn assemble(
     }
     if options.side_fields {
         // Blocked layouts may retain detections, but have no line IDs to link.
-        let pairs = match layout.gutter {
-            Some(gutter) if layout.grid.is_none() && draft.reason.is_none() => {
-                side::pairs(&layout.lines, gutter)
-            }
-            _ => Vec::new(),
-        };
-        inner["side_fields_version"] = json!(1);
-        inner["side_fields"] = serde_json::to_value(pairs).map_err(|_| Abort::InvalidReport)?;
+        let partial = options.allow_missing_value;
+        let links = layout
+            .gutter
+            .filter(|_| layout.grid.is_none() && draft.reason.is_none())
+            .and_then(|gutter| side::link(&layout.lines, gutter, partial))
+            .unwrap_or_default();
+        if partial {
+            inner["unpaired_label_line_id"] = json!(links.unpaired_label_line_id);
+        }
+        inner["side_fields_version"] = json!(if partial { 2 } else { 1 });
+        inner["side_fields"] =
+            serde_json::to_value(links.pairs).map_err(|_| Abort::InvalidReport)?;
     }
     if options.paragraphs {
         let grid_top = layout

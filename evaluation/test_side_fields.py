@@ -86,24 +86,33 @@ class SideFieldBenchmarkTests(unittest.TestCase):
         by_hash = {sha256(image.tobytes()).hexdigest(): (key, refs, links)
                    for key, (image, refs, links) in fixtures.items()}
 
-        def draft(binary, image, vision, *, side_fields):
+        key, control, refs = side_fields.gap_control(native=False)
+        by_hash[sha256(control.tobytes()).hexdigest()] = (key, refs, ())
+
+        def draft(binary, image, vision, *, side_fields, allow_missing_value=False):
             self.assertEqual((binary, vision, side_fields), (launcher, None, True))
             digest = sha256(image.tobytes()).hexdigest()
             key, refs, links = by_hash[digest]
             lines = []
-            if key in {"side_three_rows", "aligned_short_fragments"}:
+            recovered = allow_missing_value and key in {"missing_side_value", "unequal_verse"}
+            if recovered or key in {"side_three_rows", "aligned_short_fragments"}:
                 lines = [dict(id=f"line-{i + 1}", pixel_bounds=ref["box"], text=None,
                               cell=None, status="manual", attempts=[])
                          for i, ref in enumerate(refs)]
                 predictions = links or tuple((i, i + 4) for i in range(4))
+                if key == "unequal_verse":
+                    predictions = ((0, 4), (2, 5), (3, 6))
             else:
                 predictions = ()
             pairs = [dict(label_line_id=lines[i]["id"], value_line_id=lines[j]["id"])
                      for i, j in predictions]
-            return dict(draft_version=1, side_fields_version=1, baseline=BASELINE, page_sha256=digest,
-                        layout_status="Scanned" if lines else "Unsplit",
-                        reason=None if lines else "unsplit", lines=lines,
-                        detected=[line["pixel_bounds"] for line in lines], side_fields=pairs), 5
+            report = dict(draft_version=1, side_fields_version=1, baseline=BASELINE, page_sha256=digest,
+                          layout_status="Scanned" if lines else "Unsplit",
+                          reason=None if lines else "unsplit", lines=lines,
+                          detected=[line["pixel_bounds"] for line in lines], side_fields=pairs)
+            if allow_missing_value:
+                report.update(side_fields_version=2, unpaired_label_line_id="line-2" if recovered else None)
+            return report, 5
 
         with patch.object(field_pairs, "invoke", side_effect=draft) as invoke:
             result = side_fields.benchmark(launcher)
@@ -115,13 +124,44 @@ class SideFieldBenchmarkTests(unittest.TestCase):
         self.assertNotIn("field_pairs", result["totals"])
         self.assertNotIn("char", result["totals"])
 
+        with patch.object(field_pairs, "invoke", side_effect=draft) as invoke:
+            recovered = side_fields.benchmark(launcher, allow_missing_value=True)
+        self.assertEqual([call.kwargs for call in invoke.call_args_list],
+                         [dict(side_fields=True, allow_missing_value=True)] * 9)
+        probe = recovered["gap_control"]
+        self.assertEqual(probe["fixture"], "unequal_verse")
+        self.assertEqual(probe["counts"]["side_fields"]["pair_fp"], 3)
+        self.assertEqual(probe["counts"]["side_fields"]["unpaired_fp"], 1)
+        self.assertEqual((recovered["protocol"], recovered["side_fields_version"]),
+                         ("synthetic-side-fields-v2", 2))
+        self.assertEqual(recovered["totals"]["side_fields"],
+                         dict(reference_pairs=10, emitted_pairs=10, pair_tp=6, pair_fp=4, pair_fn=4,
+                              unpaired_tp=1, unpaired_fp=0, unpaired_fn=0))
+        self.assertEqual([p["page_sha256"] for p in recovered["pages"]],
+                         [p["page_sha256"] for p in result["pages"]])
+
+    def test_unpaired_label_is_scored_separately_from_links(self):
+        _, _, refs = side_fields.gap_control(native=False)
+        lines = [dict(id=f"line-{i + 1}", pixel_bounds=ref["box"]) for i, ref in enumerate(refs)]
+        for target, marker, expected in ((None, "line-2", (0, 1, 0)), (1, None, (0, 0, 1)),
+                                         (1, "line-3", (0, 1, 1)), (1, "line-2", (1, 0, 0))):
+            report = dict(side_fields_version=2, side_fields=[], unpaired_label_line_id=marker,
+                          lines=lines, detected=[line["pixel_bounds"] for line in lines])
+            counts = field_pairs.score_field_pairs(refs, (), report, side_fields=True,
+                                                   expected_unpaired=target)
+            self.assertEqual((counts["unpaired_tp"], counts["unpaired_fp"], counts["unpaired_fn"]), expected)
+
     def test_cli_accepts_vision_and_hides_paths_on_failure(self):
         launcher, worker = Path("/fake/launcher"), Path("/fake/worker")
         argv = [str(launcher), "--vision", str(worker)]
         with (patch.object(side_fields, "benchmark", return_value={"pages": []}) as run,
               redirect_stdout(StringIO()) as output):
             side_fields.main(argv)
-        run.assert_called_once_with(launcher, worker)
+        run.assert_called_once_with(launcher, worker, allow_missing_value=False)
+        with (patch.object(side_fields, "benchmark", return_value={}) as run,
+              redirect_stdout(StringIO())):
+            side_fields.main(argv + ["--allow-missing-value"])
+        run.assert_called_once_with(launcher, worker, allow_missing_value=True)
         self.assertEqual(json.loads(output.getvalue()), {"pages": []})
         with (patch.object(side_fields, "benchmark", side_effect=RuntimeError(str(worker))),
               redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as diagnostic,

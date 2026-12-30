@@ -89,6 +89,7 @@ jobs:
           bash evaluation/pages.sh --paragraphs
           bash evaluation/pages.sh --field-pairs
           bash evaluation/pages.sh --side-fields
+          bash evaluation/pages.sh --side-fields --allow-missing-value
       - name: Exercise live cancellation with packaged binaries and a synthetic worker
         env:
           INKROUTE_PLANNER_BIN: ${{ github.workspace }}/result/bin/inkroute

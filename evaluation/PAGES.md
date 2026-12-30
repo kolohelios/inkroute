@@ -106,6 +106,32 @@ The links are review suggestions, not evidence that the left column contains
 labels. This suite does not test
 spanning headings, historical handwriting or time saved in review.
 
+### One missing value
+
+```sh
+bash evaluation/pages.sh --side-fields --allow-missing-value
+bash evaluation/pages.sh --side-fields --allow-missing-value --vision  # macOS
+```
+
+`synthetic-side-fields-v2` keeps the same eight pages, directed targets and
+link scoring. It requests [one unpaired label](../consumer/DRAFT.md#one-unpaired-label).
+The marker is scored separately against the localized second label of the
+incomplete form (`unpaired_tp`, `unpaired_fp`, `unpaired_fn`). Losing that
+label entirely is a miss even if all remaining links are correct.
+
+On matching portable and Apple Silicon Vision inputs, correct links went
+from 7 to 10, misses from 3 to 0 and false links stayed at 3. Only the form
+with one missing value gained links: `1 → 5`, `3 → 6`, `4 → 7`. The marker
+correctly identified `line-2`. Both normalized readings matched on all ten
+correct Vision links. The original parallel verse still produced false links.
+
+**Separate negative control:** `gap_control` reports a ninth page outside
+`pages`, `totals` and their elapsed time. Two independent stanzas imitate a
+form with an interior gap. The portable detector proposed three false links
+and one false marker where v1 abstained. Do not infer that an unpaired label
+proves a value is missing. This is a development comparison, not a measure
+of general form accuracy.
+
 ## Paragraph development suite
 
 ```sh

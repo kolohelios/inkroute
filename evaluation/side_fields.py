@@ -46,7 +46,7 @@ def side_field_pages(*, native):
         (726, "The road bends", "The stars will dim"),
     ), size=35), ())
 
-    # The detector abstains here. The remaining three true links must still
+    # The v1 detector abstains here. The remaining three true links must still
     # count in recall, with the second value absent from the reference.
     missing = tuple((y, label, None if i == 1 else value)
                     for i, (y, label, value) in enumerate(_FOUR_ROWS))
@@ -73,19 +73,44 @@ def side_field_pages(*, native):
     )), ())
 
 
-def benchmark(binary, vision=None):
-    """Run only the side-fields-enabled benchmark, without OCR templates."""
-    return field_pairs.run_benchmark(binary, vision, fixtures=side_field_pages,
-                                     count=FIXTURE_COUNT, protocol=PROTOCOL, side_fields=True)
+def gap_control(*, native):
+    """Separate negative probe: unequal stanzas, not aligned fields."""
+    return _columns(native, "unequal_verse", (
+        (184, "Rain falls", "Above the old bridge"),
+        (374, "Night falls", None),
+        (564, "Wind stirs", "a swallow turns west"),
+        (754, "I wait", "and follows the sun"),
+    ))
+
+
+def benchmark(binary, vision=None, *, allow_missing_value=False):
+    """Keep the eight-page comparison independent of the extra negative probe."""
+    protocol = "synthetic-side-fields-v2" if allow_missing_value else PROTOCOL
+    result = field_pairs.run_benchmark(binary, vision, fixtures=side_field_pages,
+                                       count=FIXTURE_COUNT, protocol=protocol, side_fields=True,
+                                       allow_missing_value=allow_missing_value,
+                                       unpaired_targets={"missing_side_value": 1})
+    if allow_missing_value:
+        def control(*, native):
+            yield (*gap_control(native=native), ())
+
+        probe = field_pairs.run_benchmark(binary, vision, fixtures=control, count=1,
+                                          protocol="synthetic-gap-control-v1", side_fields=True,
+                                          allow_missing_value=True)
+        if any(probe[key] != result[key] for key in ("launcher_sha256", "worker_sha256")):
+            raise ValueError("changed control configuration")
+        result["gap_control"] = probe["pages"][0]
+    return result
 
 
 def main(argv=None):
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--vision", type=Path)
+    parser.add_argument("--allow-missing-value", action="store_true")
     args = parser.parse_args(argv)
     try:
-        result = benchmark(args.binary, args.vision)
+        result = benchmark(args.binary, args.vision, allow_missing_value=args.allow_missing_value)
     except (ValueError, OSError, RuntimeError):
         parser.exit(1, "side-fields benchmark failed\n")
     print(json.dumps(result, allow_nan=False, indent=2))
