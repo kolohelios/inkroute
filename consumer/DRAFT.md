@@ -77,6 +77,36 @@ requests RevCity, and `unknown` stays manual (`mixed` / `segment` in the v1
 planner, **not** a request to compare workers). This is not a confidence score.
 Italic print can appear cursive and upright handwriting can appear printed.
 
+## Compare two independent readings
+
+Use `--compare-lines` **instead of** `--classify-script` to request two
+readings of every proposal, regardless of likely script. Both worker paths
+and the independently recorded RevCity pin are mandatory. Use only a trusted
+[RevCity installation](../adapters/revcity/README.md#record-and-verify-a-runtime-pin)
+on Apple Silicon macOS and synthetic images authorized for **both** workers.
+
+```sh
+"$draft/bin/inkroute" draft --allow-synthetic-draft --page 1 --compare-lines \
+  --vision-worker "$out/inkroute-vision" \
+  --revcity-worker "${runtime:?}/inkroute-revcity" --revcity-pin "${INKROUTE_REVCITY_PIN:?}" \
+  < evaluation/register.png > "$out/comparison.json"
+```
+
+`baseline: "compare-lines-v1"` uses the same layout and original padded
+line pixels, with planner kind `unknown_line` and action `compare`. Each line
+has `status: "comparison"` and **null `text`**. Display both `attempts` with
+their own engine, status, text and provenance. The fixed order (Vision then
+RevCity) is not a preference. Even identical readings or one failed attempt
+never select a winner. A second attempt is planned before either result is
+known; it is not a retry. Integrity failure or observed cancellation withholds
+the entire report. The same RevCity gate and 180-second page budget apply.
+
+Two attempts per line allow **16 proposals**. More yield `attempt_limit`,
+geometry and no OCR, not a partial comparison. This is a diagnostic mode:
+[the five synthetic pages](../evaluation/PAGES.md#paired-line-comparison)
+took much longer without adding exact readings. Vision remains the default
+route when configured.
+
 ## Input and output
 
 - Supply `--allow-synthetic-draft` each time and a decimal `--page` from 1 to
@@ -113,10 +143,10 @@ Italic print can appear cursive and upright handwriting can appear printed.
   SHA-256, and attempt engine/status/text and worker executable SHA-256 (null
   if unavailable; Vision `runtime_sha256` is null). Digests are not trust proofs.
 - A non-null `reason` (e.g. `unresolved_grid`, `unresolved_columns` or `attempt_limit`
-  above 32 proposals) can be a valid report with no lines or OCR. Null is not
-  a completeness claim. Omitting the worker gives eligible lines `manual`
-  with no attempts; a configured but missing/unreadable worker yields an
-  `unavailable` attempt, not manual mode. There is no automatic fallback or retry.
+  above 32 attempts) can be a valid report with no lines or OCR. Null is not
+  a completeness claim. Outside comparison mode, an unconfigured route stays
+  `manual`. A missing configured Vision worker yields `unavailable`; an
+  invalid active RevCity installation can invalidate the report. There is no automatic fallback or retry.
 
 ## Trust and supervision
 

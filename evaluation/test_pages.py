@@ -91,6 +91,39 @@ class PageTests(unittest.TestCase):
             for slot in refs:
                 self.assertNotIn(slot["text"], serialized)
 
+    def test_compare_benchmark_projects_both_workers_and_counts_refusals(self):
+        image = Image.new("L", (64, 64), 255)
+        box = [3, 4, 20, 6]
+        reference = [dict(box=box, style="print", field="name", cell=None, text="Vale")]
+        line = dict(pixel_bounds=box, cell=None, text=None, status="comparison", attempts=[
+            dict(engine="apple_vision", status="text", text="Vole"),
+            dict(engine="revcity", status="text", text="Vale")])
+        scanned = report_for(image, layout_status="Scanned", detected=[box], lines=[line], reason=None)
+        with TemporaryDirectory() as tmp:
+            worker = Path(tmp) / "inkroute-revcity"
+            worker.write_bytes(b"worker")
+            worker.chmod(0o700)
+            vision = Path(tmp) / "vision"
+            vision.write_bytes(b"vision")
+            vision.chmod(0o700)
+            for attempt, path in zip(line["attempts"], (vision, worker), strict=True):
+                attempt["worker_sha256"] = sha256(path.read_bytes()).hexdigest()
+            with (patch.object(pages, "pages", return_value=[(key, image, reference) for key in KEYS]),
+                  patch.object(pages, "invoke", side_effect=[(scanned, 3)] * 4 + [(report_for(image), 2)]) as run):
+                result = pages.benchmark(vision, vision, compare_lines=True, revcity=str(worker), revcity_pin="a" * 64)
+                run.assert_called_with(vision, image, vision, compare_lines=True, revcity=worker, revcity_pin="a" * 64)
+                run.side_effect = [(scanned, 3)]
+                line["attempts"][1]["worker_sha256"] = "0" * 64
+                with self.assertRaisesRegex(ValueError, "worker changed"):
+                    pages.benchmark(vision, vision, compare_lines=True, revcity=worker, revcity_pin="a" * 64)
+        self.assertEqual((result["mode"], result["baseline"]), ("comparison", "compare-lines-v1"))
+        totals = result["totals"]
+        self.assertEqual(totals["pairs"]["revcity_only_exact"], 4)
+        self.assertEqual(totals["pairs"]["neither_exact"], 1)
+        self.assertEqual(totals["apple_vision"]["char"], dict(edits=8, units=20))
+        self.assertEqual(totals["revcity"]["char"], dict(edits=4, units=20))
+        self.assertNotIn("Vole", json.dumps(result))
+
     def test_script_benchmark_counts_all_targets_and_attempts(self):
         image = Image.new("L", (64, 64), 255)
         boxes = [[3, y, 20, 6] for y in (3, 13, 23, 33, 43)]
@@ -173,6 +206,7 @@ class PageTests(unittest.TestCase):
         binary, vision = Path("unused-launcher"), Path("unused-vision")
         worker, pin = Path("/synthetic/inkroute-revcity"), "a" * 64
         invalid = (dict(vision=None), dict(revcity=worker), dict(revcity_pin=pin),
+                   dict(compare_lines=True), dict(compare_lines=True, classify_script=False),
                    dict(classify_script=False, revcity=worker, revcity_pin=pin),
                    dict(revcity=Path("relative"), revcity_pin=pin),
                    dict(revcity=worker, revcity_pin="g" * 64),
@@ -190,7 +224,7 @@ class PageTests(unittest.TestCase):
             with redirect_stdout(StringIO()) as output:
                 pages.main(argv)
             self.assertEqual(json.loads(output.getvalue()), {"mode": "script_routing"})
-            run.assert_called_once_with(Path(argv[0]), Path(argv[2]), classify_script=True,
+            run.assert_called_once_with(Path(argv[0]), Path(argv[2]), classify_script=True, compare_lines=False,
                                         revcity=Path(argv[5]), revcity_pin=argv[7])
         for invalid in (argv[:-2], argv[:3] + argv[4:], argv[:1] + argv[3:], argv + ["/synthetic/document"]):
             with (self.subTest(invalid=invalid), redirect_stdout(StringIO()) as output,

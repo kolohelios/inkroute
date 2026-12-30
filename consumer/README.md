@@ -136,6 +136,12 @@ The grant binds those settings; the child checks the proposed routes against
 the page pixels again. Authorize every configured route, not just print crops.
 This mode performed worse on the synthetic development pages and is off by default.
 
+Alternatively, set `compare_lines=True` with **both** worker paths and the
+pin in `inputs` before granting permission. Do not combine with script routing.
+[Comparison](DRAFT.md#compare-two-independent-readings) preserves two unranked
+attempts per line and leaves the line's own text null. The grant binds the
+mode, so a single-engine grant cannot be reused to request comparisons.
+
 The trusted layout process sees the page; the worker sees only individual
 padded crops. A selection grant or the reviewed `PagePermit` below cannot
 start this operation. A `DraftPermit` matches one page number, dimensions,
@@ -175,7 +181,7 @@ discard the draft (`None`). No acceptance, saving or automatic retry.
   configured print route; missing configuration leaves manual lines.
 - `reason` is null for ordinary drafts, **not** a completeness claim. Blank,
   unsplit or over-limit scans return geometry but no lines or OCR (`no_lines`,
-  `unsplit`, `layout_limit`, `attempt_limit` above 32 lines total, or `crop_limit`
+  `unsplit`, `layout_limit`, `attempt_limit` above 32 attempts (16 paired lines), or `crop_limit`
   for oversized padded crops). Never replace a failed scan with full-page OCR.
   See the [whole-page scoring example](../evaluation/README.md#unassisted-synthetic-print).
 

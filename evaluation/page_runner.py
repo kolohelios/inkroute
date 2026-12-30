@@ -83,14 +83,39 @@ def _capture(argv, png, cwd):
     return report
 
 
+def _valid_pin(pin):
+    return type(pin) is str and re.fullmatch(r"[0-9a-fA-F]{64}", pin)
+
+
+def _expected_attempt(attempt, engine, crop_size, digest, pin):
+    _check(type(attempt) is dict)
+    status, text = attempt["status"], attempt["text"]
+    _check(type(status) is str and status in STATUSES)
+    _check((type(text) is str and bool(text.encode("utf-8"))) if status == "text" else text is None)
+    runtime_digest = None
+    if engine == REVCITY:
+        if max(crop_size) > MAX_REVCITY_ASPECT * min(crop_size):
+            _check(status == "unavailable")  # Over the padded aspect limit: never dispatched.
+        elif status != "unavailable" or attempt["runtime_sha256"] is not None:
+            # A dispatched worker can report unavailable; predispatch refusal has no runtime digest.
+            runtime_digest = pin.lower()
+    return dict(engine=engine, status=status, text=text, worker_sha256=digest,
+                runtime_sha256=runtime_digest)
+
+
 def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
-              revcity_digest=None, revcity_pin=None):
+              revcity_digest=None, revcity_pin=None, compare_lines=False):
+    _check(type(compare_lines) is bool)
+    if compare_lines:
+        _check(not classify_script and configured and digest is not None
+               and revcity_digest is not None and _valid_pin(revcity_pin))
     _check(raw.endswith(b"\n") and raw.count(b"\n") == 1)
     report = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     width, height = page.size
     header = dict(draft_version=1, page=1, width=width, height=height,
                   page_sha256=sha256(pixels).hexdigest(), review_required=True,
-                  baseline="script-slant-v1" if classify_script else BASELINE)
+                  baseline=("compare-lines-v1" if compare_lines else
+                            "script-slant-v1" if classify_script else BASELINE))
     layout_fields = {"detected", "uncovered", "faint", "gutter", "grid"}
     _check(type(report) is dict and
            report.keys() == header.keys() | layout_fields | {"layout_status", "reason", "lines"})
@@ -103,7 +128,8 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
     reason = {"Unsplit": "unsplit", "LimitReached": "layout_limit",
               "UnresolvedColumns": "unresolved_columns", "UnresolvedGrid": "unresolved_grid"}.get(status)
     if status == "Scanned":
-        reason = ("no_lines" if not detected else "attempt_limit" if len(detected) > 32 else
+        attempt_limit = 16 if compare_lines else 32
+        reason = ("no_lines" if not detected else "attempt_limit" if len(detected) > attempt_limit else
                   "crop_limit" if any((w + 2*PADDING) * (h + 2*PADDING) > MAX_PIXELS
                                       for _, _, w, h in detected) else None)
     lines = report["lines"]
@@ -117,8 +143,9 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
         if classify_script:
             label = classify(pixels, width, box)
             kind = label["kind"]
-        region_kind, engine = {"print": ("print", VISION), "cursive_line": ("cursive_line", REVCITY),
-                               "unknown": ("mixed", None)}[kind]
+        region_kind, engine = (("unknown_line", None) if compare_lines else
+                               {"print": ("print", VISION), "cursive_line": ("cursive_line", REVCITY),
+                                "unknown": ("mixed", None)}[kind])
         expected = dict(id=key, region=dict(id=key, kind=region_kind, bbox=_planner_bounds(box, width, height)),
                         pixel_bounds=box, column=columns[i], cell=cells[i],
                         detection="faint" if box in faint else "primary",
@@ -127,44 +154,42 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
                         status="manual", text=None, attempts=[])
         if classify_script:
             expected["classification"] = label
-        is_revcity = engine == REVCITY
-        if (engine == VISION and configured) or (is_revcity and revcity_digest is not None):
+        engines = []
+        if compare_lines:
+            engines = [VISION, REVCITY]
+        elif (engine == VISION and configured) or (engine == REVCITY and revcity_digest is not None):
+            engines = [engine]
+        if engines:
             _check(type(line) is dict)
-            status, text = line["status"], line["text"]
-            _check(type(status) is str and status in STATUSES)
-            _check((type(text) is str and bool(text.encode("utf-8"))) if status == "text" else text is None)
+            attempts = line["attempts"]
+            _check(type(attempts) is list and len(attempts) == len(engines))
             x, y, w, h = box
             crop = ImageOps.expand(page.crop((x, y, x + w, y + h)), PADDING, fill=255)
-            runtime_digest = None
-            if is_revcity:
-                attempts = line["attempts"]
-                _check(type(attempts) is list and len(attempts) == 1 and type(attempts[0]) is dict)
-                if max(crop.size) > MAX_REVCITY_ASPECT * min(crop.size):
-                    _check(status == "unavailable")  # Over the padded aspect limit: never dispatched.
-                elif status != "unavailable" or attempts[0]["runtime_sha256"] is not None:
-                    # A worker can also report unavailable after verified dispatch.
-                    # Capacity refusal before dispatch has no runtime digest.
-                    runtime_digest = revcity_pin.lower()
-            expected.update(action="recognize", engines=[engine], missing=[], status=status, text=text,
-                            padding=PADDING, crop_sha256=sha256(crop.tobytes()).hexdigest(),
-                            attempts=[dict(engine=engine, status=status, text=text,
-                                           worker_sha256=revcity_digest if is_revcity else digest,
-                                           runtime_sha256=runtime_digest)])
+            attempts = [_expected_attempt(attempt, engine, crop.size,
+                                          revcity_digest if engine == REVCITY else digest, revcity_pin)
+                        for engine, attempt in zip(engines, attempts)]
+            status, text = (("comparison", None) if compare_lines else
+                            (attempts[0]["status"], attempts[0]["text"]))
+            expected.update(action="compare" if compare_lines else "recognize", engines=engines,
+                            missing=[], status=status, text=text, attempts=attempts,
+                            padding=PADDING, crop_sha256=sha256(crop.tobytes()).hexdigest())
         _check(json.dumps(line, sort_keys=True) == json.dumps(expected, sort_keys=True))
     return report
 
 
 def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_script: bool = False,
-           revcity: Path | None = None, revcity_pin: str | None = None) -> tuple[dict, int]:
+           revcity: Path | None = None, revcity_pin: str | None = None,
+           compare_lines: bool = False) -> tuple[dict, int]:
     """Return a validated report and subprocess wall time in ms, or raise RuntimeError.
 
-    Script routing is opt-in; RevCity requires both a launcher and its runtime pin.
+    Comparison requires both workers and excludes script routing. RevCity requires a runtime pin.
     """
     try:
-        _check(type(classify_script) is bool)
+        _check(type(classify_script) is bool and type(compare_lines) is bool)
+        if compare_lines:
+            _check(not classify_script and vision is not None and isinstance(revcity, Path))
         if revcity is not None or revcity_pin is not None:
-            _check(classify_script and revcity is not None and type(revcity_pin) is str
-                   and re.fullmatch(r"[0-9a-fA-F]{64}", revcity_pin))
+            _check((classify_script or compare_lines) and revcity is not None and _valid_pin(revcity_pin))
         _check(page.mode == "L" and all(1 <= n <= 10_000 for n in page.size)
                and page.width * page.height <= MAX_PIXELS)
         pixels = page.tobytes()
@@ -178,21 +203,24 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
             argv.extend(("--vision-worker", worker))
             digest = _worker_digest(worker)
             _check(digest is not None)
-        script_options = {}
+        options = {}
         if classify_script:
             argv.append("--classify-script")
-            script_options["classify_script"] = True
-            if revcity is not None:
-                revcity_worker = os.path.abspath(revcity)
-                argv.extend(("--revcity-worker", revcity_worker, "--revcity-pin", revcity_pin))
-                revcity_digest = _worker_digest(revcity_worker)
-                _check(revcity_digest is not None)
-                script_options.update(revcity_digest=revcity_digest, revcity_pin=revcity_pin)
+            options["classify_script"] = True
+        elif compare_lines:
+            argv.append("--compare-lines")
+            options["compare_lines"] = True
+        if revcity is not None:
+            revcity_worker = os.path.abspath(revcity)
+            argv.extend(("--revcity-worker", revcity_worker, "--revcity-pin", revcity_pin))
+            revcity_digest = _worker_digest(revcity_worker)
+            _check(revcity_digest is not None)
+            options.update(revcity_digest=revcity_digest, revcity_pin=revcity_pin)
         with TemporaryDirectory(prefix="inkroute-page-") as cwd:
             start = monotonic()
             raw = _capture(argv, png.getvalue(), cwd)
             elapsed_ms = int((monotonic() - start) * 1000)
-        return _validate(raw, page, pixels, vision is not None, digest, **script_options), elapsed_ms
+        return _validate(raw, page, pixels, vision is not None, digest, **options), elapsed_ms
     except (TimeoutError, subprocess.TimeoutExpired):
         raise RuntimeError("draft timed out") from None
     except (OSError, ValueError, TypeError, KeyError, RecursionError, EOFError, ImportError):
