@@ -2,8 +2,9 @@
 
 ## Decision
 
-Start with a deterministic planner that an application can call without giving it
-a document. Keep layout, routing, recognition and human review separate. The caller
+The [page-to-draft roadmap](../../ROADMAP.md) places layout, classification,
+routing, recognition and reconstruction inside Inkroute. The deterministic
+planner remains independently callable without giving it a document. The caller
 owns originals, consent, persistence and acceptance. Inkroute has no genealogy
 schema, person IDs, document paths or database access. A plan is not permission
 to read a page. No operation in this specification requires a network service.
@@ -295,7 +296,7 @@ neither planner v1 nor worker v1 and grants no approval for real material.
    host rechecks the original before a separate, explicit save. Preserve earlier
    readings and edits. No implicit training on corrections.
 
-## Small follow-up PRs
+## Component status and follow-ups
 
 1. **Adapter contract and fake worker.** The experimental transport above
    exercises synthetic crops. Add host resource controls before real workloads.
@@ -311,8 +312,9 @@ neither planner v1 nor worker v1 and grants no approval for real material.
    time. Keep fixtures synthetic and document their provenance.
 5. **Consumer integration.** Follow the [planner consumer contract](../../consumer/README.md).
    Pin a released flake in a separate Kinledger PR.
-   Inkroute supplies planning and bounded worker transport; Kinledger owns
-   source/permission checks, runtime pins and host containment, review and save.
+   Inkroute owns the recognition pipeline and worker controls. Kinledger owns
+   original access, source and permission checks, review and save. The deployment
+   must provision trusted runtime pins and contain the host.
    Probe versions and opt in per installation. A failed plan leaves the existing
    manual reader usable. Use synthetic end-to-end tests including stale originals,
    refusal and retry. No new database write or external processing permission.

@@ -176,3 +176,30 @@ The missing date costs all 11 characters, coincidentally the same edit count
 as RevCity's `e3`. The separate omission count matters. There were no splits,
 merges or spurious boxes and just **one** comparable reading-order pair, with
 no inversion. Do not infer reliable reading order from that single pair.
+
+## Complete-page acceptance target
+
+The [roadmap](../ROADMAP.md) targets a local-first workflow from an authorized
+whole page to a reviewable structured draft: a handwritten historical census
+with rows and columns, a typed certificate with named fields, and a handwritten
+letter with ordered text blocks. This is a future evaluation, not a capability
+demonstrated by the smoke tests above.
+
+- **Unassisted first pass:** Start with the page alone, with no supplied labels,
+  crops, reading order, or engine decisions. Freeze the draft before review.
+  Against independent references, score structure, reading order, and text or
+  field accuracy over the whole page. Count omitted regions and explicit
+  abstentions separately; neither earns transcription credit.
+- **Assisted recovery:** Report a separate result after reviewer intervention.
+  Count added or repaired regions, reordered content, candidate selections, and
+  text corrections. Measure actual review time and edits to reach an accepted
+  draft, and compare with manual transcription to the same review standard.
+- **Alternatives and provenance:** Report how often alternatives are offered,
+  contain the reference, and are selected by reviewers; do not credit a correct
+  unselected alternative as first-pass text. Trace draft entries and alternatives
+  to source regions, local engine attempts, and reviewer changes.
+- **Held-out evaluation:** Group related pages by document, volume, hand, or
+  template so no group spans development and held-out splits. Report
+  results by page type with denominators, failure modes, and limits on
+  generalization. Use synthetic fixtures now. Later, evaluate approved,
+  licensed public historical pages separately outside the repository.
