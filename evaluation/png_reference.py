@@ -1,4 +1,4 @@
-"""Decode only the minimal PNG profile used for synthetic draft pages."""
+"""Frozen Python/Pillow draft PNG reference for evaluation only, never packaged."""
 
 from io import BytesIO
 from struct import unpack_from

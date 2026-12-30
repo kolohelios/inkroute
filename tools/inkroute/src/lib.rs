@@ -5,6 +5,8 @@
 pub mod deskew;
 pub mod layout;
 pub mod paragraphs;
+#[cfg(feature = "draft-png")]
+pub mod png;
 pub mod script;
 mod worker;
 

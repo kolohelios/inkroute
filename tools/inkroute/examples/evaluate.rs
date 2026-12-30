@@ -24,6 +24,22 @@ fn read_input(limit: u64) -> io::Result<Vec<u8>> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let first = args.next().ok_or("missing width")?;
+    #[cfg(feature = "draft-png")]
+    if first == "--decode-png-v1" && args.next().is_none() {
+        let bytes = read_input(8 * 1024 * 1024)?;
+        let mut out = io::stdout().lock();
+        match inkroute::png::decode_png(&bytes) {
+            Ok(page) => {
+                out.write_all(b"PNG1")?;
+                out.write_all(&page.width.to_be_bytes())?;
+                out.write_all(&page.height.to_be_bytes())?;
+                out.write_all(&page.pixels)?;
+            }
+            Err(_) => out.write_all(b"invalid_image")?,
+        }
+        out.flush()?;
+        return Ok(());
+    }
     if first == "--script-slant-v2" && args.next().is_none() {
         // Each unpadded grayscale line has a big-endian width and height.
         const MAX_LINES: usize = 32;

@@ -190,7 +190,10 @@ route when configured.
   4,294,967,295. Send one PNG on stdin and close it: at most 8 MiB, 1–10,000
   pixels per side, at most 4,194,304 pixels total. Only non-interlaced 8-bit
   grayscale or RGB, with `IHDR`, up to 4,096 `IDAT` chunks, and `IEND`;
-  no alpha, metadata chunks or trailing bytes. RGB is converted to grayscale.
+  no alpha, metadata chunks or trailing bytes. The [Rust decoder](../tools/inkroute/src/png.rs)
+  checks every chunk CRC, one complete zlib stream and the exact filtered
+  scanline size. It reverses all five PNG filters and converts RGB to 8-bit
+  grayscale before hashing. The draft runtime no longer requires Pillow.
 - Stdout is the report, **not a log**: one LF-terminated UTF-8 JSON object,
   capped at 16 MiB, with integer `draft_version: 1` (or the version 2
   [deskew envelope](#automatic-deskew-for-tilted-print)). It contains verbatim OCR
@@ -233,7 +236,8 @@ route when configured.
 `--vision-worker` takes only a normalized absolute path to an executable the
 operator controls and trusts. Protect the binary and path ancestors from
 replacement; never take this path from a document or untrusted configuration.
-Layout sees the decoded page; each selected worker receives padded line crops. This is not
+The trusted Rust helper sees the PNG for decoding and the grayscale page for
+layout; each selected worker receives padded line crops. This is not
 a sandbox. The launcher does not fetch anything when processing the page.
 
 Use dedicated pipes with a single reader and writer. Drain output while

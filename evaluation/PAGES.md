@@ -36,6 +36,18 @@ pixel hashes. Script typography does not simulate the variation of real hands.
 These fixed development examples are neither a held-out set nor evidence of
 historical accuracy. Keep future test documents, templates and hands separate.
 
+## PNG decoder regression checks
+
+The draft package decodes the restricted PNG profile in Rust. The
+[packaged tests](test_png_cli.py) compare admission and grayscale hashes with
+an [evaluation-only Python/Pillow reference](png_reference.py), including
+all five filters, RGB rounding, split streams and malformed input. During
+migration the two packages returned identical parsed reports for 24 calls
+per mode (portable and Vision): the five font pages in grayscale and RGB,
+seven deskewed rotations, four pen variants with script classification and
+three pages with paragraph grouping. These are checks of the same synthetic
+inputs, not additional accuracy samples.
+
 ## Paragraph development suite
 
 ```sh

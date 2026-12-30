@@ -44,6 +44,8 @@
           # Keep the example out of both public Rust packages and their runtime closures.
           draftTools = recognition.overrideAttrs (old: {
             pname = "inkroute-draft-tools";
+            cargoBuildFeatures = old.cargoBuildFeatures ++ [ "draft-png" ];
+            cargoCheckFeatures = old.cargoCheckFeatures ++ [ "draft-png" ];
             outputs = [
               "out"
               "layout"
@@ -58,7 +60,6 @@
                 "$layout/libexec/inkroute-draft-layout"
             '';
           });
-          python = documentPython pkgs;
           launcher = pkgs.writeText "inkroute-draft-launcher" ''
             #!${pkgs.python3.interpreter} -IBS
             import os
@@ -70,7 +71,6 @@
 
             # Skip Nix's sitecustomize (which honors NIX_PYTHONPATH even with -I).
             sys.path.insert(0, "@consumerRoot@")
-            sys.path.append("${python}/${pkgs.python3.sitePackages}")
             from consumer.draft_cli import main
 
             raise SystemExit(main(
@@ -88,7 +88,6 @@
             "host"
             "runtime"
             "draft_cli"
-            "draft_png"
             "deskew"
             "script"
           ];
@@ -138,7 +137,7 @@
           pkgs = shaka.inputs.nixpkgs.legacyPackages.${system};
         in
         {
-          # The synthetic harness and opt-in draft share the same PNG decoder.
+          # Pillow renders fixtures and serves as an independent decoder in tests.
           document = pkgs.mkShellNoCC {
             packages = [ (documentPython pkgs) ];
           };

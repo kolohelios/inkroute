@@ -21,11 +21,12 @@ def notices(metadata):
         if package["id"] == metadata["resolve"]["root"]:
             continue
         name = f"{package['name']} {package['version']}"
-        if package["license"] not in MIT_OPTIONS:
+        zlib = package["name"] == "zlib-rs" and package["license"] == "Zlib"
+        if not zlib and package["license"] not in MIT_OPTIONS:
             raise ValueError(f"Review license options for {name}")
         root = Path(package["manifest_path"]).parent
         files = {p.name.upper(): p for p in root.iterdir() if p.is_file()}
-        required = ["LICENSE-MIT"]
+        required = ["LICENSE"] if zlib else ["LICENSE-MIT"]
         if "Unicode-3.0" in package["license"]:
             required.append("LICENSE-UNICODE")
         required.extend(key for key in ("COPYRIGHT", "COPYING", "NOTICE") if key in files)
@@ -33,10 +34,12 @@ def notices(metadata):
             text = files[key].read_text(encoding="utf-8").strip()
             if not text:
                 raise ValueError(f"Empty {key} for {name}")
+            text = "\n".join(line.rstrip() for line in text.splitlines())
             groups.setdefault(text, []).append(f"{name} ({files[key].name})")
     print("Inkroute: third-party Cargo notices")
     print("All locked crates, including build and platform-specific dependencies.")
     print("MIT terms selected where offered; Unicode terms also apply to unicode-ident.")
+    print("The optional draft PNG decoder uses zlib-rs under the Zlib license.")
     for text, sources in groups.items():
         print("\n" + "-" * 72)
         print("\n".join(sources))

@@ -54,10 +54,10 @@ prior candidates for comparison in the caller, not an Inkroute database.
 Put new recognition and reconstruction logic in the Rust library behind the
 CLI. Keep the Python evaluation harness as an independent consumer, Swift for
 Apple Vision and Python where Kraken requires it. The current `.#draft` still
-uses a Python launcher and Pillow. Paragraph grouping, deskew and script
-classification run in Rust. Move bounded image decoding next, then orchestration
-and the launcher. Compare each port on identical synthetic rasters and workers
-before retiring its predecessor;
+uses a Python launcher. Bounded PNG decoding, paragraph grouping, deskew and
+script classification run in Rust. Move page orchestration next, then the
+launcher. Compare each port on identical synthetic rasters and workers before
+retiring its predecessor;
 preserve report contracts, limits, cancellation and explicit failure states.
 
 ## Delivery order

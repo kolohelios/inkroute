@@ -10,20 +10,21 @@ Shaka-generated flake or justfile in `tools/inkroute`.
    `version`, `inkroute --version`, the consumer version allowlist and release
    copy. Review wire and policy compatibility separately from package version.
 2. Run `nix develop --no-update-lock-file --command shaka preflight` and
-   `nix develop --no-update-lock-file --command bash -ec 'cd tools/inkroute; cargo deny check'`.
+   `nix develop --no-update-lock-file --command bash -ec 'cd tools/inkroute; cargo deny --all-features check'`.
    Review changed dependency terms and notices, including build dependencies
    and all targets. Regenerate from the repository root after review:
 
    ```sh
    set -o pipefail
-   nix develop --no-update-lock-file --command cargo metadata --locked \
+   nix develop --no-update-lock-file --command cargo metadata --locked --all-features \
      --format-version 1 --manifest-path tools/inkroute/Cargo.toml \
      | python3 release/notices.py > THIRD_PARTY_NOTICES.txt
    ```
 
    The script selects MIT for the reviewed alternatives, retains supplemental
-   copyright files and includes Unicode-3.0 for `unicode-ident`. It groups
-   identical texts. Review new crates even if they declare a familiar license.
+   copyright files, and includes Unicode-3.0 for `unicode-ident` and Zlib for
+   `zlib-rs`. It groups identical texts after trimming trailing whitespace.
+   Review new crates even if they declare a familiar license.
    This inventory covers the Cargo lock, not redistribution of toolchains,
    system libraries, Nix closures, external workers, fonts or weights.
 3. Review every workflow `uses:` reference against the upstream repository
