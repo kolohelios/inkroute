@@ -114,6 +114,42 @@ branch with owner approval and no administrator bypass. Owner self-review is
 allowed. No workflow uses the environment yet. Never put a credential in a
 repository secret, a workflow input, a PR, a log or a chat message.
 
+### One-off synthetic cloud comparison
+
+A separately authorized, operator-run experiment outside the repository used
+all 24 planned payloads at `0e0c800d`: four native-font PNG images × two
+independent prompts × three routes. No strips, retries, fallback or private
+pages. This does not enable paid CI or add a sender to the checkout. Each
+reply went through the same Rust validator and scorers as the local pilot.
+All 24 validated. Generation records matched the provider, canonical model
+and individual response costs; the account usage change agreed with the sum.
+
+| Model | Verbatim fields | Raw text edits / 566 | Normalized edits / 562 | Median seconds per call | USD for four pages |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Local Qwen3-VL 2B (earlier baseline) | 13/13 | 16 | 5 | — | 0 inference fees |
+| Qwen3-VL 235B Instruct | 12/13 | 7 | 3 | 5.02 | 0.00213704 |
+| Qwen4 35B (`20261203`) | 11/13 | 6 | 2 | 2.14 | 0.00078540 |
+| Qwen4 Max (`20261115`) | 12/13 | 5 | 1 | 1.86 | 0.01488270 |
+
+Cloud total: 27,612 input and 1,608 output tokens, **$0.01780514**. Timings
+cover the inference HTTP exchange, not billing checks. The runner reserved
+against a local budget before each request, then reconciled before sending
+the next. For Max it used a 131,072-token planning allowance based on the
+bounded request bytes and [one image](https://www.alibabacloud.com/help/en/model-studio/vision),
+not the full context or a provider-enforced spend limit. The highest local
+reservation plus prior charges was $0.264456965. Neither observed costs nor
+these assumptions establish hard billing guarantees for future runs.
+
+All three cloud models transcribed the cursive letter verbatim, proposed no
+records for it, and left the registration occupation null. None missed a
+populated field or asserted an extra one. Qwen4 35B added accents to two
+census names. Max added an accent to `Corin`; the 235B model did that and
+also substituted Cyrillic U+0435 and U+0432 for Latin `e` and `v` in the
+surname. **Each wrong field was repeated in the same model's independent
+transcription.** Agreement is not verification. Cloud JSON mode also differs
+from the local grammar. These four prompt-development examples cannot establish
+which model works best on historical pages.
+
 ## Operator-provisioned local runtime
 
 Use a trusted directory outside the checkout, with no untrusted writers.
