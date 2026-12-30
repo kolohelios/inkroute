@@ -44,6 +44,17 @@ def _localized(a, b):
     return 3 * intersection >= w * h + s * t
 
 
+def localized_alignment(reference, detected):
+    """Return geometry counts and target-to-proposal matches after the IoU gate."""
+    geometry = alignment([slot["box"] for slot in reference], detected)
+    matches = geometry.pop("matches")
+    for i, match in enumerate(matches):
+        if match is not None and not _localized(reference[i]["box"], detected[match]):
+            matches[i] = None
+            geometry["weak_overlap"] = geometry.get("weak_overlap", 0) + 1
+    return geometry, matches
+
+
 def score_page(reference, report):
     """Score all emitted text in output order, regardless of geometry or status.
 
@@ -68,12 +79,7 @@ def score_page(reference, report):
     _compare(result, truth, actual)
     result["pages"] = 1
     detected = report.get("detected", [])
-    geometry = alignment([slot["box"] for slot in reference], detected)
-    matches = geometry.pop("matches")
-    for i, match in enumerate(matches):
-        if match is not None and not _localized(reference[i]["box"], detected[match]):
-            matches[i] = None
-            geometry["weak_overlap"] = geometry.get("weak_overlap", 0) + 1
+    geometry, matches = localized_alignment(reference, detected)
     order = [m for m in matches if m is not None]
     result["unresolved_text"] = matches.count(None)
     result["geometry"].update(geometry)

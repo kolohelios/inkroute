@@ -117,3 +117,42 @@ attributed names rose from 5/8 to 8/8 and dates from 4/8 to 7/8. The degraded
 page still missed a date. Overall edits stayed at 19/681 characters and 4/114
 words. This single development grid tests neither general table recovery nor
 historical handwriting.
+
+## Slant-routing experiment
+
+`script-slant-v1` is a negative result on this development set. Keep the
+`print-grid-v5` Vision baseline. Reuse one packaged binary and one native
+Vision worker from the [draft instructions](../consumer/DRAFT.md) for both
+runs. The optional second route requires an independently pinned RevCity
+installation. No model or new downloads are required by ordinary CI.
+
+```sh
+bench() {
+  nix develop --no-update-lock-file .#document --command python3 -B -m evaluation.pages \
+    "$draft/bin/inkroute" --vision "$out/inkroute-vision" "$@"
+}
+bench > "$out/baseline.json"
+bench --classify-script --revcity-worker "${runtime:?}/inkroute-revcity" \
+  --revcity-pin "${INKROUTE_REVCITY_PIN:?}" > "$out/routed-scores.json"
+```
+
+A paired Apple Silicon run matched all five page hashes, launcher and Vision
+worker hashes, and all geometry counts. The `routing` matrix attributes one
+classification per localized reference, not per attempt. Of 18 print targets,
+17 were called print and one date was missed. Of 17 script targets, 13 were
+called cursive and four were unknown. `attempts_by_engine` includes every
+reported attempt, even on unmatched proposals. One extra proposal was manual.
+
+| Native development run | Character edits | Word edits | Exact names | Exact dates | Observed time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vision for every proposal | 19/681 | 4/114 | 8/8 | 7/8 | 9.4 s |
+| Routed: 17 Vision, 13 RevCity, 5 manual | 183/681 | 50/114 | 1/8 | 2/8 | 113.8 s |
+| Routed without RevCity configured: 17 Vision, 18 manual | 331/681 | 58/114 | 1/8 | 2/8 | 4.6 s |
+
+All six census values kept the correct row and column but exact readings fell
+from six to zero. Manual omissions count against the page, not as worker
+errors. Times include startup and per-dispatch checks, not human review.
+Matching a rendered style does not establish which recognizer will make fewer
+errors. These are two synthetic fonts, not historical hands. The runtime pin
+in the benchmark header is the requested pin; dispatched RevCity attempts
+must also carry that digest. An invalid report aborts the evaluation.

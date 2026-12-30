@@ -42,6 +42,41 @@ script name and missed the faint filing note. These reports are for review,
 not a claim that every field was detected. The shell redirects stdout to
 files for inspection; remove your temporary directory when finished.
 
+## Optional slant-routing experiment
+
+**Leave `--classify-script` off for the current development fixtures.** It made
+[complete-page transcription worse](../evaluation/PAGES.md#slant-routing-experiment).
+It tests a routing hypothesis, not handwriting recognition accuracy. The
+ordinary path still treats every proposed line as print.
+
+Add `--classify-script` to inspect the routing decisions without installing
+any workers. To actually run both routes, use a separately trusted Vision
+worker and a [provisioned RevCity installation and independently recorded pin](../adapters/revcity/README.md#record-and-verify-a-runtime-pin)
+on Apple Silicon macOS. The package includes verifier reference files, **not**
+a RevCity environment or model. Authorize both routes before starting.
+
+```sh
+"$draft/bin/inkroute" draft --allow-synthetic-draft --page 1 --classify-script \
+  --vision-worker "$out/inkroute-vision" \
+  --revcity-worker "${runtime:?}/inkroute-revcity" --revcity-pin "${INKROUTE_REVCITY_PIN:?}" \
+  < evaluation/register.png > "$out/routed.json"
+```
+
+Use the physical absolute runtime path. Both RevCity arguments must be supplied
+together. A missing configuration leaves that route manual; an active but
+unverifiable installation can invalidate the **whole** draft. RevCity retains
+pre/post integrity checks, the 16:1 padded aspect limit and single-slot gate.
+A pre-dispatch refusal can report `unavailable` with no runtime digest.
+There is no retry, alternative engine, ranking or implicit acceptance.
+
+This mode uses `baseline: "script-slant-v1"` and adds `classification` to each
+line: `kind`, a `reason` code, and `slant` (estimated x displacement per 100
+rows down the image, or null). It looks for repeated upright or inclined ink
+strokes inside the detected box. `print` requests Vision, `cursive_line`
+requests RevCity, and `unknown` stays manual (`mixed` / `segment` in the v1
+planner, **not** a request to compare workers). This is not a confidence score.
+Italic print can appear cursive and upright handwriting can appear printed.
+
 ## Input and output
 
 - Supply `--allow-synthetic-draft` each time and a decimal `--page` from 1 to
@@ -54,7 +89,7 @@ files for inspection; remove your temporary directory when finished.
   text; keep it out of logs and telemetry. Keep stderr separate. Accept only
   exit 0, EOF and one complete report; discard partial output or files left
   by any failure or cancellation. Review locally; do not auto-accept or publish.
-- Expect `review_required: true`, `baseline: "print-grid-v5"`, `page`,
+- Expect `review_required: true`, `baseline` (default `"print-grid-v5"`), `page`,
   `width`, `height`, and `page_sha256` of decoded grayscale pixels, not the PNG.
   Layout reports `layout_status`, `detected`, `faint` (a subset, not confidence),
   `uncovered`, `grid` and `gutter` (null or half-open x interval). Rectangles use
@@ -88,7 +123,7 @@ files for inspection; remove your temporary directory when finished.
 `--vision-worker` takes only a normalized absolute path to an executable the
 operator controls and trusts. Protect the binary and path ancestors from
 replacement; never take this path from a document or untrusted configuration.
-Layout sees the decoded page; Vision receives padded line crops. This is not
+Layout sees the decoded page; each selected worker receives padded line crops. This is not
 a sandbox. The launcher does not fetch anything when processing the page.
 
 Use dedicated pipes with a single reader and writer. Drain output while

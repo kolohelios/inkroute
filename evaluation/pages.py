@@ -1,30 +1,83 @@
 """Score complete synthetic development pages. Never accept document paths."""
 
 import argparse
+from collections import Counter
 from hashlib import sha256
 import json
 from pathlib import Path
 import platform
+import re
 
 from PIL import __version__ as pillow_version
 
+from consumer.document import _worker_digest
 from evaluation.page_fixtures import pages
 from evaluation.page_runner import BASELINE, invoke
-from evaluation.page_scores import score_page, summarize
+from evaluation.page_scores import localized_alignment, score_page, summarize
 
 
-def benchmark(binary, vision=None):
+_SCRIPT_BASELINE = "script-slant-v1"
+
+
+def _routing_counts():
+    return {style: dict.fromkeys(("print", "cursive_line", "unknown", "unmatched"), 0)
+            for style in ("print", "script")}
+
+
+def _score_routing(reference, report):
+    detected = report["detected"]
+    _, matches = localized_alignment(reference, detected)
+    labels = {tuple(line["pixel_bounds"]): line["classification"]["kind"] for line in report["lines"]}
+    routing = _routing_counts()
+    for slot, match in zip(reference, matches, strict=True):
+        kind = labels.get(tuple(detected[match]), "unmatched") if match is not None else "unmatched"
+        routing[slot["style"]][kind] += 1
+    attempts = Counter(attempt["engine"] for line in report["lines"] for attempt in line["attempts"])
+    return dict(routing=routing, attempts_by_engine=dict(attempts))
+
+
+def benchmark(binary, vision=None, *, classify_script=False, revcity=None, revcity_pin=None):
+    """Score the five fixtures; script routing requires native Vision mode."""
+    if classify_script and vision is None:
+        raise ValueError("--classify-script requires --vision")
+    if revcity is not None or revcity_pin is not None:
+        if not classify_script or revcity is None or revcity_pin is None:
+            raise ValueError("--revcity-worker and --revcity-pin require each other and --classify-script")
+        if (not Path(revcity).is_absolute() or not isinstance(revcity_pin, str)
+                or not re.fullmatch(r"[0-9a-fA-F]{64}", revcity_pin)):
+            raise ValueError("RevCity requires an absolute worker path and a 64-digit hex pin")
+    script_options = (dict(classify_script=True, revcity=revcity, revcity_pin=revcity_pin)
+                      if classify_script else {})
+    provenance = {}
+    if classify_script:
+        digest = _worker_digest(revcity) if revcity is not None else None
+        if revcity is not None and digest is None:
+            raise ValueError("invalid RevCity worker")
+        provenance = dict(revcity_worker_sha256=digest,
+                          revcity_runtime_sha256=revcity_pin.lower() if revcity_pin is not None else None)
+
     # Every fixture gets a separate process and exactly the same arguments.
     # Only the image enters invoke; reference order and fields stay here.
-    results = []
+    results, script_counts = [], []
     for key, image, reference in pages(native=vision is not None):
-        report, elapsed = invoke(binary, image, vision)
+        report, elapsed = invoke(binary, image, vision, **script_options)
         counts = score_page(reference, report)
         results.append(dict(fixture=key, page_sha256=report["page_sha256"],
                             elapsed_ms=elapsed, counts=counts))
+        if classify_script:
+            script_counts.append(_score_routing(reference, report))
     if len(results) != 5 or len({r["fixture"] for r in results}) != 5:
         raise ValueError("incomplete development set")
     totals = summarize(r["counts"] for r in results)
+    if classify_script:
+        routing, attempts = _routing_counts(), Counter()
+        for result, counts in zip(results, script_counts, strict=True):
+            result["counts"].update(counts)
+            for style, row in counts["routing"].items():
+                for kind, n in row.items():
+                    routing[style][kind] += n
+            attempts.update(counts["attempts_by_engine"])
+        totals.update(routing=routing, attempts_by_engine=dict(attempts))
     if vision is None:
         # No worker: don't publish deletion rates as if an engine were tested.
         def layout_only(counts):
@@ -39,18 +92,40 @@ def benchmark(binary, vision=None):
             result["counts"] = layout_only(result["counts"])
         totals = layout_only(totals)
     return dict(protocol="synthetic-pages-v2", split="development",
-                mode="vision" if vision else "portable_layout_only",
+                mode="script_routing" if classify_script else "vision" if vision else "portable_layout_only",
                 platform=platform.system(), macos=platform.mac_ver()[0] or None,
                 machine=platform.machine(), pillow=pillow_version,
                 launcher_sha256=sha256(binary.read_bytes()).hexdigest(),
                 worker_sha256=sha256(vision.read_bytes()).hexdigest() if vision else None,
-                draft_version=1, baseline=BASELINE, review_seconds=None,
-                elapsed_ms=sum(r["elapsed_ms"] for r in results), pages=results, totals=totals)
+                draft_version=1, baseline=_SCRIPT_BASELINE if classify_script else BASELINE,
+                review_seconds=None, elapsed_ms=sum(r["elapsed_ms"] for r in results),
+                pages=results, totals=totals, **provenance)
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse diagnostics can echo unrecognized arguments verbatim.
+        super().error("invalid arguments; see --help")
+
+
+def main(argv=None):
+    parser = _Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--vision", type=Path)
+    parser.add_argument("--classify-script", action="store_true",
+                        help="score script routing on native fixtures (requires --vision)")
+    parser.add_argument("--revcity-worker", type=Path, metavar="ABS_PATH",
+                        help="requires --classify-script and --revcity-pin")
+    parser.add_argument("--revcity-pin", metavar="HEX",
+                        help="64-digit runtime digest; requires --classify-script and --revcity-worker")
+    args = parser.parse_args(argv)
+    try:
+        result = benchmark(args.binary, args.vision, classify_script=args.classify_script,
+                           revcity=args.revcity_worker, revcity_pin=args.revcity_pin)
+    except (ValueError, OSError, RuntimeError):
+        parser.exit(1, "page benchmark failed\n")
+    print(json.dumps(result, allow_nan=False, indent=2))
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("binary", type=Path)
-    parser.add_argument("--vision", type=Path)
-    args = parser.parse_args()
-    print(json.dumps(benchmark(args.binary, args.vision), allow_nan=False, indent=2))
+    main()

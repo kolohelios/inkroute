@@ -1,11 +1,11 @@
-"""Opt-in, review-only baseline for one upright synthetic print page."""
+"""Opt-in, review-only draft for one upright synthetic page."""
 
 from hashlib import sha256
 import json
 import subprocess
 
 from consumer import document, host
-from consumer.draft_permit import DraftPermit
+from consumer.draft_permit import DraftPermit, _classify_line, _planner_kind
 from consumer.permit import MAX_PIXELS, PADDING, _pixel_bounds
 
 
@@ -240,17 +240,22 @@ def _planner_bounds(box, width, height):
 
 
 def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
-               vision=None, enabled=False, permit=None):
+               vision=None, enabled=False, permit=None, classify_script=False,
+               revcity=None, revcity_pin=None):
     """Return an unaccepted draft, or None when refused, invalid, or stale.
 
-    Lines assume print; layout is not a script classifier. The caller owns
-    source freshness and must recheck it and consent before publication.
+    Layout is unchanged; lines assume print unless script classification is
+    enabled. The caller must recheck source freshness and consent before publication.
     """
-    if enabled is not True or type(permit) is not DraftPermit:
+    if (enabled is not True or type(permit) is not DraftPermit
+            or type(classify_script) is not bool
+            or (not classify_script and (revcity is not None or revcity_pin is not None))):
         return None
+    script_options = (dict(classify_script=True, revcity=revcity, revcity_pin=revcity_pin)
+                      if classify_script else {})
     snapshot = permit._claim(page=page, width=width, height=height, pixels=pixels,
                              planner=planner, layout=layout, recognizer=recognizer,
-                             vision=vision)
+                             vision=vision, **script_options)
     if snapshot is None or permit.revoked():
         return None
     page, width, height, pixels = snapshot.page, snapshot.width, snapshot.height, snapshot.pixels
@@ -282,21 +287,34 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         reason = None
 
     result = dict(page=page, width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
-                  review_required=True, baseline="print-grid-v5", layout_status=status,
+                  review_required=True,
+                  baseline="script-slant-v1" if classify_script else "print-grid-v5",
+                  layout_status=status,
                   detected=detected, faint=faint, uncovered=uncovered, gutter=gutter, grid=grid,
                   reason=reason, lines=[])
     if reason is not None:
         return None if permit.revoked() else result
 
+    regions, classifications = [], []
     try:
-        regions = [dict(id=f"line-{i}", kind="print", origin="detected",
-                        bbox=_planner_bounds(box, width, height))
-                   for i, box in enumerate(detected, 1)]
-    except ValueError:
+        for i, box in enumerate(detected, 1):
+            kind = "print"
+            if classify_script:
+                if permit.revoked():
+                    return None
+                label = _classify_line(pixels, width, box)
+                classifications.append(label)
+                kind = _planner_kind(label)
+            regions.append(dict(id=f"line-{i}", kind=kind, origin="detected",
+                                bbox=_planner_bounds(box, width, height)))
+    except (ImportError, ValueError):
         return None
     workers = {} if snapshot.vision is None else {host.VISION: snapshot.vision}
     reviewed = dict(page=page, width=width, height=height, pixels=pixels, regions=regions,
                     planner=snapshot.planner, recognizer=snapshot.recognizer, workers=workers)
+    if classify_script and snapshot.revcity is not None:
+        workers[host.REVCITY] = snapshot.revcity
+        reviewed["revcity_pin"] = snapshot.revcity_pin
     if permit.revoked():
         return None
     child = permit._derive(detected=detected, **reviewed)
@@ -306,10 +324,14 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
     if report is None or permit.revoked():
         return None
 
-    for box, column, cell, step in zip(detected, columns, cells, report["steps"], strict=True):
-        attempts = step["attempts"]  # At most one, because only print/Vision is permitted.
+    for i, (box, column, cell, step) in enumerate(zip(detected, columns, cells, report["steps"],
+                                                      strict=True)):
+        attempts = step["attempts"]  # The validated kinds never schedule comparisons.
         text, outcome = (attempts[0]["text"], attempts[0]["status"]) if attempts else (None, "manual")
-        result["lines"].append(dict(step, id=step["region"]["id"], pixel_bounds=box, column=column,
-                                    cell=cell, detection="faint" if box in faint else "primary",
-                                    policy=report["policy"], text=text, status=outcome))
+        line = dict(step, id=step["region"]["id"], pixel_bounds=box, column=column,
+                    cell=cell, detection="faint" if box in faint else "primary",
+                    policy=report["policy"], text=text, status=outcome)
+        if classify_script:
+            line["classification"] = classifications[i]
+        result["lines"].append(line)
     return None if permit.revoked() else result
