@@ -31,7 +31,7 @@ class CloudPlanTests(unittest.TestCase):
         self.assertIs(type(report), dict)
         self.assertEqual(set(report), {"requests", "estimated_usd", "paid_enabled", "model_usd",
                                        "assumed_input_tokens_per_call", "max_tokens"})
-        self.assertEqual(report["estimated_usd"], "0.08118272")
+        self.assertEqual(report["estimated_usd"], "0.09396224")
         self.assertEqual(json.loads(json.dumps(report)), report)
         self.assertIsInstance(report["estimated_usd"], str)
         self.assertIs(report["paid_enabled"], False)
@@ -84,6 +84,9 @@ class CloudPlanTests(unittest.TestCase):
                 self.assertEqual(payload["model"], model)
                 self.assertEqual(payload["provider"]["only"], [provider])
                 self.assertIs(payload["provider"]["allow_fallbacks"], False)
+                self.assertEqual(payload["provider"]["order"], [provider])
+                self.assertEqual(payload["provider"]["max_price"],
+                                 dict(prompt="0.20", completion="0.88", image="0", request="0"))
                 self.assertEqual(payload["max_tokens"], 512)
                 message, = payload["messages"]
                 self.assertEqual(message["role"], "user")
