@@ -172,12 +172,12 @@ pub(super) fn lines(
                 serde_json::to_value(draft.classifications[i]).map_err(|_| Abort::InvalidPlan)?;
             fields.insert("classification".into(), label);
         }
-        if options.paragraphs {
+        if options.paragraphs || options.field_pairs {
             grouping.push(DraftLine {
                 pixel_bounds: bounds,
                 column,
                 cell,
-                text: text.map(str::to_owned),
+                text: text.filter(|_| options.paragraphs).map(str::to_owned),
             });
         }
         lines.push(line);

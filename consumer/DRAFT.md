@@ -65,6 +65,35 @@ and `paragraphs` (inside `draft` for `--deskew`). No emitted lines means `[]`.
   comparison mode. No hyphen repair, gap filling, ranking or approval. The
   original line records and attempts remain authoritative for review.
 
+## Field pair candidates
+
+Add `--field-pairs` to suggest a label above an indented value, as on a
+certificate. This adds `field_pairs_version: 1` and `field_pairs` to the v1
+report (inside `draft` with `--deskew`). The ordinary report is unchanged
+without the flag. This example links two lines; read their text, alternatives,
+failures and provenance from the original `lines` array.
+
+```json
+{"id":"field-1","label_line_id":"line-2","value_line_id":"line-3","column":1,"pixel_bounds":[89,276,439,134],"reason":"repeated_indent"}
+```
+
+The [Rust pass](../tools/inkroute/src/report/fields.rs) looks for at least
+two consecutive stacks in the same column. Each has a short lead line and a
+lower, indented line with overlapping horizontal span. Similar left edges,
+line heights and spacing must repeat, with larger gaps between stacks. The
+pass skips isolated or competing links and detected grid pages. An empty
+array means no proposals, including when the layout withheld all lines.
+
+- Each link uses two adjacent lines in reading order, with no reuse. The box
+  tightly encloses both in analysis pixels; use the individual source envelopes
+  for deskew. Paragraph grouping is independent.
+- Geometry alone drives these suggestions, even for manual or comparison
+  lines. No additional OCR, selected alternative, field type or normalized
+  value is implied. A link says nothing about the accuracy of either reading.
+- Side-by-side, multi-line and isolated fields are not supported. Indented
+  verse can look exactly like a form. Review against the image; see the
+  [development examples and false links](../evaluation/PAGES.md#field-pair-development-suite).
+
 ## Automatic deskew for tilted print
 
 For a nearly upright synthetic print page, add `--deskew` to either ordinary

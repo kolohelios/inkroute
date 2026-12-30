@@ -26,6 +26,7 @@ fn options(mode: Mode) -> DraftOptions {
         page: PAGE,
         mode,
         paragraphs: false,
+        field_pairs: false,
         deskew: false,
         recognizer: missing("recognizer"),
         vision: None,
@@ -154,9 +155,11 @@ fn grid_rows_keep_empty_cells_and_do_not_label_headings_or_footers() {
         &crop,
         DraftOptions {
             paragraphs: true,
+            field_pairs: true,
             ..options(Mode::Print)
         },
     );
+    assert_eq!(value["field_pairs"], json!([]));
     let cells = json!([null, [1, 1], [1, 2], [2, 2], null]);
     for key in ["lines", "paragraphs"] {
         let entries = value[key].as_array().unwrap();
@@ -164,6 +167,38 @@ fn grid_rows_keep_empty_cells_and_do_not_label_headings_or_footers() {
         for (i, entry) in entries.iter().enumerate() {
             assert_eq!(entry["column"], 1);
             assert_eq!(entry["cell"], cells[i]);
+        }
+    }
+}
+
+#[test]
+fn field_pairs_need_independent_support_in_each_column() {
+    let mut boxes = vec![
+        [12, 10, 65, 10],
+        [22, 30, 78, 10],
+        [162, 10, 65, 10],
+        [172, 30, 78, 10],
+    ];
+    let opts = || DraftOptions {
+        field_pairs: true,
+        ..options(Mode::Print)
+    };
+    for count in 0..=2 {
+        let pixels = raster(280, 160, &boxes);
+        let crop = Crop::new(280, 160, &pixels).unwrap();
+        let value = report(&crop, opts());
+        assert!(!value["gutter"].is_null());
+        let pairs = value["field_pairs"].as_array().unwrap();
+        assert_eq!(pairs.len(), count * 2);
+        for (i, pair) in pairs.iter().enumerate() {
+            assert_eq!(pair["column"], i / 2 + 1);
+            assert_eq!(pair["id"], format!("field-{}", i + 1));
+            assert_eq!(pair["label_line_id"], format!("line-{}", 2 * i + 1));
+            assert_eq!(pair["value_line_id"], format!("line-{}", 2 * i + 2));
+        }
+        if count < 2 {
+            let x = 12 + 150 * count as u32;
+            boxes.extend([[x, 76, 65, 10], [x + 10, 96, 78, 10]]);
         }
     }
 }

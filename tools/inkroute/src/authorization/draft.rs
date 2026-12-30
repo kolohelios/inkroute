@@ -21,6 +21,8 @@ pub struct DraftOptions {
     pub page: u32,
     pub mode: Mode,
     pub paragraphs: bool,
+    /// Propose stacked label/value links without changing OCR or line order.
+    pub field_pairs: bool,
     pub deskew: bool,
     pub recognizer: PathBuf,
     pub vision: Option<PathBuf>,

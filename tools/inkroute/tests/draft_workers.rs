@@ -96,6 +96,7 @@ fn options(mode: Mode, vision: PathBuf, revcity: Option<RevCity>) -> DraftOption
         page: 7,
         mode,
         paragraphs: true,
+        field_pairs: true,
         deskew: false,
         recognizer,
         vision: Some(vision),
@@ -154,6 +155,8 @@ fn attempt(
 }
 
 fn assert_paragraphs(value: &Value, text: Option<&str>) {
+    assert_eq!(value["field_pairs_version"], 1);
+    assert_eq!(value["field_pairs"], json!([]));
     assert_eq!(value["paragraphs_version"], 1);
     assert_eq!(
         value["paragraphs"],

@@ -55,8 +55,8 @@ Put new recognition and reconstruction logic in the Rust library behind the
 CLI. Keep the Python evaluation harness as an independent consumer, Swift for
 Apple Vision and Python for Kraken and its trusted installation verifier.
 The native `.#draft` command handles bounded PNG decoding, deskew, page
-preparation (layout, limits, ordered regions and classification) and paragraph
-grouping. The Rust [page executor](tools/inkroute/src/execution.rs) shares
+preparation (layout, limits, ordered regions and classification), paragraph
+grouping and [stacked label/value proposals](consumer/DRAFT.md#field-pair-candidates). The Rust [page executor](tools/inkroute/src/execution.rs) shares
 the planner. A Rust [one-shot grant](tools/inkroute/src/authorization.rs)
 wraps execution with revocation, launcher checks and RevCity admission.
 Its [local supervisor](tools/inkroute/src/authorization/supervision.rs) runs
