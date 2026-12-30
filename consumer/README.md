@@ -108,7 +108,7 @@ in a separate adoption PR. No worker or private collection is needed.
 ## Experimental page draft
 
 For **synthetic fixtures only**, [`draft_page`](draft.py) accepts an upright,
-single-column grayscale page without boxes, labels or a requested engine.
+grayscale print page without boxes, labels or a requested engine.
 This Python reference operation is not a released CLI or SDK. Try it with
 `bash evaluation/document.sh` from the Inkroute root. The [test driver](../evaluation/draft.py)
 uses the Rust `evaluate` example for layout (no worker argument), the matching
@@ -138,11 +138,17 @@ Refusal, invalid replies from layout or planning, and observed revocation
 discard the draft (`None`). No acceptance, saving or automatic retry.
 
 - Input: tightly packed 8-bit grayscale `bytes`, at most 4,194,304 pixels,
-  each side 1–10,000. `single-column-print-v2` preserves the primary print
-  bands and checks gaps for faint strokes before dispatch. Use the matching
-  `evaluate` build: `--draft-print` is an internal layout mode, not a planner
-  flag. The baseline assumes print; it cannot classify script,
-  correct rotation, separate columns or infer table structure.
+  each side 1–10,000. `print-columns-v3` proposes one column or two separated
+  by a full-height blank gutter. Use the matching `evaluate` build:
+  `--draft-print` is an internal layout mode, not a planner flag. This assumes
+  upright left-to-right print, not tables, handwriting or spanning headings.
+- Reading order: top to bottom in column `1`, then column `2` if present.
+  `gutter` is null or `[left_end, right_start]`, a half-open x interval in
+  page pixels. Each line has a one-based `column`. A split with ambiguous
+  support returns `unresolved_columns` and no OCR. With no qualifying gap the
+  detector assumes one column; check for merged lines across a narrow or
+  interrupted gutter. The [layout rules](../tools/inkroute/SPEC.md#experimental-segmentation-rust-library-only)
+  describe the thresholds and limits.
 - Output: `review_required`, page geometry and digest, `layout_status`,
   `detected`, `uncovered` and ordered `lines`. `faint` is an ordered subset of
   `detected`, not additional work. Each line's `detection` is `primary` or
@@ -153,7 +159,7 @@ discard the draft (`None`). No acceptance, saving or automatic retry.
   configured print route; missing configuration leaves manual lines.
 - `reason` is null for ordinary drafts, **not** a completeness claim. Blank,
   unsplit or over-limit scans return geometry but no lines or OCR (`no_lines`,
-  `unsplit`, `layout_limit`, `attempt_limit` above 32 lines, or `crop_limit`
+  `unsplit`, `layout_limit`, `attempt_limit` above 32 lines total, or `crop_limit`
   for oversized padded crops). Never replace a failed scan with full-page OCR.
   See the [whole-page scoring example](../evaluation/README.md#unassisted-synthetic-print).
 

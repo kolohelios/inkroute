@@ -14,7 +14,7 @@ Pillow is not part of the CLI package.
 
 ## Unassisted synthetic print
 
-The script first runs [three page drafts](draft.py) using rearranged print from
+The script first runs [four page drafts](draft.py) using rearranged print from
 this fixture. Two include a faint filing note after or between primary lines.
 The third lightens the note to a minimum gray of 230, beyond both detectors. Only pixels, dimensions, page number, trusted paths and a synthetic
 grant enter [`draft_page`](../consumer/README.md#experimental-page-draft).
@@ -24,7 +24,8 @@ no manual recovery in this pass.
 Both platforms check exact detected crops, padding, order, verbatim replies,
 provenance and attempt counts with a fake worker. Its tokens test transport,
 not accuracy. With no worker configured, every detected line stays manual.
-Run the original detector separately and require identical primary boxes.
+For the first three pages, compare with the original detector and require
+identical primary boxes.
 The draft must recover the first two notes within three pixels of each ink
 edge and leave the third uncovered. Incorrect geometry, extra or reordered
 detections fail the fixture check before scoring. On macOS, Vision reads the
@@ -34,6 +35,13 @@ omitted `Filed 1863` costs 10 character and two word deletions. Uncovered
 rectangles include background; the detector does not know a note is missing.
 These are regression fixtures, not independent held-out pages. Diagnostics go
 to stderr, leaving the assisted register JSON output unchanged.
+
+The fourth page places aligned and staggered lines across a clear gutter on
+an odd-width page. The original `Mixed` detector merges the top pair and
+inverts the lower pair. Require four separate primary boxes in left-column
+then right-column order, exact gutter edges and matching crop hashes against
+the placement references. Score Vision only on the new draft here: the old
+merged crop did not undergo OCR, so there is no measured OCR comparison.
 
 ## Assisted register
 
