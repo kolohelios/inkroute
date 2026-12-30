@@ -161,9 +161,10 @@ before publication.
 Use `DraftGrant::new(&page, options)` only for a synthetic page already
 approved for local processing. `page` is the complete upright grayscale
 `Crop`, not an operator-selected line. `DraftOptions` owns the page number,
-mode, deskew, paragraph and field-pair flags, trusted recognizer and optional
-workers. Set `field_pairs: false` in existing experimental `DraftOptions`
-literals to keep the prior report shape.
+mode, deskew and reconstruction flags, trusted recognizer and optional
+workers. Set `side_fields: false` in existing experimental `DraftOptions`
+literals to keep the prior report shape. `field_pairs` controls stacked
+links independently.
 `RevCity` bundles a launcher, pin, host interpreter and verifier. Missing
 engines do not trigger discovery. Comparison requires both engines; deskew
 is print-only. No caller-supplied proposals, routing labels or answers are
@@ -179,8 +180,9 @@ This is a host signal, not evidence of consent or source identity.
 Success is one compact UTF-8 JSON report with a trailing LF (16 MiB maximum),
 following the [draft contract](../../consumer/DRAFT.md). A blocked layout is
 still reviewable and runs no workers. Manual lines omit crop provenance;
-comparisons retain both attempts without selecting text. Optional paragraphs
-and [stacked field links](../../consumer/DRAFT.md#field-pair-candidates)
+comparisons retain both attempts without selecting text. Optional paragraphs,
+[stacked field links](../../consumer/DRAFT.md#field-pair-candidates) and
+[side-by-side links](../../consumer/DRAFT.md#side-by-side-field-candidates)
 belong to the analysis report. Field links reference line IDs without copying
 text or changing authorization, crops, routing or attempts. Deskew wraps the
 analysis report with source geometry and hash,

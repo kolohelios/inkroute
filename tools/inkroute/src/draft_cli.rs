@@ -116,7 +116,7 @@ fn launch(args: &[OsString], parent: Option<Pid>) -> Result<(), Error> {
 pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
     let parent = getppid();
     // Keep one argument beyond the longest valid invocation to reject extras.
-    let args: Vec<_> = args.take(13).collect();
+    let args: Vec<_> = args.take(14).collect();
     let (message, code) = match launch(&args, parent) {
         Ok(()) => return ExitCode::SUCCESS,
         Err(Error::Usage) => ("usage", 2),

@@ -4,13 +4,13 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-pub(super) const USAGE: &str = "usage: inkroute draft --allow-synthetic-draft --page N [--paragraphs] [--field-pairs] \
+pub(super) const USAGE: &str = "usage: inkroute draft --allow-synthetic-draft --page N [--paragraphs] [--field-pairs] [--side-fields] \
 [--vision-worker /absolute/operator/trusted/executable] \
 [--classify-script [--revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex]]\n       \
-inkroute draft --allow-synthetic-draft --page N --compare-lines [--paragraphs] [--field-pairs] \
+inkroute draft --allow-synthetic-draft --page N --compare-lines [--paragraphs] [--field-pairs] [--side-fields] \
 --vision-worker /absolute/operator/trusted/executable \
 --revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex\n       \
-inkroute draft --allow-synthetic-draft --page N --deskew [--paragraphs] [--field-pairs] \
+inkroute draft --allow-synthetic-draft --page N --deskew [--paragraphs] [--field-pairs] [--side-fields] \
 [--vision-worker /absolute/operator/trusted/executable]";
 
 pub(super) fn parse(
@@ -33,7 +33,8 @@ pub(super) fn parse(
             | "--compare-lines"
             | "--deskew"
             | "--paragraphs"
-            | "--field-pairs" => {}
+            | "--field-pairs"
+            | "--side-fields" => {}
             "--page" => {
                 let digits = args.next()?.to_str()?.trim_start_matches('0');
                 if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -74,6 +75,7 @@ pub(super) fn parse(
         mode,
         paragraphs: seen.contains("--paragraphs"),
         field_pairs: seen.contains("--field-pairs"),
+        side_fields: seen.contains("--side-fields"),
         deskew: seen.contains("--deskew"),
         recognizer: recognizer.to_owned(),
         vision,
@@ -105,18 +107,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!((print.page, print.mode), (u32::MAX, Mode::Print));
-        assert!(print.deskew && print.paragraphs && !print.field_pairs);
+        assert!(print.deskew && print.paragraphs && !print.field_pairs && !print.side_fields);
         let script = parse_text("--allow-synthetic-draft --page 1 --classify-script").unwrap();
         assert_eq!(script.mode, Mode::Script);
         assert!(script.revcity.is_none());
         let compare = parse_text(&format!(
-            "--allow-synthetic-draft --page 1 --compare-lines --paragraphs --field-pairs \
+            "--allow-synthetic-draft --page 1 --compare-lines --paragraphs --field-pairs --side-fields \
              --vision-worker /synthetic/vision \
              --revcity-worker /synthetic/inkroute-revcity --revcity-pin {PIN}"
         ))
         .unwrap();
         assert_eq!(compare.mode, Mode::Compare);
-        assert!(compare.field_pairs && compare.paragraphs);
+        assert!(compare.field_pairs && compare.paragraphs && compare.side_fields);
         assert_eq!(compare.revcity.unwrap().pin, PIN);
     }
 
@@ -147,6 +149,7 @@ mod tests {
             "--allow-synthetic-draft",
             "--paragraphs --paragraphs",
             "--field-pairs --field-pairs",
+            "--side-fields --side-fields",
             "--classify-script --compare-lines",
             "--deskew --classify-script",
             "--compare-lines --vision-worker /vision",
