@@ -16,6 +16,33 @@ there is no input-document option. The `document` Nix shell
 provides Pillow to decode the fixture and independently verify crop hashes.
 Pillow is not part of the CLI package.
 
+## Terminal walkthrough
+
+Run `bash evaluation/demo.sh` from the repository root on macOS 14+ with
+Nix flakes, the native Swift toolchain and SDK, Arial and Apple Chancery.
+The script builds `.#draft` and compiles a temporary Vision worker. Nix may
+fetch build dependencies; recognition runs locally. The script accepts no
+document paths and writes no report file. **It prints synthetic OCR text to
+the terminal**, unlike the count-only page benchmark. Use `--layout-only`
+on Linux or macOS to see manual lines with portable fonts and no worker.
+
+Each of four independent drafts gets one full PNG: the synthetic birth
+certificate, ruled census, font letter and [joined, slanted pen letter](PAGES.md).
+The same print policy and paragraph, stacked and side-by-side suggestions
+apply to every page. The terminal view keeps line IDs in report order, marks
+cell positions, groups multiline paragraphs with spacing and lists proposed
+links separately. A line with a reading can still be wrong. A refusal or a
+failed worker is shown as such, not retried. An invalid report or invocation
+stops the walkthrough with a nonzero exit; earlier pages may already be visible.
+
+Only after each draft returns does the harness compare it with the synthetic
+reference. `Reference (line-N)` shows the expected text for a localized
+mismatch after Unicode normalization (NFKC), case folding and whitespace
+collapse, not a correction applied to the draft. Unattributable reference
+lines are shown separately. The [whole-page scores](PAGES.md) count normalized
+character edits in emitted order, including extra text. They do not measure
+review time, validate proposed links or establish historical handwriting accuracy.
+
 ## Unassisted synthetic print
 
 The script first runs [four page drafts](draft.py) using rearranged print from
