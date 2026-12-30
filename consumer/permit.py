@@ -157,16 +157,63 @@ def _snapshot(**inputs):
     return result[0] if result is not None else None
 
 
-class PagePermit:
+class _Revocation:
+    def __init__(self):
+        self.lock = Lock()
+        self.revoked = False
+
+
+class _OneShotGrant:
+    def __init__(self, review, revocation=None):
+        self._review = review
+        self._revocation = _Revocation() if revocation is None else revocation
+        self._claimed = False
+
+    def _claim_review(self, requested):
+        state = self._revocation
+        with state.lock:
+            if self._claimed or state.revoked or requested is None or requested != self._review:
+                return False
+            self._claimed = True
+            return True
+
+    def revoke(self):
+        """Permanently disable dispatch on grants sharing this revocation state."""
+        state = self._revocation
+        with state.lock:
+            state.revoked = True
+
+    def revoked(self):
+        state = self._revocation
+        with state.lock:
+            return state.revoked
+
+    @contextmanager
+    def authorized(self):
+        """Serialize one short dispatch operation with revoke; never wait for IO here."""
+        state = self._revocation
+        with state.lock:
+            if not self._claimed or state.revoked:
+                raise PermissionError(f"{self._permit_kind} permit is not authorized")
+            yield
+
+
+class PagePermit(_OneShotGrant):
     """One successful claim, with irreversible revocation before or during use."""
+
+    _permit_kind = "page"
 
     def __init__(self, *, page, width, height, pixels, regions, workers, planner, recognizer,
                  revcity_pin=None):
-        self._lock = Lock()
-        self._claimed = self._revoked = False
-        self._review = _snapshot(page=page, width=width, height=height, pixels=pixels,
-                                 regions=regions, workers=workers, planner=planner,
-                                 recognizer=recognizer, revcity_pin=revcity_pin)
+        super().__init__(_snapshot(page=page, width=width, height=height, pixels=pixels,
+                                   regions=regions, workers=workers, planner=planner,
+                                   recognizer=recognizer, revcity_pin=revcity_pin))
+
+    @classmethod
+    def _from_review(cls, review, revocation):
+        permit = cls.__new__(cls)
+        _OneShotGrant.__init__(permit, review, revocation)
+        return permit
 
     def claim(self, *, page, width, height, pixels, regions, workers, planner, recognizer,
               revcity_pin=None):
@@ -176,27 +223,3 @@ class PagePermit:
                               regions=regions, workers=workers, planner=planner,
                               recognizer=recognizer, revcity_pin=revcity_pin)
         return self._claim_review(requested)
-
-    def _claim_review(self, requested):
-        with self._lock:
-            if self._claimed or self._revoked or requested is None or requested != self._review:
-                return False
-            self._claimed = True
-            return True
-
-    def revoke(self):
-        """Permanently disable any future dispatch on this permit."""
-        with self._lock:
-            self._revoked = True
-
-    def revoked(self):
-        with self._lock:
-            return self._revoked
-
-    @contextmanager
-    def authorized(self):
-        """Serialize one short dispatch operation with revoke; never wait for IO here."""
-        with self._lock:
-            if not self._claimed or self._revoked:
-                raise PermissionError("page permit is not authorized")
-            yield

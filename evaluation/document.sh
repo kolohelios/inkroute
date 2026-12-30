@@ -18,6 +18,8 @@ if [[ $(uname -s) == Darwin ]]; then
   xcrun swiftc -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
   set -- "$@" --vision "$out/vision"
 fi
+# Unassisted print uses the same binaries, but never the reviewed fixture labels.
+nix develop --no-update-lock-file .#document --command python3 -B -m evaluation.draft "$@"
 if [[ -n $runtime ]]; then
   set -- "$@" --revcity "$runtime/inkroute-revcity"
 fi

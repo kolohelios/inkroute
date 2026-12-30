@@ -105,6 +105,54 @@ A real consumer must additionally test its own consent, cancellation, source
 replacement, stale UI generation, refusal, retry and persistence boundaries
 in a separate adoption PR. No worker or private collection is needed.
 
+## Experimental page draft
+
+For **synthetic fixtures only**, [`draft_page`](draft.py) accepts an upright,
+single-column grayscale page without boxes, labels or a requested engine.
+This Python reference operation is not a released CLI or SDK. Try it with
+`bash evaluation/document.sh` from the Inkroute root. The [test driver](../evaluation/draft.py)
+uses the Rust `evaluate` example for layout (no worker argument), the matching
+packaged planner and recognizer, and a fixed installation configuration. Keep
+these absolute executable paths protected and stable. No runtime discovery.
+
+```python
+from consumer.draft import DraftPermit, draft_page
+
+inputs = dict(page=1, width=width, height=height, pixels=grayscale_bytes,
+              layout=layout_binary, planner=planner_binary,
+              recognizer=recognition_binary, vision=installed_vision_or_none)
+# Only after authorization for full-page analysis AND derived print crops:
+grant = DraftPermit(**inputs)
+on_cancel_or_invalidate(grant.revoke)
+draft = draft_page(**inputs, enabled=True, permit=grant)
+```
+
+The trusted layout process sees the page; the worker sees only individual
+padded crops. A selection grant or the reviewed `PagePermit` below cannot
+start this operation. A `DraftPermit` matches one page number, dimensions,
+pixel digest and executable paths. Its derived line permit shares revocation.
+It does **not** establish user identity, consent, source revision or executable
+integrity. Invalidate on edits, navigation or withdrawal even for identical
+pixels. Recheck source, grant and review generation before presentation.
+Refusal, invalid replies from layout or planning, and observed revocation
+discard the draft (`None`). No acceptance, saving or automatic retry.
+
+- Input: tightly packed 8-bit grayscale `bytes`, at most 4,194,304 pixels,
+  each side 1–10,000. Projection detects top-to-bottom bands. The
+  `single-column-print-v1` baseline assumes print; it cannot classify script,
+  correct rotation, separate columns or infer table structure.
+- Output: `review_required`, page geometry and digest, `layout_status`,
+  `detected`, `uncovered` and ordered `lines`. Use each line's verbatim `text`
+  or show its unresolved `status` in place. `pixel_bounds` are half-open
+  `[left, top, width, height]` in original pixels. Lines retain planner steps,
+  policy, attempts and, for OCR, padding and crop digest. Vision is the only
+  configured print route; missing configuration leaves manual lines.
+- `reason` is null for ordinary drafts, **not** a completeness claim. Blank,
+  unsplit or over-limit scans return geometry but no lines or OCR (`no_lines`,
+  `unsplit`, `layout_limit`, `attempt_limit` above 32 lines, or `crop_limit`
+  for oversized padded crops). Never replace a failed scan with full-page OCR.
+  See the [whole-page scoring example](../evaluation/README.md#unassisted-synthetic-print).
+
 ## Experimental reviewed-page host
 
 [`consumer.document.run_page`](document.py) is a reusable test/reference helper,
