@@ -32,6 +32,9 @@ See the [wire contract](tools/inkroute/SPEC.md) and the
 repository. No research collection, models or cloud credentials are required.
 An optional [historical census layout pilot](evaluation/POPP.md) uses an
 external cache of public POPP training pages without running OCR.
+A separate [local VLM pilot](evaluation/VLM.md) compares whole-page structured
+extraction with detected census strips and Apple Vision on invented forms.
+Run `bash evaluation/vlm.sh` for the model-free dry run.
 
 ## Try a synthetic page draft
 

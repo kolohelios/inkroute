@@ -1,0 +1,12 @@
+root ::= "{" ws "\"document_type\":" ws (census | registration | marriage | unknown) ws "}"
+records ::= ws "," ws "\"records\":" ws "[" ws
+census ::= "\"census\"" records (resident (ws "," ws resident){0,7})? ws "]"
+registration ::= "\"registration\"" records card? ws "]"
+marriage ::= "\"marriage\"" records certificate? ws "]"
+unknown ::= "\"unknown\"" records "]"
+person ::= "{" ws "\"name\":" ws value ws "," ws "\"birth_date\":" ws value
+resident ::= person ws "}"
+card ::= person ws "," ws "\"address\":" ws value ws "," ws "\"occupation\":" ws value ws "}"
+certificate ::= "{" ws "\"spouse_1\":" ws value ws "," ws "\"spouse_2\":" ws value ws "," ws "\"marriage_date\":" ws value ws "," ws "\"marriage_place\":" ws value ws "}"
+value ::= "null" | "\"" ([^"\\\x00-\x1f] | "\\" ["\\/])+ "\""
+ws ::= [ \t\n\r]{0,4}
