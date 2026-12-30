@@ -30,6 +30,11 @@ class Fake:
             raise response
         return response
 
+    def predict_text(self, png, prompt, timeout):
+        if prompt != vlm.TRANSCRIBE:
+            raise AssertionError("unexpected transcription prompt")
+        return self.predict(png, prompt, timeout)
+
     def verify(self):
         self.verified = True
 
@@ -117,12 +122,45 @@ class VlmTests(unittest.TestCase):
         self.assertFalse(paths[0].exists())
 
     @unittest.skipUnless(os.environ.get("INKROUTE_DRAFT_BIN"), "requires packaged draft")
+    def test_independent_drafts_and_failures(self):
+        binary = Path(os.environ["INKROUTE_DRAFT_BIN"])
+        unknown = b'{"document_type":"unknown","records":[]}'
+        lines = b'{"lines":["Printed title","Different reading"]}'
+        backend = Fake(census("Invented"), lines, census(), census(), census(),
+                       unknown, TimeoutError(), b"{}", lines, unknown, unknown)
+        result = vlm.benchmark(binary, self.validator, backend=backend, transcribe=True)
+        self.assertEqual(result["protocol"], "synthetic-vlm-v2")
+        self.assertTrue(backend.verified)
+        self.assertEqual(len(backend.calls), 11)
+        for page, index in zip(result["pages"], [0, 5, 7, 9], strict=True):
+            structured, transcription = backend.calls[index:index + 2]
+            self.assertEqual(structured[0], transcription[0])
+            self.assertEqual((structured[1], transcription[1]), (vlm.PAGE, vlm.TRANSCRIBE))
+            self.assertNotIn("Invented", transcription[1])
+            self.assertEqual(page["full"]["png_sha256"], page["transcription"]["png_sha256"])
+        census_page, card, marriage, letter = result["pages"]
+        self.assertEqual(census_page["full"]["candidate"]["records"][0]["name"], "Invented")
+        self.assertEqual(census_page["transcription"]["plain_text"], "Printed title\nDifferent reading")
+        self.assertIsNone(marriage["full"]["candidate"])
+        self.assertEqual(marriage["transcription"]["status"], "validated")
+        for page, status in [(card, "timeout"), (letter, "invalid_reply")]:
+            self.assertEqual(page["full"]["candidate"], json.loads(unknown))
+            text = page["transcription"]
+            self.assertIsNone(text["plain_text"])
+            self.assertEqual(text["status"], status)
+            self.assertEqual(text["counts"]["char_edits"], text["counts"]["char_units"])
+        dry = vlm.benchmark(binary, self.validator, transcribe=True)
+        self.assertTrue(all(p["transcription"]["counts"] is None for p in dry["pages"]))
+
+    @unittest.skipUnless(os.environ.get("INKROUTE_DRAFT_BIN"), "requires packaged draft")
     def test_end_to_end_synthetic_only(self):
         binary = Path(os.environ["INKROUTE_DRAFT_BIN"])
         backend = Fake(*([b'{"document_type":"unknown","records":[]}'] * 7))
         result = vlm.benchmark(binary, self.validator, backend=backend)
         self.assertTrue(backend.verified)
         self.assertEqual(len(backend.calls), 7)
+        self.assertEqual(result["protocol"], "synthetic-vlm-v1")
+        self.assertTrue(all("candidate" not in p["full"] and "transcription" not in p for p in result["pages"]))
         self.assertEqual([p["full"]["counts"]["missing"] for p in result["pages"]], [6, 3, 4, 0])
         self.assertEqual([p["full"]["type_correct"] for p in result["pages"]], [False] * 3 + [True])
         for item, (png, prompt, _) in zip(result["pages"], [backend.calls[0], *backend.calls[4:]], strict=True):

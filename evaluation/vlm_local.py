@@ -21,13 +21,16 @@ _PROFILE = "(version 1)(allow default)(deny network*)(deny process-fork)"
 
 
 class Qwen:
-    def __init__(self, root):
+    def __init__(self, root, *, transcribe=False):
         if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
             raise ValueError("requires Apple Silicon macOS")
         self.paths = [root.resolve(strict=True) / name for name, _ in _PINS]
         self.grammar = Path(__file__).with_name("vlm.gbnf").read_text(encoding="utf-8")
         self.metadata = dict(model="Qwen3-VL-2B-Instruct", sha256=dict(_PINS), options=_OPTIONS,
                              grammar_sha256=sha256(self.grammar.encode()).hexdigest())
+        if transcribe:
+            self.text_grammar = Path(__file__).with_name("vlm_text.gbnf").read_text(encoding="utf-8")
+            self.metadata["text_grammar_sha256"] = sha256(self.text_grammar.encode()).hexdigest()
         self.verify()
 
     def verify(self):
@@ -39,10 +42,16 @@ class Qwen:
                     raise ValueError("changed artifact")
 
     def predict(self, png, prompt, timeout):
+        return self._generate(png, prompt, timeout, self.grammar)
+
+    def predict_text(self, png, prompt, timeout):
+        return self._generate(png, prompt, timeout, self.text_grammar)
+
+    def _generate(self, png, prompt, timeout, grammar):
         cli, model, projector = self.paths
         with TemporaryDirectory(prefix="inkroute-vlm-") as directory:
             image = Path(directory) / "input.png"
             image.write_bytes(png)
             argv = ["/usr/bin/sandbox-exec", "-p", _PROFILE, cli, "-m", model, "--mmproj", projector,
-                    "--image", image, "-p", prompt, *_OPTIONS, "--grammar", self.grammar]
+                    "--image", image, "-p", prompt, *_OPTIONS, "--grammar", grammar]
             return invoke(argv, b"", 16_384, timeout=timeout)
