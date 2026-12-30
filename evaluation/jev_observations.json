@@ -1,0 +1,369 @@
+{
+  "model": "typesafe/jev-1.16-20261216",
+  "provider": "TypeSafe",
+  "vision_sha256": "7cc604e9771f16d88b81e2868cb15d49630d4ebd5cfa15041f3a71ae4e92f3d6",
+  "revcity_runtime_pin": "220443e115c07153293d9e25c8c276bd5ed54c2274bd895133d7887344b12b3b",
+  "evaluator_sha256": "cb412cef5d2a59afc2e85ebe75a9463417ee9430a799f96bb2feebd0a1c9172f",
+  "local_readings": {
+    "print_june": {
+      "text": "JUNE",
+      "vision": "JUNE",
+      "revcity": "Jne",
+      "request_sha256": "38e65ad24408dce373adc4f20f6654cc42b608fde6af02a451242bdd3a446286"
+    },
+    "print_digits": {
+      "text": "1724",
+      "vision": "1724",
+      "revcity": "1729",
+      "request_sha256": "5776fce5aa2e0f977f300af9d9d7405bde24c0a6d621e314b21c4097699fdd63"
+    },
+    "print_notice": {
+      "text": "Keep gate closed",
+      "vision": "Keep gate closed",
+      "revcity": "[e_redaee",
+      "request_sha256": "a2960e802dcb0d961d27200b38c17c4f9959d1d1544ead178ea1960ef811dcf8"
+    },
+    "block_june": {
+      "text": "JUNE",
+      "vision": "JUNE",
+      "revcity": "Sen",
+      "request_sha256": "ec3e9f5b31e3192038e2de14d82ce9c0fdccc6ce6f41189f67fa7540f8a5dfa1"
+    },
+    "block_digits": {
+      "text": "1724",
+      "vision": "1724",
+      "revcity": "1724",
+      "request_sha256": "37fd5f857450ef2cdfd70e72a032eecff2472a92549230928027888710945d41"
+    },
+    "block_code": {
+      "text": "NE7",
+      "vision": "NE7",
+      "revcity": "",
+      "request_sha256": "f36a4b0c8ede04aade5876776db1a5a0ec57637120eb63f6d928064100343fdf"
+    },
+    "cursive_june": {
+      "text": "June",
+      "vision": "June",
+      "revcity": "June",
+      "request_sha256": "5a5ca42dae2de3fcc663ed90825f83a18b719e6b0a38964fe68767f1507e94c8"
+    },
+    "cursive_message": {
+      "text": "Send word",
+      "vision": "Send word",
+      "revcity": "send word",
+      "request_sha256": "1dcc39b833cd8e290a92bf8fb41435f87dc6df48d126347d6bc133147cb0f582"
+    },
+    "cursive_river": {
+      "text": "The river",
+      "vision": "The river",
+      "revcity": "The niver",
+      "request_sha256": "ebd0dd4062cb1bbbccfd918e84f0cec6d04372ae81b19864e7cdd1f3981af170"
+    }
+  },
+  "answers_by_request_sha256": {
+    "38e65ad24408dce373adc4f20f6654cc42b608fde6af02a451242bdd3a446286": {
+      "style": {
+        "type": "choice",
+        "choice": "print",
+        "probabilities": {
+          "blank": 0,
+          "block": 0,
+          "cursive": 0,
+          "mixed": 0,
+          "nontext": 0,
+          "print": 1
+        },
+        "confidence": 1
+      }
+    },
+    "5776fce5aa2e0f977f300af9d9d7405bde24c0a6d621e314b21c4097699fdd63": {
+      "style": {
+        "type": "choice",
+        "choice": "print",
+        "probabilities": {
+          "blank": 0,
+          "block": 0,
+          "cursive": 0,
+          "mixed": 0,
+          "nontext": 0,
+          "print": 1
+        },
+        "confidence": 1
+      }
+    },
+    "a2960e802dcb0d961d27200b38c17c4f9959d1d1544ead178ea1960ef811dcf8": {
+      "style": {
+        "type": "choice",
+        "choice": "print",
+        "probabilities": {
+          "blank": 0,
+          "block": 0,
+          "cursive": 0,
+          "mixed": 0,
+          "nontext": 0,
+          "print": 1
+        },
+        "confidence": 1
+      }
+    },
+    "ec3e9f5b31e3192038e2de14d82ce9c0fdccc6ce6f41189f67fa7540f8a5dfa1": {
+      "style": {
+        "type": "choice",
+        "choice": "block",
+        "probabilities": {
+          "blank": 0,
+          "block": 0.97,
+          "cursive": 0,
+          "mixed": 0,
+          "nontext": 0,
+          "print": 0.03
+        },
+        "confidence": 0.96
+      }
+    },
+    "37fd5f857450ef2cdfd70e72a032eecff2472a92549230928027888710945d41": {
+      "style": {
+        "type": "choice",
+        "choice": "block",
+        "probabilities": {
+          "blank": 0,
+          "block": 0.99,
+          "cursive": 0,
+          "mixed": 0,
+          "nontext": 0,
+          "print": 0.01
+        },
+        "confidence": 0.99
+      }
+    },
+    "f36a4b0c8ede04aade5876776db1a5a0ec57637120eb63f6d928064100343fdf": {
+      "style": {
+        "type": "choice",
+        "choice": "block",
+        "probabilities": {
+          "blank": 0,
+          "block": 0.97,
+          "cursive": 0,
+          "mixed": 0,
+          "nontext": 0,
+          "print": 0.03
+        },
+        "confidence": 0.96
+      }
+    },
+    "5a5ca42dae2de3fcc663ed90825f83a18b719e6b0a38964fe68767f1507e94c8": {
+      "style": {
+        "type": "choice",
+        "choice": "cursive",
+        "probabilities": {
+          "blank": 0,
+          "block": 0.01,
+          "cursive": 0.99,
+          "mixed": 0,
+          "nontext": 0,
+          "print": 0
+        },
+        "confidence": 0.99
+      }
+    },
+    "1dcc39b833cd8e290a92bf8fb41435f87dc6df48d126347d6bc133147cb0f582": {
+      "style": {
+        "type": "choice",
+        "choice": "cursive",
+        "probabilities": {
+          "blank": 0,
+          "block": 0.01,
+          "cursive": 0.98,
+          "mixed": 0,
+          "nontext": 0,
+          "print": 0.01
+        },
+        "confidence": 0.98
+      }
+    },
+    "ebd0dd4062cb1bbbccfd918e84f0cec6d04372ae81b19864e7cdd1f3981af170": {
+      "style": {
+        "type": "choice",
+        "choice": "cursive",
+        "probabilities": {
+          "blank": 0,
+          "block": 0.01,
+          "cursive": 0.98,
+          "mixed": 0,
+          "nontext": 0,
+          "print": 0.01
+        },
+        "confidence": 0.98
+      }
+    },
+    "3b06c9fb2d5ad6cf43b76ec1d4ad9ab3323c65b95493f3534910bf999df89fe4": {
+      "style": {
+        "type": "choice",
+        "choice": "mixed",
+        "probabilities": {
+          "blank": 0,
+          "block": 0,
+          "cursive": 0,
+          "mixed": 1,
+          "nontext": 0,
+          "print": 0
+        },
+        "confidence": 1
+      }
+    },
+    "fc4239646c48c312d82aae7e188cccf34dabe54ee05691508655890224115c68": {
+      "style": {
+        "type": "choice",
+        "choice": "mixed",
+        "probabilities": {
+          "blank": 0,
+          "block": 0.04,
+          "cursive": 0,
+          "mixed": 0.86,
+          "nontext": 0,
+          "print": 0.1
+        },
+        "confidence": 0.83
+      }
+    },
+    "9511e17d10a9759338efb1b94c4f8f684fb05b90cc8d7fe21b7acc155d2c04b6": {
+      "style": {
+        "type": "choice",
+        "choice": "mixed",
+        "probabilities": {
+          "blank": 0,
+          "block": 0.03,
+          "cursive": 0,
+          "mixed": 0.91,
+          "nontext": 0,
+          "print": 0.06
+        },
+        "confidence": 0.89
+      }
+    },
+    "2c9068525019ec5147250a8f9c09957b6475afa54532bd30b83b7c051249e61d": {
+      "style": {
+        "type": "choice",
+        "choice": "blank",
+        "probabilities": {
+          "blank": 0.99,
+          "block": 0,
+          "cursive": 0,
+          "mixed": 0,
+          "nontext": 0.01,
+          "print": 0
+        },
+        "confidence": 0.99
+      }
+    },
+    "80a141ba1ca94e23f9b607a9b3ad5372920d3b914e49bbfae0a1e554548d555a": {
+      "style": {
+        "type": "choice",
+        "choice": "blank",
+        "probabilities": {
+          "blank": 0.96,
+          "block": 0,
+          "cursive": 0,
+          "mixed": 0,
+          "nontext": 0.04,
+          "print": 0
+        },
+        "confidence": 0.95
+      }
+    },
+    "5749c089c97b60f470129b670007b947b17f5ae9538bb46352eba0963b55abd6": {
+      "style": {
+        "type": "choice",
+        "choice": "nontext",
+        "probabilities": {
+          "blank": 0,
+          "block": 0,
+          "cursive": 0,
+          "mixed": 0,
+          "nontext": 0.98,
+          "print": 0.02
+        },
+        "confidence": 0.98
+      }
+    },
+    "a2f763add461f2d602a58e2c90f740e2c87d669e81a68d1a5c75e09b3af566d3": {
+      "style": {
+        "type": "choice",
+        "choice": "nontext",
+        "probabilities": {
+          "blank": 0,
+          "block": 0,
+          "cursive": 0,
+          "mixed": 0,
+          "nontext": 1,
+          "print": 0
+        },
+        "confidence": 1
+      }
+    },
+    "cc99d7393a7de6a6417fc213ec2fdb93ac8c24231d25a2606e20f6add2d79ea5": {
+      "form": {
+        "type": "noul",
+        "noul": 0.98
+      },
+      "handwriting": {
+        "type": "box",
+        "box": {
+          "top": 0.31,
+          "bottom": 0.38,
+          "left": 0.4,
+          "right": 0.82
+        },
+        "confidence": 0.95
+      }
+    },
+    "8f69c7c9fea40dead1576556557fdf33bf7cb15f805db53f6e0f78b627e9dd72": {
+      "form": {
+        "type": "noul",
+        "noul": 0.98
+      },
+      "handwriting": {
+        "type": "box",
+        "box": {
+          "top": 0.73,
+          "bottom": 0.81,
+          "left": 0.12,
+          "right": 0.81
+        },
+        "confidence": 0.96
+      }
+    },
+    "f7d41cf96a471583f8e3cb3174e0e47143c4eaf3c1665acd994e8d6684a3e41a": {
+      "form": {
+        "type": "noul",
+        "noul": 0.02
+      },
+      "handwriting": {
+        "type": "box",
+        "box": {
+          "top": 0.61,
+          "bottom": 0.7,
+          "left": 0.18,
+          "right": 0.87
+        },
+        "confidence": 0.95
+      }
+    },
+    "7f5f6c394128b46ec13dab06d550756b87d86fde3d4263e3d99bfd75d0a71ce4": {
+      "form": {
+        "type": "noul",
+        "noul": 0.02
+      },
+      "handwriting": {
+        "type": "box",
+        "box": {
+          "top": 0.11,
+          "bottom": 0.21,
+          "left": 0.12,
+          "right": 0.78
+        },
+        "confidence": 0.95
+      }
+    }
+  }
+}
