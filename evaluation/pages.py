@@ -41,7 +41,7 @@ def benchmark(binary, vision=None):
                 machine=platform.machine(), pillow=pillow_version,
                 launcher_sha256=sha256(binary.read_bytes()).hexdigest(),
                 worker_sha256=sha256(vision.read_bytes()).hexdigest() if vision else None,
-                draft_version=1, baseline="print-columns-v3", review_seconds=None,
+                draft_version=1, baseline="print-columns-v4", review_seconds=None,
                 elapsed_ms=sum(r["elapsed_ms"] for r in results), pages=results, totals=totals)
 
 

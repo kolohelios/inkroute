@@ -115,11 +115,20 @@ retry. It does not change the reviewed register or ruled-table detector.
 (all pixels ≥208) between ink spans. A gutter must be at least 24 pixels and
 one twelfth of page width, with ink spanning at least one sixth of the width
 on each side. No qualifying gutter uses the single-column path. Multiple
-candidates return `UnresolvedColumns`. For one candidate, run `segment_print`
-independently on both sides. Require two primary bands per column and positive
+candidates return `UnresolvedColumns`. For one candidate, analyze each side
+independently. Require two primary bands per column and positive
 overlap of the columns' first-to-last primary y extents. Otherwise return
 `UnresolvedColumns` without proposals. The 512-band cap applies across both
 columns; `LimitReached` also discards all proposals.
+
+After gutter selection on the original, `print-columns-v4` runs `segment_print`
+on a layout-only copy of each column (or the full width for one column). A pixel
+below 208 becomes paper in this copy if no other pixel below 208 is within its
+page-clipped 5×5 neighborhood. Decisions use the original, never an iteratively
+filtered image. Work is linear in pixel count and the copy is at most one page.
+Isolated punctuation may be missed and clustered noise may still produce boxes.
+This does not alter OCR input pixels, `Mixed`, `RuledTable`, or direct calls to
+`segment_print`. Existing layout and attempt limits apply after filtering.
 
 `PrintPage` returns a merged review, its faint subset, and an optional
 half-open `[left_end, right_start]` gutter in page x coordinates. Read down

@@ -23,7 +23,7 @@ def report_for(image, **changes):
                     faint=[], gutter=None, reason="unsplit", lines=[])
     return dict(draft_version=1, page=1, width=image.width, height=image.height,
                 page_sha256=sha256(image.tobytes()).hexdigest(), review_required=True,
-                baseline="print-columns-v3", **(defaults | changes))
+                baseline="print-columns-v4", **(defaults | changes))
 
 
 def wire(report):

@@ -92,6 +92,51 @@ class DraftCLITests(unittest.TestCase):
                     self.assertEqual((line["action"], line["status"], line["text"], line["attempts"]),
                                      ("manual", "manual", None, []))
 
+    def test_draft_ignores_isolated_specks_without_changing_worker_pixels(self):
+        page = Image.new("L", (113, 210), 255)
+        # Each of these 42 rows would add a separate primary proposal without
+        # filtering, exceeding the 32-attempt budget. Keep the gutter clear.
+        for i in range(42):
+            page.putpixel((6 if i % 2 == 0 else 75, 2 + 4 * i), 30)
+
+        page.paste(40, (5, 172, 14, 175))
+        page.paste(41, (39, 172, 42, 173))
+        page.putpixel((43, 174), 65)  # Punctuation: nearest ink is (41, 172).
+        page.putpixel((25, 173), 55)  # Isolated but inside the crop, between glyphs.
+        page.putpixel((2, 173), 35)   # Outside the crop, three pixels from the stem.
+        page.putpixel((3, 173), 208)  # Exactly 208: not support for the outside dot.
+        for x in (9, 18, 27):
+            page.paste(207, (x, 187, x + 2, 190))
+        page.putpixel((14, 188), 10)  # Inside a faint crop, isolated from its strokes.
+        page.paste(42, (9, 198, 39, 200))
+        page.paste(43, (68, 176, 102, 179))
+        page.paste(44, (72, 202, 113, 206))
+
+        boxes = [[5, 172, 39, 3], [9, 187, 20, 3], [9, 198, 30, 2],
+                 [68, 176, 34, 3], [72, 202, 41, 4]]
+        stream = io.BytesIO()
+        page.save(stream, format="PNG")
+        r = self.invoke(*DRAFT, *self.worker_args, data=stream.getvalue())
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        report = json.loads(r.stdout)
+        self.assertEqual((report["layout_status"], report["reason"], report["gutter"]),
+                         ("Scanned", None, [44, 68]))
+        self.assertEqual(report["detected"], boxes)
+        self.assertEqual(report["faint"], [boxes[1]])
+        lines = report["lines"]
+        self.assertEqual([(line["column"], line["pixel_bounds"]) for line in lines],
+                         list(zip([1, 1, 1, 2, 2], boxes)))
+        for line in lines:
+            self.assertEqual((line["status"], line["text"], len(line["attempts"])),
+                             ("text", "synthetic candidate", 1))
+
+        expected = bytearray()
+        for x, y, w, h in boxes:
+            # Crop the unfiltered source and add white, not neighboring page pixels.
+            tile = ImageOps.expand(page.crop((x, y, x + w, y + h)), 12, fill=255)
+            expected += struct.pack(">4sII", b"INK1", *tile.size) + tile.tobytes()
+        self.assertEqual((self.root / "frames").read_bytes(), expected)
+
     def test_rejections(self):
         for args in (("draft", "--page", "7"), DRAFT[:-1], (*DRAFT[:-1], "0"),
                      (*DRAFT[:-1], "4294967296"), (*DRAFT, ALLOW), (*DRAFT, "--vision-worker", "relative")):

@@ -87,7 +87,7 @@ def _validate(raw, page, pixels, configured, digest):
     width, height = page.size
     header = dict(draft_version=1, page=1, width=width, height=height,
                   page_sha256=sha256(pixels).hexdigest(), review_required=True,
-                  baseline="print-columns-v3")
+                  baseline="print-columns-v4")
     layout = dict(status=report["layout_status"], lines=report["detected"],
                   uncovered=report["uncovered"], faint=report["faint"], gutter=report["gutter"])
     _check(report.keys() == header.keys() | {"layout_status", "detected", "uncovered", "faint", "gutter", "reason", "lines"})
