@@ -33,6 +33,22 @@ repository. No research collection, models or cloud credentials are required.
 
 ## Try a synthetic page draft
 
+On macOS 14+ with Nix flakes, Xcode Command Line Tools, Arial and Apple
+Chancery, run this from the checkout root:
+
+```sh
+bash evaluation/demo.sh
+```
+
+This builds the experimental draft command and a temporary Apple Vision
+worker. It prints a birth certificate, census and two letters in reading
+order, with proposed links, cell positions and normalized text mismatches
+shown against [known synthetic references](evaluation/README.md#terminal-walkthrough).
+No worker setup, image paths or API keys are needed. For layout without OCR
+on Linux or macOS, run `bash evaluation/demo.sh --layout-only`.
+
+### Get the JSON report
+
 The experimental [native Rust draft CLI](consumer/DRAFT.md) accepts one upright PNG
 on stdin and returns ordered, review-only JSON. It includes layout, planning
 and recognition orchestration. Without a configured worker it returns manual
