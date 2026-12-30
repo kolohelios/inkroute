@@ -5,7 +5,7 @@ import json
 import subprocess
 
 from consumer import document, host
-from consumer.draft_permit import DraftPermit, _COMPARE_LINE_LIMIT, _classify_lines, _planner_kind
+from consumer.draft_permit import DraftPermit, _COMPARE_LINE_LIMIT
 from consumer.permit import MAX_PIXELS, PADDING, _pixel_bounds
 
 
@@ -77,10 +77,17 @@ def _containing_interval(intervals, start, end):
     return next((i for i, (lo, hi) in enumerate(intervals, 1) if lo <= start < end <= hi), 0)
 
 
-def _validate_layout(data, width, height, pixels):
+def _parse_reply(data):
     if len(data) > _LAYOUT_LIMIT:
         raise ValueError("oversized layout reply")
-    reply = json.loads(data.decode("utf-8"), object_pairs_hook=host.unique)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=host.unique)
+
+
+def _validate_layout(data, width, height, pixels):
+    return _layout_fields(_parse_reply(data), width, height, pixels)
+
+
+def _layout_fields(reply, width, height, pixels, permit=None):
     fields = {"status", "lines", "uncovered", "faint", "gutter", "grid"}
     if type(reply) is not dict or reply.keys() != fields:
         raise ValueError("invalid layout fields")
@@ -170,16 +177,18 @@ def _validate_layout(data, width, height, pixels):
                 or box not in remaining):
             raise ValueError("unmatched faint line")
     if gutter is not None:
-        _validate_columns(detected, faint, columns, gutter, width, height, pixels)
+        _validate_columns(detected, faint, columns, gutter, width, height, pixels, permit)
     return status, detected, uncovered, faint, gutter, columns, grid, cells
 
 
-def _band_ink(pixels, width, height, box):
+def _band_ink(pixels, width, height, box, permit):
     # A faint proposal can contain an isolated dark pixel in the original.
     # Check support on the page, not the crop, matching the layout-only mask.
     x, y, w, h = box
     ink = None
     for row in range(y, y + h):
+        if permit is not None and row % 32 == 0 and permit.revoked():
+            raise PermissionError("draft revoked")
         for col in range(x, x + w):
             pixel = pixels[row * width + col]
             if pixel >= _INK_THRESHOLD or (ink and pixel >= 128):
@@ -193,12 +202,12 @@ def _band_ink(pixels, width, height, box):
     return ink
 
 
-def _validate_columns(detected, faint, columns, gutter, width, height, pixels):
+def _validate_columns(detected, faint, columns, gutter, width, height, pixels, permit):
     faint_boxes = {tuple(box) for box in faint}
     primary = ([], [])
     for box, column in zip(detected, columns, strict=True):
         kind = "faint" if tuple(box) in faint_boxes else "primary"
-        if _band_ink(pixels, width, height, box) != kind:
+        if _band_ink(pixels, width, height, box, permit) != kind:
             raise ValueError("invalid column ink provenance")
         if kind == "primary":
             _, y, _, h = box
@@ -214,6 +223,8 @@ def _validate_columns(detected, faint, columns, gutter, width, height, pixels):
     minimum = (width + 5) // 6
     left_span = right_span = False
     for y in range(height):
+        if permit is not None and y % 32 == 0 and permit.revoked():
+            raise PermissionError("draft revoked")
         row = pixels[y * width:(y + 1) * width]
         if min(row[left_end:right_start]) < _INK_THRESHOLD:
             raise ValueError("gutter contains ink")
@@ -237,6 +248,47 @@ def _planner_bounds(box, width, height):
     if _pixel_bounds(bbox, width, height) != box:
         raise ValueError("line does not round-trip through planner units")
     return bbox
+
+
+def _validate_preparation(data, snapshot, permit):
+    """Check the native proposal against the grant before deriving any OCR work."""
+    reply = _parse_reply(data)
+    fields = {"layout", "baseline", "reason", "regions", "classifications"}
+    if type(reply) is not dict or reply.keys() != fields:
+        raise ValueError("invalid preparation fields")
+    baseline = ("compare-lines-v2" if snapshot.compare_lines else
+                "script-slant-v2" if snapshot.classify_script else "print-grid-v6")
+    if reply["baseline"] != baseline:
+        raise ValueError("wrong draft mode")
+    width, height = snapshot.width, snapshot.height
+    layout = _layout_fields(reply["layout"], width, height, snapshot.pixels, permit)
+    status, detected = layout[:2]
+    # Independently enforce the dispatch limits, including for a blocked page.
+    reason = {"Unsplit": "unsplit", "LimitReached": "layout_limit",
+              "UnresolvedColumns": "unresolved_columns", "UnresolvedGrid": "unresolved_grid"}.get(status)
+    if status == "Scanned":
+        if not detected:
+            reason = "no_lines"
+        elif len(detected) > (_COMPARE_LINE_LIMIT if snapshot.compare_lines else 32):
+            reason = "attempt_limit"
+        elif any((w + 2 * PADDING) * (h + 2 * PADDING) > MAX_PIXELS for _, _, w, h in detected):
+            reason = "crop_limit"
+    regions, labels = reply["regions"], reply["classifications"]
+    count = len(detected) if reason is None else 0
+    if (reply["reason"] != reason or type(regions) is not list or len(regions) != count
+            or type(labels) is not list or len(labels) != (count if snapshot.classify_script else 0)):
+        raise ValueError("inconsistent preparation")
+    if labels:
+        from consumer.script import _valid_label
+
+        if not all(map(_valid_label, labels)):
+            raise ValueError("invalid script classification")
+    # The derived permit checks typed fields, IDs, origins, routes and the exact
+    # inward pixel round trip. Also reject alternate encodings of the same box.
+    for region, box in zip(regions, detected):
+        if type(region) is not dict or region.get("bbox") != _planner_bounds(box, width, height):
+            raise ValueError("noncanonical draft region")
+    return reply, layout
 
 
 def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
@@ -265,54 +317,28 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         return None
     page, width, height, pixels = snapshot.page, snapshot.width, snapshot.height, snapshot.pixels
     try:
-        argv = [snapshot.layout, str(width), str(height), "--draft-print-v6"]
+        mode = "compare" if compare_lines else "script" if classify_script else "print"
+        argv = [snapshot.layout, str(width), str(height), f"--prepare-{mode}-v1"]
         data = host.invoke(argv, pixels, _LAYOUT_LIMIT, permit=permit)
-        status, detected, uncovered, faint, gutter, columns, grid, cells = _validate_layout(
-            data, width, height, pixels)
-    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        if permit.revoked():
+            return None
+        prepared, geometry = _validate_preparation(data, snapshot, permit)
+        status, detected, uncovered, faint, gutter, columns, grid, cells = geometry
+    except (ImportError, OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
         return None
     if permit.revoked():
         return None
 
-    if status == "Unsplit":
-        reason = "unsplit"
-    elif status == "LimitReached":
-        reason = "layout_limit"
-    elif status == "UnresolvedColumns":
-        reason = "unresolved_columns"
-    elif status == "UnresolvedGrid":
-        reason = "unresolved_grid"
-    elif not detected:
-        reason = "no_lines"
-    elif len(detected) > (_COMPARE_LINE_LIMIT if compare_lines else 32):
-        reason = "attempt_limit"
-    elif any((w + 2 * PADDING) * (h + 2 * PADDING) > MAX_PIXELS for _, _, w, h in detected):
-        reason = "crop_limit"
-    else:
-        reason = None
-
+    reason = prepared["reason"]
     result = dict(page=page, width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
-                  review_required=True,
-                  baseline=("compare-lines-v2" if compare_lines else
-                            "script-slant-v2" if classify_script else "print-grid-v6"),
+                  review_required=True, baseline=prepared["baseline"],
                   layout_status=status,
                   detected=detected, faint=faint, uncovered=uncovered, gutter=gutter, grid=grid,
                   reason=reason, lines=[])
     if reason is not None:
         return None if permit.revoked() else result
 
-    regions, classifications = [], []
-    try:
-        if classify_script:
-            classifications = _classify_lines(pixels, width, detected, layout=snapshot.layout, permit=permit)
-        for i, box in enumerate(detected, 1):
-            kind = "unknown_line" if compare_lines else "print"
-            if classify_script:
-                kind = _planner_kind(classifications[i - 1])
-            regions.append(dict(id=f"line-{i}", kind=kind, origin="detected",
-                                bbox=_planner_bounds(box, width, height)))
-    except (ImportError, ValueError):
-        return None
+    regions, classifications = prepared["regions"], prepared["classifications"]
     workers = {} if snapshot.vision is None else {host.VISION: snapshot.vision}
     reviewed = dict(page=page, width=width, height=height, pixels=pixels, regions=regions,
                     planner=snapshot.planner, recognizer=snapshot.recognizer, workers=workers)
@@ -321,7 +347,7 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         reviewed["revcity_pin"] = snapshot.revcity_pin
     if permit.revoked():
         return None
-    child = permit._derive(detected=detected, **reviewed)
+    child = permit._derive(detected=detected, classifications=classifications, **reviewed)
     if child is None or permit.revoked():
         return None
     report = document.run_page(**reviewed, enabled=True, permit=child)

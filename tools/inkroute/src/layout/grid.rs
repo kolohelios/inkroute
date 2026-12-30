@@ -1,7 +1,7 @@
 //! One continuous, axis-aligned ruled grid, not general table inference.
 use super::{Crop, Invalid, Line, PrintPage, Rect, Status, FAINT_INK, LIMIT};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Grid {
     /// Half-open rule intervals, not the interiors between them.
     pub horizontal: Vec<[u32; 2]>,

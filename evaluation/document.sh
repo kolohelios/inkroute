@@ -14,6 +14,10 @@ recognizer=${INKROUTE_RECOGNIZE_BIN:-$(nix build --no-update-lock-file --no-link
 nix develop --no-update-lock-file --command cargo build --locked \
   --manifest-path tools/inkroute/Cargo.toml --target-dir "$out/target" --example evaluate
 set -- "$planner" "$out/target/debug/examples/evaluate" "$recognizer"
+# Real page preparation and planner; synthetic paired worker replies only.
+INKROUTE_PLANNER_BIN="$1" INKROUTE_PREPARE_BIN="$2" \
+  nix develop --no-update-lock-file .#document --command python3 -B -m unittest \
+    consumer.test_compare_draft.NativeCompareTests
 if [[ $(uname -s) == Darwin ]]; then
   xcrun swiftc -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
   set -- "$@" --vision "$out/vision"

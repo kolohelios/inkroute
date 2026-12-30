@@ -159,8 +159,13 @@ discard the draft (`None`). No acceptance, saving or automatic retry.
 - Input: tightly packed 8-bit grayscale `bytes`, at most 4,194,304 pixels,
   each side 1–10,000. `print-grid-v6` looks for one continuous ruled grid,
   otherwise one column or two separated by a full-height blank gutter. Use
-  the matching `evaluate` build: `--draft-print-v6` is an internal layout
-  mode, not a planner flag. This assumes upright left-to-right print.
+  the matching `evaluate` build: private `--prepare-print-v1`,
+  `--prepare-script-v1` and `--prepare-compare-v1` modes replace the old
+  layout-only `--draft-print-v6`. These are not planner flags. The Rust
+  [preparation pass](../tools/inkroute/src/draft.rs) returns one ordered set of
+  proposed regions or a blocking reason, never permission to run workers.
+  The host independently checks coverage, canonical bounds, mode and limits.
+  This assumes upright left-to-right print.
 - On [grid pages](DRAFT.md#input-and-output), read above, row-major inside,
   then below the grid. `grid` retains the rule intervals even for empty cells.
   Lines carry one-based `cell: [row,column]` or null outside cells, independent

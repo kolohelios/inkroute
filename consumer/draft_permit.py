@@ -94,7 +94,7 @@ def _planner_kind(label):
     return "mixed" if label["kind"] == "unknown" else label["kind"]
 
 
-def _matches_detected(reviewed, detected, *, pixels, draft, permit):
+def _matches_detected(reviewed, detected, *, pixels, draft, permit, classifications):
     limit = _COMPARE_LINE_LIMIT if draft.compare_lines else 32
     if type(detected) is not list or not 1 <= len(detected) <= limit:
         return False
@@ -123,6 +123,8 @@ def _matches_detected(reviewed, detected, *, pixels, draft, permit):
     try:
         labels = _classify_lines(pixels, reviewed.width, boxes, layout=draft.layout, permit=permit)
     except (ImportError, ValueError):
+        return False
+    if labels != classifications:
         return False
     return all(row[1] == _planner_kind(label) for row, label in zip(reviewed.rows, labels, strict=True))
 
@@ -153,7 +155,7 @@ class DraftPermit(_OneShotGrant):
         return None
 
     def _derive(self, *, detected, page, width, height, pixels, regions, planner, recognizer,
-                workers, revcity_pin=None):
+                workers, revcity_pin=None, classifications=None):
         """Bind the detected lines to the claimed page without claiming the child."""
         state = self._revocation
         with state.lock:
@@ -172,7 +174,8 @@ class DraftPermit(_OneShotGrant):
                 or reviewed.height != draft.height or reviewed.page_sha256 != draft.page_sha256
                 or reviewed.planner != draft.planner or reviewed.recognizer != draft.recognizer
                 or reviewed.pins != pins or reviewed.revcity_pin != draft.revcity_pin
-                or not _matches_detected(reviewed, detected, pixels=pixels, draft=draft, permit=self)):
+                or not _matches_detected(reviewed, detected, pixels=pixels, draft=draft, permit=self,
+                                         classifications=classifications)):
             return None
         with state.lock:
             if not self._claimed or state.revoked or self._derived:

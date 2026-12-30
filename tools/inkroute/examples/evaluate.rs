@@ -1,5 +1,6 @@
 //! Evaluation driver and private layout helper for the opt-in draft package.
 use inkroute::deskew::source_bounds;
+use inkroute::draft::Mode;
 use inkroute::layout::{Layout, Rect};
 use inkroute::paragraphs::{group_lines, DraftLine};
 use inkroute::Crop;
@@ -108,10 +109,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let width = first.parse()?;
     let height = args.next().ok_or("missing height")?.parse()?;
+    let option = args.next();
+    if args.next().is_some() {
+        return Err("unexpected arguments".into());
+    }
+    let preparation = match option.as_deref() {
+        Some("--prepare-print-v1") => Some(Mode::Print),
+        Some("--prepare-script-v1") => Some(Mode::Script),
+        Some("--prepare-compare-v1") => Some(Mode::Compare),
+        Some("--deskew-v1") => None,
+        Some(flag) if flag.starts_with("--") => return Err("unknown draft mode".into()),
+        _ => None,
+    };
+    if preparation.is_some()
+        && (!(1..=10_000).contains(&width)
+            || !(1..=10_000).contains(&height)
+            || width * height > 4 * 1024 * 1024)
+    {
+        return Err("invalid draft scope".into());
+    }
     let bytes = read_input(4 * 1024 * 1024)?;
     let crop = Crop::new(width, height, &bytes).map_err(|_| "invalid crop")?;
-    let result = match (args.next(), args.next()) {
-        (None, None) => {
+    if let Some(mode) = preparation {
+        let prepared = crop
+            .prepare_draft(mode)
+            .map_err(|_| "invalid draft scope")?;
+        println!("{}", serde_json::to_string(&prepared)?);
+        return Ok(());
+    }
+    let result = match option {
+        None => {
             let review = crop
                 .segment([width, height], [0, 0, 10000, 10000], Layout::Mixed, &[])
                 .map_err(|_| "invalid scope")?;
@@ -119,7 +146,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let uncovered: Vec<_> = review.uncovered().collect();
             json!({"status": format!("{:?}", review.status), "lines": lines, "uncovered": uncovered})
         }
-        (Some(mode), None) if mode == "--deskew-v1" => {
+        Some(mode) if mode == "--deskew-v1" => {
             let page = crop.deskew().map_err(|_| "invalid deskew input")?;
             let header = json!({"slope": page.slope, "reason": page.reason});
             let mut out = io::stdout().lock();
@@ -129,24 +156,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             return Ok(());
         }
-        (Some(mode), None) if mode == "--draft-print-v6" => {
-            let page = crop.segment_print_page().map_err(|_| "invalid scope")?;
-            let review = page.review;
-            let lines: Vec<_> = review.lines().iter().map(|line| line.bounds).collect();
-            let uncovered: Vec<_> = review.uncovered().take(4097).collect();
-            let grid = page
-                .grid
-                .map(|g| json!({"horizontal": g.horizontal, "vertical": g.vertical}));
-            if uncovered.len() > 4096 {
-                json!({"status": "LimitReached", "lines": [], "uncovered": [[0,0,width,height]],
-                       "faint": [], "gutter": null, "grid": null})
-            } else {
-                json!({"status": format!("{:?}", review.status), "lines": lines,
-                       "uncovered": uncovered, "faint": page.faint, "gutter": page.gutter,
-                       "grid": grid})
-            }
-        }
-        (Some(worker), None) => {
+        Some(worker) => {
             // One process per attempt so the runner can measure peak RSS independently.
             let start = Instant::now();
             let outcome = crop.recognize(
@@ -161,7 +171,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             json!({"status": status, "text": text, "elapsed_ms": start.elapsed().as_millis()})
         }
-        _ => return Err("unexpected arguments".into()),
     };
     println!("{result}");
     Ok(())
