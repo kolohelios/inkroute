@@ -1,132 +1,70 @@
-"""Deskew tests with synthetic grayscale pages."""
+"""Private Rust deskew transport: fail closed on malformed or cancelled work."""
 
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
 import unittest
+from unittest.mock import patch
 
-from consumer.deskew import correct, source_bounds
-
-
-def _noop():
-    pass
+from consumer import deskew
 
 
-def _page(width, height, bands, markers=False):
-    """Draw separated bands of short, varied strokes on white paper."""
-    pixels = bytearray(b"\xff") * (width * height)
-    for i, (baseline, slope) in enumerate(bands):
-        for x in range(8, width - 8):
-            if (x + i * 7) % 23 < 6:
-                continue
-            bottom = baseline + (slope * x + 500) // 1000
-            if (x + i * 11) % 39 < 5:
-                bottom += 1
-            for y in range(bottom - (x // 5 + i) % 4, bottom + 1):
-                pixels[y * width + x] = 20 + ((x + y) % 128)
-    if markers:
-        # Distinct, non-white corners expose clipping, interpolation or wraparound.
-        for i, pos in enumerate((0, width - 1, width * (height - 1), len(pixels) - 1)):
-            pixels[pos] = 231 + i
-    return bytes(pixels)
+class DeskewTransportTest(unittest.TestCase):
+    def test_header_and_raster_must_agree(self):
+        pixels = bytes(101 * 8)
+        raster = bytes(range(101)) * 18  # Contains embedded LF bytes.
+        with patch.object(deskew, "invoke") as invoke:
+            def run(raw):
+                invoke.return_value = raw
+                return deskew.correct("/layout", pixels, 101, 8, lambda: None, 42)
 
+            header = b'{"slope":-100,"reason":"corrected"}\n'
+            self.assertEqual(run(header + raster), (raster, 18, -100, "corrected"))
+            self.assertEqual(invoke.call_args.kwargs["timeout"], 42)
+            unchanged = b'{"slope":0,"reason":"no_skew"}\n'
+            self.assertIs(run(unchanged)[0], pixels)
+            for bad in (b"", unchanged[:-1], unchanged + b"x", header + raster[:-1],
+                        header + raster + b"x", b'{"slope":false,"reason":"no_skew"}\n',
+                        b'{"slope":0,"slope":0,"reason":"no_skew"}\n',
+                        b'{"slope":0,"reason":"corrected"}\n',
+                        b'{"slope":121,"reason":"corrected"}\n' + bytes(101 * 20),
+                        b'{"slope":100,"reason":"no_skew"}\n' + raster):
+                with self.subTest(header=bad[:48]), self.assertRaises(ValueError):
+                    run(bad)
 
-class DeskewTest(unittest.TestCase):
-    def test_both_signs_and_lossless_edges(self):
-        width, height = 337, 181
-        for slope in (-120, -104, -35, 35, 104, 120):
-            with self.subTest(slope=slope):
-                pixels = _page(width, height, [(y, slope) for y in (47, 72, 98, 137)], True)
-                result = correct(pixels, width, height, _noop)
-                output, out_height, fitted, reason = result
-                self.assertEqual(reason, "corrected")
-                self.assertLessEqual(abs(fitted - slope), 3)
-                self.assertLessEqual(abs(fitted), 120)
-                end = (fitted * (width - 1) + 500) // 1000
-                self.assertEqual(out_height, height + abs(end))
-                self.assertEqual(len(output), width * out_height)
-                for x in range(width):
-                    offset = max(0, end) - (fitted * x + 500) // 1000
-                    self.assertEqual(output[x::width], b"\xff" * offset + pixels[x::width]
-                                     + b"\xff" * (out_height - height - offset))
-                self.assertEqual(correct(pixels, width, height, _noop), result)
+    def test_source_mapping_is_batched_and_bounded(self):
+        boxes = [[5, 4, 18, 3]]
+        permit = object()
+        with patch.object(deskew, "invoke") as invoke:
+            def mapped(slope):
+                return deskew.source_bounds("/layout", boxes, 101, 8, slope, permit, 29)
 
-    def test_unchanged_controls(self):
-        width, height = 310, 190
-        cases = [
-            (b"\xff" * (width * height), "insufficient_evidence"),
-            (b"\x00" * (width * height), "insufficient_evidence"),
-            (_page(width, height, [(y, 0) for y in (30, 60, 90)]), "no_skew"),
-            (_page(width, height, [(60, -60)]), "insufficient_evidence"),
-            (_page(width, height, [(60, -60), (100, -60)]), "insufficient_evidence"),
-            (_page(width, height, [(45, 65), (80, 65), (120, -65), (160, -65)]),
-             "insufficient_evidence"),
-        ]
-        for pixels, expected in cases:
-            with self.subTest(expected=expected, ink=pixels.count(255)):
-                output, out_height, slope, reason = correct(pixels, width, height, _noop)
-                self.assertIs(output, pixels)
-                self.assertEqual((out_height, slope, reason), (height, 0, expected))
+            self.assertEqual(mapped(0), boxes)
+            invoke.assert_not_called()
+            invoke.return_value = b"[[5,3,18,4]]"
+            self.assertEqual(mapped(-100), [[5, 3, 18, 4]])
+            self.assertIs(invoke.call_args.kwargs["permit"], permit)
+            self.assertEqual(json.loads(invoke.call_args.args[1]),
+                             dict(width=101, height=8, boxes=boxes, slope=-100))
+            for bad in ([], [None], [[4, 1, 18, 2]], [[5, 3, 18, 6]], [[5, 1, 4, True]]):
+                invoke.return_value = json.dumps(bad).encode()
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    mapped(-100)
 
-    def test_bounds_match_pixel_enumeration(self):
-        width, height = 31, 9
-        for slope in (-120, -100, 0, 100, 120):
-            end = (slope * (width - 1) + 500) // 1000
-            for x, w in ((0, width), (0, 3), (3, 7), (27, 4)):
-                for y in range(height + abs(end)):
-                    for h in (1, min(4, height + abs(end) - y)):
-                        box = [x, y, w, h]
-                        points = [(col, row) for col in range(x, x + w) for row in range(height)
-                                  if y <= row + max(0, end) - (slope * col + 500) // 1000 < y + h]
-                        if not points:
-                            with self.assertRaises(ValueError):
-                                source_bounds(box, width, height, slope)
-                        else:
-                            xs, ys = zip(*points)
-                            self.assertEqual(source_bounds(box, width, height, slope),
-                                             [min(xs), min(ys), max(xs) - min(xs) + 1,
-                                              max(ys) - min(ys) + 1])
+    def test_cancellation_before_and_during_preprocessing(self):
+        with TemporaryDirectory() as root:
+            helper = Path(root) / "layout"
+            marker = Path(root) / "started"
+            helper.write_text(f'#!/bin/sh\n: > "{marker}"\nexec /bin/sleep 30\n')
+            helper.chmod(0o700)
+            for before in (True, False):
+                def check():
+                    if before or marker.exists():
+                        raise InterruptedError
 
-    def test_busy_raster_abstains_at_sample_cap(self):
-        pixels = (b"\x00" * 256 + b"\xff" * 256) * 300
-        self.assertEqual(correct(pixels, 256, 600, _noop), (pixels, 600, 0, "insufficient_evidence"))
-
-    def test_size_caps(self):
-        for width, height in ((257, 9980), (2048, 2048)):
-            with self.subTest(width=width, height=height):
-                pixels = _page(width, height, [(y, 105) for y in (44, 88, 132, 176)])
-                output, out_height, slope, reason = correct(pixels, width, height, _noop)
-                self.assertIs(output, pixels)
-                self.assertEqual((out_height, slope, reason), (height, 0, "size_limit"))
-        # An output exactly at the height cap is allowed.
-        width, height = 400, 9958
-        pixels = _page(width, height, [(y, 105) for y in (44, 88, 132, 176)])
-        output, out_height, slope, reason = correct(pixels, width, height, _noop)
-        self.assertEqual((out_height, slope, reason), (10_000, 105, "corrected"))
-        self.assertEqual(len(output), 4_000_000)
-
-    def test_cancel_propagates_before_and_during_work(self):
-        class Cancelled(Exception):
-            pass
-
-        width, height = 320, 160
-        pixels = _page(width, height, [(y, 62) for y in (40, 70, 100)])
-        calls = 0
-        cancel_at = None
-        cancellation = Cancelled()
-
-        def check():
-            nonlocal calls
-            calls += 1
-            if calls == cancel_at:
-                raise cancellation
-
-        self.assertEqual(correct(pixels, width, height, check)[3], "corrected")
-        total = calls
-        for cancel_at in (1, 5, total // 2, total - 1):
-            calls = 0
-            with self.assertRaises(Cancelled) as raised:
-                correct(pixels, width, height, check)
-            self.assertIs(raised.exception, cancellation)
-            self.assertEqual(calls, cancel_at)
-
-
-if __name__ == "__main__":
-    unittest.main()
+                start = time.monotonic()
+                with self.assertRaises(InterruptedError):
+                    deskew.correct(helper, bytes(100), 10, 10, check, 5)
+                self.assertEqual(marker.exists(), not before)
+                self.assertLess(time.monotonic() - start, 5)

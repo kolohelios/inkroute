@@ -3,6 +3,7 @@
 from hashlib import sha256
 from io import BytesIO
 import json
+from random import Random
 import struct
 import unittest
 
@@ -160,6 +161,62 @@ class DeskewCLITests(unittest.TestCase):
         self.assertEqual(report["draft"], self._report(png))
         self.assertEqual(report["draft"]["lines"], [])
         self.assertFalse((self.root / "frames").exists())
+
+    def test_packaged_deskew_matches_frozen_python(self):
+        from evaluation import deskew_reference
+
+        def bands(*groups):
+            page = Image.new("L", (646, 280), 255)
+            for slope, rows in groups:
+                for x in range(page.width):
+                    if x % 20 < 16:
+                        shift = (slope * x + 500) // 1000
+                        for row in rows:
+                            y = row + shift
+                            page.paste(32 + x % 80, (x, y, x + 1, y + 5))
+            return page
+
+        rows = (72, 105, 138, 171)
+        sparse = Image.new("L", (96, 60), 255)
+        sparse.paste(32, (5, 12, 13, 16))
+        # Every sampled column has 257 runs, just over the 32,768-edge cap.
+        busy = Image.frombytes("L", (128, 514), (b"\x20" * 128 + b"\xff" * 128) * 257)
+        cases = [
+            # At x=645 the displacement is -64.5, rounded to -64, not -65.
+            ("negative-half-ties", bands((-100, rows))),
+            ("competing-fits", bands((80, (12, 36, 60)), (-80, (220, 244, 268)))),
+            ("sparse", sparse),
+            ("edge-cap", busy),
+        ]
+        cases.extend((f"borderline-{slope}", bands((slope, rows)))
+                     for slope in (-13, -12, 12, 13))
+        rng = Random(0)
+        for slope in (-93, 0, 37, 112):
+            page = Image.new("L", (97 + rng.randrange(32), 116), 255)
+            for row in (18, 39, 60, 81):
+                for x in range(2, page.width - 8, 9):
+                    y = row + (slope * x + 500) // 1000 + rng.randrange(-1, 2)
+                    page.paste(rng.choice((24, 160, 207, 208)),
+                               (x, y, x + rng.randrange(3, 9), y + rng.randrange(2, 6)))
+            cases.append((f"generated-{slope}", page))
+
+        for name, source in cases:
+            with self.subTest(case=name):
+                width, height = source.size
+                pixels, corrected_height, slope, reason = deskew_reference.correct(
+                    source.tobytes(), width, height, lambda: None)
+                report = self._report(_png(source), DESKEW)
+                self.assertEqual(report["transform"], {"slope_per_mille": slope, "reason": reason})
+                draft = report["draft"]
+                self.assertEqual((draft["width"], draft["height"], draft["page_sha256"]),
+                                 (width, corrected_height, sha256(pixels).hexdigest()))
+                if name == "negative-half-ties":
+                    self.assertEqual((slope, reason), (-100, "corrected"))
+                    self.assertTrue(draft["detected"])
+                self.assertEqual(report["source_detected"], [
+                    deskew_reference.source_bounds(box, width, height, slope)
+                    for box in draft["detected"]
+                ])
 
     def test_deskew_flag_validation(self):
         revcity, pin = self.revcity_args[:2], self.revcity_args[2:]

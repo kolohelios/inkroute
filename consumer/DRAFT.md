@@ -74,6 +74,11 @@ boxes or labels are accepted. Authorize the source and analysis of its
 corrected copy before launch. The existing one-shot `DraftPermit` binds the
 actual analysis raster; it does not independently authenticate its source.
 The command runs one layout pass and never retries a second OCR orientation.
+The packaged [Rust helper](../tools/inkroute/src/deskew.rs) estimates and
+applies the shear before the grant is created. The launcher monitors that
+process for cancellation under the page deadline. For a corrected page it
+sends only dimensions, slope and detected boxes back to the helper to map
+source coordinates. No worker receives the full page for deskew.
 
 **Expect a version 2 envelope even when the image is unchanged.**
 

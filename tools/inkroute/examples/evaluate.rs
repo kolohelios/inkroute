@@ -1,31 +1,62 @@
 //! Evaluation driver and private layout helper for the opt-in draft package.
-use inkroute::layout::Layout;
+use inkroute::deskew::source_bounds;
+use inkroute::layout::{Layout, Rect};
 use inkroute::paragraphs::{group_lines, DraftLine};
 use inkroute::Crop;
 use serde_json::json;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+fn read_input(limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    io::stdin().take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit as usize {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "oversized input",
+        ));
+    }
+    Ok(bytes)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let first = args.next().ok_or("missing width")?;
+    if first == "--source-bounds-v1" && args.next().is_none() {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Request {
+            width: u32,
+            height: u32,
+            slope: i32,
+            boxes: Vec<Rect>,
+        }
+        let request: Request = serde_json::from_slice(&read_input(32 * 1024)?)?;
+        if request.boxes.len() > 512 {
+            return Err("too many source boxes".into());
+        }
+        let boxes = request
+            .boxes
+            .into_iter()
+            .map(|rect| {
+                source_bounds(rect, request.width, request.height, request.slope)
+                    .ok_or("invalid source box")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        println!("{}", serde_json::to_string(&boxes)?);
+        return Ok(());
+    }
     if first == "--paragraphs-v1" && args.next().is_none() {
         // No raster, worker configuration or alternative readings enter this pass.
-        let mut bytes = Vec::new();
-        const LIMIT: u64 = 4 * 1024 * 1024;
-        io::stdin().take(LIMIT + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > LIMIT as usize {
-            return Err("oversized draft".into());
-        }
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Draft {
             lines: Vec<DraftLine>,
             grid_top: Option<u32>,
         }
-        let draft: Draft = serde_json::from_slice(&bytes)?;
+        let draft: Draft = serde_json::from_slice(&read_input(4 * 1024 * 1024)?)?;
         let groups =
             group_lines(&draft.lines, draft.grid_top).map_err(|_| "invalid draft lines")?;
         println!("{}", serde_json::to_string(&groups)?);
@@ -33,10 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let width = first.parse()?;
     let height = args.next().ok_or("missing height")?.parse()?;
-    let mut bytes = Vec::new();
-    io::stdin()
-        .take(4 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)?;
+    let bytes = read_input(4 * 1024 * 1024)?;
     let crop = Crop::new(width, height, &bytes).map_err(|_| "invalid crop")?;
     let result = match (args.next(), args.next()) {
         (None, None) => {
@@ -46,6 +74,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let lines: Vec<_> = review.lines().iter().map(|line| line.bounds).collect();
             let uncovered: Vec<_> = review.uncovered().collect();
             json!({"status": format!("{:?}", review.status), "lines": lines, "uncovered": uncovered})
+        }
+        (Some(mode), None) if mode == "--deskew-v1" => {
+            let page = crop.deskew().map_err(|_| "invalid deskew input")?;
+            let header = json!({"slope": page.slope, "reason": page.reason});
+            let mut out = io::stdout().lock();
+            writeln!(out, "{header}")?;
+            if page.slope != 0 {
+                out.write_all(&page.pixels)?;
+            }
+            return Ok(());
         }
         (Some(mode), None) if mode == "--draft-print-v6" => {
             let page = crop.segment_print_page().map_err(|_| "invalid scope")?;

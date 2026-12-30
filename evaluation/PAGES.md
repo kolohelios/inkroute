@@ -86,6 +86,13 @@ Uncorrected axis-aligned reference boxes can overlap; the geometry counts
 measure separately reviewable rectangles, not character recognition. Source
 envelopes and corrected worker frames are checked separately from scoring.
 
+The runner checks the Rust transform against the [frozen Python implementation](deskew_reference.py),
+which is not part of the draft package. During migration, the old and new
+packages returned identical parsed reports for 26 calls per mode: ordinary
+and deskew on all seven rotations, plus deskew with paragraph grouping on
+five print, four pen and three paragraph pages. The native comparison used
+one Vision binary throughout. These are regression checks, not new samples.
+
 ### First native observation
 
 On Apple Silicon, all six tilted pages received nonzero corrections of the
