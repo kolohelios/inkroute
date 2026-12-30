@@ -38,7 +38,7 @@ def _validate_layout(data, width, height):
     if len(data) > _LAYOUT_LIMIT:
         raise ValueError("oversized layout reply")
     reply = json.loads(data.decode("utf-8"), object_pairs_hook=host.unique)
-    if type(reply) is not dict or reply.keys() != {"status", "lines", "uncovered"}:
+    if type(reply) is not dict or reply.keys() != {"status", "lines", "uncovered", "faint"}:
         raise ValueError("invalid layout fields")
     status, detected, uncovered = reply["status"], reply["lines"], reply["uncovered"]
     if (type(status) is not str or status not in ("Scanned", "Unsplit", "LimitReached")
@@ -62,7 +62,16 @@ def _validate_layout(data, width, height):
         prior_bottom = y + h
     if not _exact_cover(rectangles, width, height):
         raise ValueError("uncovered rectangles are not the exact complement")
-    return status, detected, uncovered
+    faint = reply["faint"]
+    if type(faint) is not list or len(faint) > len(detected):
+        raise ValueError("invalid faint lines")
+    # Require a typed, ordered subsequence, not a second list of OCR work.
+    remaining = iter(detected)
+    for box in faint:
+        if (type(box) is not list or len(box) != 4 or any(type(v) is not int for v in box)
+                or box not in remaining):
+            raise ValueError("unmatched faint line")
+    return status, detected, uncovered, faint
 
 
 def _planner_bounds(box, width, height):
@@ -94,9 +103,9 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         return None
     page, width, height, pixels = snapshot.page, snapshot.width, snapshot.height, snapshot.pixels
     try:
-        data = host.invoke([snapshot.layout, str(width), str(height)], pixels, _LAYOUT_LIMIT,
-                           permit=permit)
-        status, detected, uncovered = _validate_layout(data, width, height)
+        argv = [snapshot.layout, str(width), str(height), "--draft-print"]
+        data = host.invoke(argv, pixels, _LAYOUT_LIMIT, permit=permit)
+        status, detected, uncovered, faint = _validate_layout(data, width, height)
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
         return None
     if permit.revoked():
@@ -116,8 +125,8 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         reason = None
 
     result = dict(page=page, width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
-                  review_required=True, baseline="single-column-print-v1", layout_status=status,
-                  detected=detected, uncovered=uncovered, reason=reason, lines=[])
+                  review_required=True, baseline="single-column-print-v2", layout_status=status,
+                  detected=detected, faint=faint, uncovered=uncovered, reason=reason, lines=[])
     if reason is not None:
         return None if permit.revoked() else result
 
@@ -143,5 +152,6 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         attempts = step["attempts"]  # At most one, because only print/Vision is permitted.
         text, outcome = (attempts[0]["text"], attempts[0]["status"]) if attempts else (None, "manual")
         result["lines"].append(dict(step, id=step["region"]["id"], pixel_bounds=box,
+                                    detection="faint" if box in faint else "primary",
                                     policy=report["policy"], text=text, status=outcome))
     return None if permit.revoked() else result

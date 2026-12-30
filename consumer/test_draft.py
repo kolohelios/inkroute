@@ -15,7 +15,7 @@ TEXT = "  Synthetic\tline é\n"
 WAIT = 10
 
 
-def layout_reply(width, height, lines=(), status="Scanned"):
+def layout_reply(width, height, lines=(), status="Scanned", faint=()):
     """Build fixture gaps for top-to-bottom lines on distinct row bands."""
     gaps, above = [], 0
     for x, y, w, h in lines:
@@ -28,7 +28,7 @@ def layout_reply(width, height, lines=(), status="Scanned"):
         above = y + h
     if above < height:
         gaps.append([0, above, width, height - above])
-    return dict(status=status, lines=list(lines), uncovered=gaps)
+    return dict(status=status, lines=list(lines), uncovered=gaps, faint=list(faint))
 
 
 class DraftTests(unittest.TestCase):
@@ -36,7 +36,8 @@ class DraftTests(unittest.TestCase):
         self.inputs = dict(page=7, width=13, height=11, pixels=bytes(range(143)),
                            planner="/synthetic-draft/plan", layout="/synthetic-draft/layout",
                            recognizer="/synthetic-draft/recognize", vision="/synthetic-draft/vision")
-        self.layout = layout_reply(13, 11, [[2, 1, 8, 2], [7, 9, 6, 2]])
+        self.layout = layout_reply(13, 11, [[2, 1, 8, 2], [7, 9, 6, 2]],
+                                   faint=[[7, 9, 6, 2]])
         self.plans, self.crops = [], []
         self.ocr_reply = lambda _: dict(version=1, status="text", text=TEXT)
         self.layout_hook = lambda: None
@@ -47,6 +48,23 @@ class DraftTests(unittest.TestCase):
         digest.start()
         self.addCleanup(digest.stop)
 
+    def layout_argv(self):
+        args = self.inputs
+        return [args["layout"], str(args["width"]), str(args["height"]), "--draft-print"]
+
+    def assert_layout_only(self, invoke):
+        invoke.assert_called_once()
+        self.assertEqual(invoke.call_args.args[0], self.layout_argv())
+
+    def assert_ocr_dispatch(self, count):
+        argv = [call.args[0] for call in self.invoke.call_args_list]
+        # A planner version probe is not a planning or recognition attempt.
+        version = [self.inputs["planner"], "--version"]
+        commands = [[str(args[0]), *args[1:]] for args in argv]
+        commands = [args for args in commands if args != version]
+        self.assertEqual(commands[:2], [self.layout_argv(), [self.inputs["planner"], "plan"]])
+        self.assertEqual([args[0] for args in commands[2:]], [self.inputs["recognizer"]] * count)
+
     def dispatch(self, argv, data, limit, timeout=5, *, permit=None, disconnect=False):
         stage = str(argv[0])
         args = self.inputs
@@ -55,7 +73,7 @@ class DraftTests(unittest.TestCase):
         with permit.authorized():
             pass  # Emulate admission, but never hold the lock while waiting for IO.
         if stage == args["layout"]:
-            self.assertEqual(argv[1:], [str(args["width"]), str(args["height"])])
+            self.assertEqual(argv, self.layout_argv())
             self.assertEqual(data, args["pixels"])
             self.layout_hook()
             reply = self.layout
@@ -90,18 +108,24 @@ class DraftTests(unittest.TestCase):
     def assert_report(self, report, reason=None):
         self.assertIsNotNone(report)
         self.assertIs(report["review_required"], True)
-        self.assertEqual(report["baseline"], "single-column-print-v1")
+        self.assertEqual(report["baseline"], "single-column-print-v2")
         self.assertEqual(report["layout_status"], self.layout["status"])
         self.assertEqual(report["detected"], self.layout["lines"])
         self.assertEqual(report["uncovered"], self.layout["uncovered"])
+        self.assertEqual(report["faint"], self.layout["faint"])
         self.assertEqual(report["reason"], reason)
+        for line in report["lines"]:
+            self.assertEqual(line["detection"],
+                             "faint" if line["pixel_bounds"] in self.layout["faint"] else "primary")
 
     def test_odd_page_roundtrips_exact_pixels_and_verbatim_text(self):
         permit = DraftPermit(**self.inputs)
         report = draft_page(**self.inputs, enabled=True, permit=permit)
         self.assertIs(self.invoke.call_args_list[0].kwargs["permit"], permit)
         self.assert_report(report)
+        self.assert_ocr_dispatch(2)
         self.assertEqual(len(self.plans), 1)
+        self.assertEqual(len(self.plans[0]["regions"]), len(self.layout["lines"]))
         self.assertEqual(len(report["lines"]), len(self.layout["lines"]))
         self.assertEqual(len(self.crops), len(self.layout["lines"]))
         for i, (line, box, crop) in enumerate(zip(report["lines"], self.layout["lines"], self.crops), 1):
@@ -191,13 +215,17 @@ class DraftTests(unittest.TestCase):
         first, second = valid["lines"]
         for label, reply in (
             ("utf8", b"\xff"), ("trailing", json.dumps(valid).encode() + b" {}"),
-            ("duplicate", b'{"status":"Scanned","lines":[],"lines":[],"uncovered":[[0,0,13,11]]}'),
+            ("duplicate", b'{"status":"Scanned","lines":[],"lines":[],'
+                          b'"uncovered":[[0,0,13,11]],"faint":[]}'),
+            ("duplicate faint key", b'{"status":"Scanned","lines":[],"uncovered":[[0,0,13,11]],'
+                                    b'"faint":[],"faint":[]}'),
+            ("missing faint", {key: value for key, value in valid.items() if key != "faint"}),
             ("unknown field", valid | dict(extra=0)), ("status", valid | dict(status="Other")),
             ("partial scan", valid | dict(status="LimitReached")),
             ("unsplit proposals", valid | dict(status="Unsplit")),
             ("whole page", layout_reply(13, 11, [[0, 0, 13, 11]])),
             ("overlap", valid | dict(lines=[first, [3, 1, 1, 1], second])),
-            ("outside", valid | dict(lines=[first, [7, 9, 7, 2]])),
+            ("outside", valid | dict(lines=[first, [7, 9, 7, 2]], faint=[first])),
             ("negative", valid | dict(lines=[[-1, 1, 8, 2], second])),
             ("empty", valid | dict(lines=[[2, 1, 0, 2], second])),
             ("short", valid | dict(lines=[[2, 1, 8], second])),
@@ -205,21 +233,42 @@ class DraftTests(unittest.TestCase):
             ("float", valid | dict(lines=[[2, 1.0, 8, 2], second])),
             ("hole", valid | dict(uncovered=valid["uncovered"][1:])),
             ("line marked uncovered", valid | dict(uncovered=valid["uncovered"] + [first])),
-            ("equal area but overlapping gaps", dict(status="Scanned", lines=[],
+            ("equal area but overlapping gaps", dict(status="Scanned", lines=[], faint=[],
                                                       uncovered=[[0, 0, 7, 11], [6, 0, 6, 11]])),
         ):
             with self.subTest(case=label):
                 self.layout = reply
                 self.invoke.reset_mock()
                 self.assertIsNone(self.draft())
-                self.assertEqual(self.invoke.call_count, 1)
+                self.assert_layout_only(self.invoke)
+
+    def test_invalid_faint_provenance_fails_closed(self):
+        valid = self.layout
+        first, second = valid["lines"]
+        for label, faint in (
+            ("not an array", None),
+            ("unlisted box", [[0, 0, 1, 1]]),
+            ("contained but not identical", [[2, 1, 7, 2]]),
+            ("duplicate box", [second, second]),
+            ("out of order", [second, first]),
+            ("short box", [first[:3]]),
+            ("bool equals integer", [[2, True, 8, 2]]),
+            ("float equals integer", [[2, 1.0, 8, 2]]),
+        ):
+            with self.subTest(case=label):
+                self.layout = valid | dict(faint=faint)
+                self.invoke.reset_mock()
+                self.assertIsNone(self.draft())
+                self.assert_layout_only(self.invoke)
+                self.assertEqual(self.plans, [])
+                self.assertEqual(self.crops, [])
 
     def test_layout_transport_failures(self):
         for failure in (OSError, TimeoutError, ValueError):
             with (self.subTest(error=failure.__name__),
                   patch("consumer.host.invoke", side_effect=failure) as invoke):
                 self.assertIsNone(self.draft())
-                invoke.assert_called_once()
+                self.assert_layout_only(invoke)
 
     def test_no_ocr_for_blank_partial_or_over_budget_layout(self):
         for status, reason, width, height, lines in (
@@ -231,16 +280,19 @@ class DraftTests(unittest.TestCase):
         ):
             with self.subTest(reason=reason):
                 self.inputs.update(width=width, height=height, pixels=b"\xff" * (width * height))
-                self.layout = layout_reply(width, height, lines, status)
+                # At the attempt limit, 32 primary lines plus one faint line must not run.
+                faint = lines[-1:] if reason == "attempt_limit" else []
+                self.layout = layout_reply(width, height, lines, status, faint=faint)
                 self.invoke.reset_mock()
                 report = self.draft()
                 self.assert_report(report, reason)
                 self.assertEqual(report["lines"], [])
-                self.invoke.assert_called_once()
+                self.assert_layout_only(self.invoke)
 
     def test_attempt_budget_is_inclusive_and_keeps_failure_statuses(self):
         self.inputs.update(height=65, pixels=bytes(13 * 65))
-        self.layout = layout_reply(13, 65, [[1, y, 4, 1] for y in range(1, 64, 2)])
+        boxes = [[1, y, 4, 1] for y in range(1, 64, 2)]
+        self.layout = layout_reply(13, 65, boxes, faint=boxes[::2])
         statuses = ["no_text", "unavailable", "timeout", "malformed", "truncated", "failed", "cancelled"]
 
         def reply(index):
@@ -255,7 +307,10 @@ class DraftTests(unittest.TestCase):
         self.assert_report(report)
         expected = [statuses[i % len(statuses)] for i in range(32)]
         expected[len(statuses):len(statuses) + 2] = ["failed", "malformed"]
+        self.assert_ocr_dispatch(32)
         self.assertEqual(len(self.crops), 32)
+        self.assertEqual(len(self.plans[0]["regions"]), 32)
+        self.assertEqual([line["pixel_bounds"] for line in report["lines"]], boxes)
         self.assertEqual([line["status"] for line in report["lines"]], expected)
         for line in report["lines"]:
             attempt, = line["attempts"]
@@ -296,8 +351,9 @@ class DraftTests(unittest.TestCase):
                         release.set()
                     self.assertIsNone(pending.result(timeout=WAIT))
                 if during == "layout":
-                    self.invoke.assert_called_once()
+                    self.assert_layout_only(self.invoke)
                 else:
+                    self.assert_ocr_dispatch(1)
                     self.assertEqual(len(self.plans), 1)
                     self.assertEqual(len(self.crops), 1)
 

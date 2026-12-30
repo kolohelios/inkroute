@@ -5,6 +5,7 @@ use std::ops::Range;
 /// Half-open `[left, top, width, height]` in upright original pixels.
 pub type Rect = [u32; 4];
 const LIMIT: usize = 512;
+const FAINT_INK: u8 = 208;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
@@ -161,6 +162,119 @@ impl Crop<'_> {
             review.suppressed = 0;
         }
         Ok(review)
+    }
+
+    /// Analyze an upright, single-column print page for an experimental draft.
+    /// The crop is the entire page; coordinates are page pixels. Returns the review
+    /// and just the additional faint proposals, both in top-down order.
+    /// `Review::uncovered` accounts for both primary and faint proposals.
+    pub fn segment_print(&self) -> Result<(Review, Vec<Rect>), Invalid> {
+        let mut review = self.segment(
+            [self.width, self.height],
+            [0, 0, 10_000, 10_000],
+            Layout::Mixed,
+            &[],
+        )?;
+        let mut faint = Vec::new();
+        if review.status != Status::Scanned {
+            return Ok((review, faint));
+        }
+
+        let budget = LIMIT - review.lines.len();
+        let mut top = 0;
+        for [_, bottom, _, height] in review
+            .lines
+            .iter()
+            .map(|line| line.bounds)
+            .chain(std::iter::once([0, self.height, 0, 0]))
+        {
+            if let Err(status) = self.faint_gap(top..bottom, budget, &mut faint) {
+                review.status = status;
+                review.lines.clear();
+                faint.clear();
+                return Ok((review, faint));
+            }
+            top = bottom + height;
+        }
+
+        review
+            .lines
+            .extend(faint.iter().map(|&bounds| Line { bounds, cell: None }));
+        review.lines.sort_unstable_by_key(|line| line.bounds[1]);
+        Ok((review, faint))
+    }
+
+    fn faint_gap(&self, gap: Range<u32>, budget: usize, out: &mut Vec<Rect>) -> Result<(), Status> {
+        let mut top = gap.start;
+        // Split on actual paper rows at the faint threshold. Reject, rather than
+        // trim, a band that has no such row between it and a primary band.
+        for bottom in gap.clone().chain(std::iter::once(gap.end)) {
+            if bottom != gap.end && self.row(bottom).iter().any(|&p| p < FAINT_INK) {
+                continue;
+            }
+            if bottom - top >= 3
+                && (top > gap.start || top == 0)
+                && (bottom < gap.end || bottom == self.height)
+            {
+                if let Some(bounds) = self
+                    .faint_band(top..bottom)
+                    .filter(|&bounds| bounds != [0, 0, self.width, self.height])
+                {
+                    if out.len() == budget {
+                        return Err(Status::LimitReached);
+                    }
+                    out.push(bounds);
+                }
+            }
+            top = bottom + 1;
+        }
+        Ok(())
+    }
+
+    fn row(&self, y: u32) -> &[u8] {
+        let start = (y * self.width) as usize;
+        &self.pixels[start..start + self.width as usize]
+    }
+
+    fn faint_band(&self, rows: Range<u32>) -> Option<Rect> {
+        let (mut left, mut right) = (self.width, 0);
+        let (mut top, mut bottom) = (rows.end, rows.start);
+        let (mut ink, mut supported_rows) = (0, 0);
+        for y in rows.clone() {
+            let above = (y > rows.start).then(|| self.row(y - 1));
+            let below = (y + 1 < rows.end).then(|| self.row(y + 1));
+            let (mut last_end, mut strokes) = (0, 0);
+            for (x, &p) in self.row(y).iter().enumerate() {
+                if p >= FAINT_INK {
+                    continue;
+                }
+                // Same-column support on an adjacent row discards isolated specks.
+                if above.is_some_and(|row| row[x] < FAINT_INK)
+                    || below.is_some_and(|row| row[x] < FAINT_INK)
+                {
+                    // Two clear columns between supported runs count as spacing.
+                    if strokes == 0 || x >= last_end + 2 {
+                        strokes += 1;
+                    }
+                    last_end = x + 1;
+                    left = left.min(x as u32);
+                    right = right.max(last_end as u32);
+                    ink += 1;
+                }
+            }
+            if strokes > 0 {
+                top = top.min(y);
+                bottom = y + 1;
+            }
+            supported_rows += u32::from(strokes >= 3);
+        }
+        // A pair of bars or a two-row strip of specks is not enough evidence.
+        // Favor horizontal, sparse shapes over seams and solid or shaded regions.
+        if supported_rows < 3 {
+            return None;
+        }
+        let (width, height) = (right - left, bottom - top);
+        (width > height && 4 * ink <= 3 * width * height).then_some([left, top, width, height])
     }
 
     fn ink(&self, x: u32, y: u32) -> bool {

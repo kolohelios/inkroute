@@ -11,7 +11,7 @@ from PIL import Image, ImageOps
 
 from consumer.draft import DraftPermit, draft_page
 from consumer.host import VISION
-from evaluation.document import digits, launcher_digest, require
+from evaluation.document import digits, launcher_digest, require, run_layout
 from evaluation.metrics import alignment, edits, normalize
 
 
@@ -39,26 +39,31 @@ print(json.dumps({'version': 1, 'text': f'  Crop {fingerprint} \\t'}))
 def pages():
     with Image.open(Path(__file__).with_name("register.png")) as fixture:
         require(fixture.mode == "L" and fixture.size == (1000, 500), "unexpected fixture")
-        title = fixture.crop((225, 45, 780, 130)), "PARISH REGISTER", True
-        date = fixture.crop((325, 150, 680, 250)), "17 April 1842", True
-        faint = fixture.crop((370, 386, 630, 451)), "Filed 1863", False
-    # Change ink tone for the repeated date so each worker frame in a run is distinct.
-    darker_date = date[0].point(lambda p: p // 2 if p < 128 else p), date[1], True
+        title = fixture.crop((225, 45, 780, 130)), "PARISH REGISTER", "primary"
+        date = fixture.crop((325, 150, 680, 250)), "17 April 1842", "primary"
+        faint = fixture.crop((370, 386, 630, 451)), "Filed 1863", "faint"
+    # Change ink tone so the two date frames on the same page differ.
+    darker_date = date[0].point(lambda p: p // 2 if p < 128 else p), *date[1:]
+    lift = 230 - faint[0].getextrema()[0]
+    pale = faint[0].point(lambda p: min(p + lift, 255)), faint[1], "unresolved"
     for size, placements in (
         ((1000, 320), [(title, 210, 14), (date, 310, 115), (faint, 365, 225)]),
         ((863, 473), [(date, 263, 20), (faint, 290, 130), (title, 113, 211),
                       (darker_date, 240, 337)]),
+        ((1000, 320), [(title, 210, 14), (pale, 365, 225)]),
     ):
         page = Image.new("L", size, 255)
         reference = []
-        for (tile, text, visible), x, y in placements:
+        for (tile, text, detection), x, y in placements:
             page.paste(tile, (x, y))
-            require(visible == (tile.getextrema()[0] < 128), "unexpected fixture contrast")
-            # The scorer uses the ink extent of each isolated print tile, not
-            # rectangles supplied by the host. Faint ink is darker than paper (249).
-            limit = 128 if visible else 249
+            darkest = tile.getextrema()[0]
+            contrast = "primary" if darkest < 128 else "faint" if darkest < 208 else "unresolved"
+            require(detection == contrast, "unexpected fixture contrast")
+            # Measure isolated tiles, not detector output. For light ink use
+            # the original or lifted paper tone, not the draft ink threshold.
+            limit = {"primary": 128, "faint": 249, "unresolved": 255}[detection]
             left, top, right, bottom = tile.point(lambda p: 255 if p < limit else 0).getbbox()
-            reference.append(([x + left, y + top, right - left, bottom - top], text, visible))
+            reference.append(([x + left, y + top, right - left, bottom - top], text, detection))
         yield page, reference
 
 
@@ -70,10 +75,7 @@ def crop_digests(page, rect):
     return sha256(frame).hexdigest(), sha256(payload).hexdigest()
 
 
-def check_layout(report, page, reference):
-    detected, uncovered = report["detected"], report["uncovered"]
-    require(detected == [rect for rect, _, visible in reference if visible],
-            "unexpected detected geometry or reading order")
+def check_layout(page, reference, detected, uncovered):
     require(len(uncovered) <= 3 * len(detected) + 1, "uncovered rectangles not bounded")
     covered = Image.new("1", page.size)
     for x, y, w, h in [*detected, *uncovered]:
@@ -83,10 +85,14 @@ def check_layout(report, page, reference):
         require(not covered.crop(box).getbbox(), "overlapping coverage rectangles")
         covered.paste(1, box)
     require(covered.getextrema() == (1, 1), "uncovered rectangles do not account for the page")
-    x, y, w, h = next(rect for rect, _, visible in reference if not visible)
-    require(any(a <= x and b <= y and x + w <= a + c and y + h <= b + d
-                for a, b, c, d in uncovered), "faint print is not exposed as uncovered")
-    return alignment([rect for rect, _, _ in reference], detected)
+    matched = alignment([rect for rect, _, _ in reference], detected)
+    require(not any(matched[key] for key in ("split", "merged", "spurious", "inversions")),
+            "unexpected detected geometry or reading order")
+    for ((x, y, w, h), text, _), i in zip(reference, matched["matches"], strict=True):
+        if i is None:
+            require(any(a <= x and b <= y and x + w <= a + c and y + h <= b + d
+                        for a, b, c, d in uncovered), f"omitted {text!r} is not uncovered")
+    return matched["matches"]
 
 
 def dispatch(page, planner, layout, recognizer, vision):
@@ -95,24 +101,41 @@ def dispatch(page, planner, layout, recognizer, vision):
     return draft_page(**inputs, enabled=True, permit=DraftPermit(**inputs))
 
 
-def check_report(report, page, reference, *, worker_sha=None):
+def check_report(report, page, reference, baseline, *, worker_sha=None):
     require(isinstance(report, dict), "draft was refused")
-    require(report["review_required"] is True and report["baseline"] == "single-column-print-v1",
+    require(report["review_required"] is True and report["baseline"] == "single-column-print-v2",
             "expected a review-only draft")
     require((report["page"], report["width"], report["height"], report["page_sha256"])
             == (1, *page.size, sha256(page.tobytes()).hexdigest()), "wrong page provenance")
     require(report["layout_status"] == "Scanned" and report["reason"] is None,
             "draft layout was not scanned")
-    matched = check_layout(report, page, reference)
+    detected = report["detected"]
+    matches = check_layout(page, reference, detected, report["uncovered"])
+    primary, faint = [], []
+    for ((a, b, c, d), text, detection), i in zip(reference, matches, strict=True):
+        require((i is None) == (detection == "unresolved"), f"wrong detection for {text!r}")
+        if i is None:
+            continue
+        rect = detected[i]
+        if detection == "primary":
+            primary.append(rect)
+        else:
+            x, y, w, h = rect
+            require(max(abs(x - a), abs(y - b), abs(x + w - a - c), abs(y + h - b - d)) <= 3,
+                    f"faint detection does not fit {text!r}")
+            faint.append(rect)
+    require(primary == baseline, "draft changed primary detections")
+    require(report["faint"] == faint, "wrong faint detection rectangles")
     lines = report["lines"]
-    require(len(lines) == len(report["detected"]), "extra or missing draft lines")
-    for i, (line, rect) in enumerate(zip(lines, report["detected"]), 1):
+    require(len(lines) == len(detected), "extra or missing draft lines")
+    for i, (line, rect) in enumerate(zip(lines, detected), 1):
         key = f"line-{i}"
         x, y, w, h = rect
         left, top = x * 10_000 // page.width, y * 10_000 // page.height
         right = -(-(x + w) * 10_000 // page.width)
         bottom = -(-(y + h) * 10_000 // page.height)
         require(line["id"] == key and line["pixel_bounds"] == rect
+                and line["detection"] == ("faint" if rect in faint else "primary")
                 and line["origin"] == "detected" and line["policy"] == "local-lines-v1"
                 and line["region"] == dict(id=key, kind="print",
                                            bbox=[left, top, right - left, bottom - top]),
@@ -135,26 +158,28 @@ def check_report(report, page, reference, *, worker_sha=None):
                     f"{key}: wrong recognition status or text provenance")
             require(attempt["worker_sha256"] == worker_sha and attempt["runtime_sha256"] is None,
                     f"{key}: wrong Vision launcher or runtime provenance")
-    return lines, matched
+    return lines, matches
 
 
-def score_vision(reference, lines, matched):
-    # Score every reference line, including omitted print, with no recovery.
-    truth = [normalize(text) for _, text, _ in reference]
-    pairs = [(a, normalize(lines[i]["text"]) if i is not None else "")
-             for a, i in zip(truth, matched["matches"], strict=True)]
-    visible = [a for a, (_, _, shown) in zip(truth, reference) if shown]
-    omitted = [a for a, (_, _, shown) in zip(truth, reference) if not shown]
-    visible_pairs = list(zip(visible, (normalize(line["text"]) for line in lines), strict=True))
-    for a, b in visible_pairs:
-        require(edits(a, b) <= 1 and digits(a) == digits(b), "Vision misread visible print")
+def score_vision(reference, lines, matches, baseline_matches):
+    # Baseline uses the same Vision readings for its unchanged primary crops.
+    # Both scores include every reference line; a missing crop contributes no text.
+    pairs = [(normalize(text), normalize(lines[i]["text"]) if i is not None else "")
+             for (_, text, _), i in zip(reference, matches, strict=True)]
+    omitted = [kind == "unresolved" for _, _, kind in reference]
+    for (a, b), missed in zip(pairs, omitted, strict=True):
+        if not missed:
+            require(edits(a, b) <= 1 and digits(a) == digits(b), f"Vision misread {a!r}")
     counts = []
     for unit, tokenize in (("char", str), ("word", str.split)):
-        errors = sum(edits(tokenize(a), tokenize(b)) for a, b in pairs)
-        visible_errors = sum(edits(tokenize(a), tokenize(b)) for a, b in visible_pairs)
-        require(errors == visible_errors + sum(len(tokenize(a)) for a in omitted),
-                f"Vision {unit} edits did not charge omitted print")
-        counts.append(f"{errors}/{sum(len(tokenize(a)) for a in truth)} {unit} edits")
+        sizes = [len(tokenize(a)) for a, _ in pairs]
+        errors = [edits(tokenize(a), tokenize(b)) for a, b in pairs]
+        require(all(error == size for error, size, missed in zip(errors, sizes, omitted, strict=True)
+                    if missed), f"Vision {unit} edits did not charge omitted print")
+        before = sum(size if i is None else error
+                     for size, error, i in zip(sizes, errors, baseline_matches, strict=True))
+        total = sum(sizes)
+        counts.append(f"{before}/{total} -> {sum(errors)}/{total} {unit} edits")
     return ", ".join(counts)
 
 
@@ -167,10 +192,16 @@ def run(planner, layout, recognizer, vision=None):
         worker_sha = launcher_digest(worker)
         vision_sha = launcher_digest(vision) if vision is not None else None
         for number, (page, reference) in enumerate(pages(), 1):
+            baseline = run_layout(layout, page)  # No --draft-print: the original Rust detector.
+            primary = baseline["lines"]
+            require(baseline["status"] == "Scanned"
+                    and primary == [rect for rect, _, kind in reference if kind == "primary"],
+                    "unexpected baseline geometry or reading order")
+            baseline_matches = check_layout(page, reference, primary, baseline["uncovered"])
             audit.write_text("", encoding="ascii")
             report = dispatch(page, planner, layout, recognizer, worker)
-            lines, matched = check_report(report, page, reference, worker_sha=worker_sha)
-            expected = [crop_digests(page, rect) for rect, _, visible in reference if visible]
+            lines, matches = check_report(report, page, reference, primary, worker_sha=worker_sha)
+            expected = [crop_digests(page, rect) for rect in report["detected"]]
             observed = audit.read_text(encoding="ascii").splitlines()
             require(observed == [f"{frame} {payload}" for frame, payload in expected],
                     "wrong padded crop bytes, order or worker call count")
@@ -178,15 +209,18 @@ def run(planner, layout, recognizer, vision=None):
                 frame, payload = entry.split()
                 require(line["crop_sha256"] == payload, "reported crop differs from worker payload")
                 require(line["text"] == f"  Crop {frame} \t", "worker text was not returned verbatim")
-            require(matched["missed"] == 1, "expected exactly one layout omission")
+            recovered = len(report["faint"])
             report = dispatch(page, planner, layout, recognizer, None)
-            manual, _ = check_report(report, page, reference)
-            message = (f"Draft {number}: {len(lines)}/{len(reference)} detected, "
-                       f"{matched['missed']} omitted; transport OK; no engine: {len(manual)} manual")
+            manual, _ = check_report(report, page, reference, primary)
+            message = (f"Draft {number}: {len(primary)} primary, {recovered} recovered, "
+                       f"{matches.count(None)} unresolved (baseline: {baseline_matches.count(None)}); "
+                       f"transport OK; no engine: {len(manual)} manual")
             if vision is not None:
                 report = dispatch(page, planner, layout, recognizer, vision)
-                native, native_matches = check_report(report, page, reference, worker_sha=vision_sha)
-                message += f"; Vision print {score_vision(reference, native, native_matches)}"
+                native, native_matches = check_report(report, page, reference, primary,
+                                                      worker_sha=vision_sha)
+                score = score_vision(reference, native, native_matches, baseline_matches)
+                message += f"; Vision baseline -> draft: {score}"
             require(audit.read_text(encoding="ascii").splitlines() == observed,
                     "unexpected fallback to fake worker")
             print(message, file=sys.stderr)

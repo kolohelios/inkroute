@@ -14,9 +14,9 @@ Pillow is not part of the CLI package.
 
 ## Unassisted synthetic print
 
-The script first runs [two page drafts](draft.py) using rearranged print from
-this fixture, including one page with non-round dimensions and a faint note in
-the middle. Only pixels, dimensions, page number, trusted paths and a synthetic
+The script first runs [three page drafts](draft.py) using rearranged print from
+this fixture. Two include a faint filing note after or between primary lines.
+The third lightens the note to a minimum gray of 230, beyond both detectors. Only pixels, dimensions, page number, trusted paths and a synthetic
 grant enter [`draft_page`](../consumer/README.md#experimental-page-draft).
 The fixture builder keeps the reference boxes and text for scoring. There is
 no manual recovery in this pass.
@@ -24,10 +24,13 @@ no manual recovery in this pass.
 Both platforms check exact detected crops, padding, order, verbatim replies,
 provenance and attempt counts with a fake worker. Its tokens test transport,
 not accuracy. With no worker configured, every detected line stays manual.
-On macOS, Vision also reads the detected lines. Score normalized edits per
-reference line and sum across the **whole** page, including the omitted
-`Filed 1863` as 10 character and two word deletions. Incorrect geometry,
-extra or reordered detections fail the fixture check before scoring. Uncovered
+Run the original detector separately and require identical primary boxes.
+The draft must recover the first two notes within three pixels of each ink
+edge and leave the third uncovered. Incorrect geometry, extra or reordered
+detections fail the fixture check before scoring. On macOS, Vision reads the
+actual draft crops. Compare normalized edits per reference line summed over
+the **whole** page, reusing the same primary readings for both scores. Each
+omitted `Filed 1863` costs 10 character and two word deletions. Uncovered
 rectangles include background; the detector does not know a note is missing.
 These are regression fixtures, not independent held-out pages. Diagnostics go
 to stderr, leaving the assisted register JSON output unchanged.
