@@ -158,8 +158,9 @@ before publication.
 
 ### Automatic source-to-report grant (`local-recognition`)
 
-Use `DraftGrant::new(&page, options)` only for a synthetic page already
-approved for local processing. `page` is the complete upright grayscale
+Use `DraftGrant::new(&page, options)` for a synthetic page already
+approved for local processing, or for the separate worker-free
+[public layout evaluation](../../evaluation/POPP.md). `page` is the complete upright grayscale
 `Crop`, not an operator-selected line. `DraftOptions` owns the page number,
 mode, deskew and reconstruction flags, trusted recognizer and optional
 workers. Add `allow_missing_value: false` to existing experimental
@@ -191,7 +192,7 @@ even at zero slope. An abort returns no report. Unlike the Python reference,
 a recognizer killed by a signal withholds the page rather than continuing
 with a failed attempt.
 
-### Native synthetic launcher (`draft-cli`)
+### Native experimental launcher (`draft-cli`)
 
 Only `.#draft` enables this command. The [launcher](src/draft_cli.rs) decodes
 one bounded PNG and runs the source grant in-process. The package binds the

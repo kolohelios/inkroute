@@ -1,4 +1,10 @@
-# Synthetic document smoke test
+# Document evaluation
+
+For the optional [POPP historical census layout pilot](POPP.md), use the
+separate public layout mode. It runs without OCR, never downloads data
+implicitly and does not put historical pages in the checkout.
+
+## Synthetic document smoke test
 
 For a scored baseline across certificates, census rows, letters, registers and
 noisy print, see the [whole-page benchmark](PAGES.md). It runs the packaged

@@ -11,7 +11,8 @@ inkroute draft --allow-synthetic-draft --page N --compare-lines [--paragraphs] [
 --vision-worker /absolute/operator/trusted/executable \
 --revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex\n       \
 inkroute draft --allow-synthetic-draft --page N --deskew [--paragraphs] [--field-pairs] [--side-fields [--allow-missing-value]] \
-[--vision-worker /absolute/operator/trusted/executable]";
+[--vision-worker /absolute/operator/trusted/executable]\n       \
+inkroute draft --allow-public-layout --page N (experimental)";
 
 pub(super) fn parse(
     args: &[OsString],
@@ -29,6 +30,7 @@ pub(super) fn parse(
         }
         match arg {
             "--allow-synthetic-draft"
+            | "--allow-public-layout"
             | "--classify-script"
             | "--compare-lines"
             | "--deskew"
@@ -49,8 +51,14 @@ pub(super) fn parse(
             _ => return None,
         }
     }
-    if !seen.contains("--allow-synthetic-draft") {
-        return None;
+    match (
+        seen.contains("--allow-synthetic-draft"),
+        seen.contains("--allow-public-layout"),
+    ) {
+        (true, false) => {}
+        // The required page must be the only flag alongside the public grant.
+        (false, true) if seen.len() == 2 => {}
+        _ => return None,
     }
     let mode = match (
         seen.contains("--classify-script"),
@@ -130,6 +138,57 @@ mod tests {
     }
 
     #[test]
+    fn parses_public_layout_as_print_without_workers() {
+        for (args, page) in [
+            ("--allow-public-layout --page 1", 1),
+            (
+                "--page 000000000004294967295 --allow-public-layout",
+                u32::MAX,
+            ),
+        ] {
+            let options = parse_text(args).unwrap();
+            assert_eq!((options.page, options.mode), (page, Mode::Print));
+            assert!(options.vision.is_none() && options.revcity.is_none());
+            assert!(
+                !options.paragraphs
+                    && !options.field_pairs
+                    && !options.side_fields
+                    && !options.allow_missing_value
+                    && !options.deskew
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_extra_flags_with_public_layout() {
+        for extra in [
+            "--allow-synthetic-draft",
+            "--allow-public-layout",
+            "--page 2",
+            "--classify-script",
+            "--compare-lines",
+            "--deskew",
+            "--paragraphs",
+            "--field-pairs",
+            "--side-fields",
+            "--allow-missing-value",
+            "--side-fields --allow-missing-value",
+            "--vision-worker /synthetic/vision",
+            "--revcity-worker /synthetic/inkroute-revcity",
+            "--revcity-pin 00",
+            "--unknown",
+        ] {
+            for args in [
+                format!("{extra} --allow-public-layout --page 1"),
+                format!("--allow-public-layout {extra} --page 1"),
+                format!("--allow-public-layout --page 1 {extra}"),
+            ] {
+                assert!(parse_text(&args).is_none(), "{args}");
+            }
+        }
+    }
+
+    #[test]
     fn rejects_invalid_worker_combinations() {
         for args in [
             "--compare-lines --vision-worker /synthetic/inkroute-revcity",
@@ -148,8 +207,11 @@ mod tests {
     #[test]
     fn rejects_invalid_arguments() {
         assert!(parse_text("--page 1").is_none());
-        for args in ["", "0", "+1", "１", "4294967296", "1 --page 2"] {
-            assert!(parse_text(&format!("--allow-synthetic-draft --page {args}")).is_none());
+        for grant in ["--allow-synthetic-draft", "--allow-public-layout"] {
+            assert!(parse_text(grant).is_none());
+            for args in ["", "0", "+1", "１", "4294967296", "1 --page 2"] {
+                assert!(parse_text(&format!("{grant} --page {args}")).is_none());
+            }
         }
         for args in [
             "--help",
