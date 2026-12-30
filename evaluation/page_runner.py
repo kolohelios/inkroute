@@ -18,6 +18,7 @@ from consumer.draft_cli import _REPORT_LIMIT
 from consumer.host import POLICY, VISION, unique
 from consumer.permit import MAX_PIXELS, PADDING
 
+BASELINE = "print-grid-v5"
 _TIMEOUT = 200
 _TERM_GRACE = 2
 
@@ -87,15 +88,18 @@ def _validate(raw, page, pixels, configured, digest):
     width, height = page.size
     header = dict(draft_version=1, page=1, width=width, height=height,
                   page_sha256=sha256(pixels).hexdigest(), review_required=True,
-                  baseline="print-columns-v4")
-    layout = dict(status=report["layout_status"], lines=report["detected"],
-                  uncovered=report["uncovered"], faint=report["faint"], gutter=report["gutter"])
-    _check(report.keys() == header.keys() | {"layout_status", "detected", "uncovered", "faint", "gutter", "reason", "lines"})
+                  baseline=BASELINE)
+    layout_fields = {"detected", "uncovered", "faint", "gutter", "grid"}
+    _check(type(report) is dict and
+           report.keys() == header.keys() | layout_fields | {"layout_status", "reason", "lines"})
     _check(all(type(report[k]) is type(v) and report[k] == v for k, v in header.items()))
-    status, detected, _, faint, _, columns = _validate_layout(
+    layout = dict(status=report["layout_status"], lines=report["detected"],
+                  uncovered=report["uncovered"], faint=report["faint"],
+                  gutter=report["gutter"], grid=report["grid"])
+    status, detected, _, faint, _, columns, _, cells = _validate_layout(
         json.dumps(layout, separators=(",", ":")).encode(), width, height, pixels)
     reason = {"Unsplit": "unsplit", "LimitReached": "layout_limit",
-              "UnresolvedColumns": "unresolved_columns"}.get(status)
+              "UnresolvedColumns": "unresolved_columns", "UnresolvedGrid": "unresolved_grid"}.get(status)
     if status == "Scanned":
         reason = ("no_lines" if not detected else "attempt_limit" if len(detected) > 32 else
                   "crop_limit" if any((w + 2*PADDING) * (h + 2*PADDING) > MAX_PIXELS
@@ -105,7 +109,8 @@ def _validate(raw, page, pixels, configured, digest):
     for i, line in enumerate(lines):
         box, key = detected[i], f"line-{i + 1}"
         expected = dict(id=key, region=dict(id=key, kind="print", bbox=_planner_bounds(box, width, height)),
-                        pixel_bounds=box, column=columns[i], detection="faint" if box in faint else "primary",
+                        pixel_bounds=box, column=columns[i], cell=cells[i],
+                        detection="faint" if box in faint else "primary",
                         policy=POLICY, origin="detected", action="manual", engines=[], missing=[VISION],
                         status="manual", text=None, attempts=[])
         if configured:

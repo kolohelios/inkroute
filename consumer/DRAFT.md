@@ -35,7 +35,7 @@ xcrun swiftc -O adapters/vision/VisionWorker.swift adapters/vision/main.swift \
 
 The [invented register](../evaluation/README.md) is a **mixed stress example**,
 not validation or handwriting support. Layout assumes upright, left-to-right
-print (one column or two with a blank gutter), not tables or mixed scripts.
+print in one column, two with a blank gutter, or a single continuous ruled grid.
 It does not classify script; check for missed, merged or misread lines.
 For example, a local run returned three readings, added punctuation to the
 script name and missed the faint filing note. These reports are for review,
@@ -54,19 +54,30 @@ files for inspection; remove your temporary directory when finished.
   text; keep it out of logs and telemetry. Keep stderr separate. Accept only
   exit 0, EOF and one complete report; discard partial output or files left
   by any failure or cancellation. Review locally; do not auto-accept or publish.
-- Expect `review_required: true`, `baseline: "print-columns-v4"`, `page`,
+- Expect `review_required: true`, `baseline: "print-grid-v5"`, `page`,
   `width`, `height`, and `page_sha256` of decoded grayscale pixels, not the PNG.
   Layout reports `layout_status`, `detected`, `faint` (a subset, not confidence),
-  `uncovered`, and `gutter` (null or half-open x interval). Rectangles use
-  `[left, top, width, height]` in page pixels. The v4 layout pass ignores
+  `uncovered`, `grid` and `gutter` (null or half-open x interval). Rectangles use
+  `[left, top, width, height]` in page pixels. The layout pass ignores
   isolated specks, not clusters. Check uncovered areas for missed marks,
   including isolated punctuation. OCR still receives unfiltered crop pixels.
-- `lines` are ordered top to bottom within each column, left column first.
+- `grid` is null or holds `horizontal` (y) and `vertical` (x) arrays of
+  half-open rule intervals. Each pair of consecutive rules bounds an interior
+  from the first rule's end to the next rule's start. For example, x rules
+  `[[8,10],[90,92],[180,182]]` give columns `[10,90)` and `[92,180)`.
+  Keep all interiors for review: no proposal does **not** prove a cell is blank.
+- On grid pages, read lines above the grid, then row by row, left to right,
+  then below. `cell` is a one-based `[row,column]` for each line in a cell or
+  null elsewhere (including headings). Multiple lines can share a cell.
+  Page `column` remains 1. No interpretation of what each column means.
+  Broken rules, skew, marginal notes or multiple tables can cause refusal,
+  missed grids or incorrect assignments. Check the image and uncovered areas.
+- Otherwise `lines` are ordered top to bottom within each column, left column first.
   They include line ID, column, detection, pixel bounds, planner step/policy,
   status and text (or null). OCR provenance includes padding, padded crop
   SHA-256, and attempt engine/status/text and worker executable SHA-256 (null
   if unavailable; Vision `runtime_sha256` is null). Digests are not trust proofs.
-- A non-null `reason` (e.g. `unresolved_columns`, `no_lines`, or `attempt_limit`
+- A non-null `reason` (e.g. `unresolved_grid`, `unresolved_columns` or `attempt_limit`
   above 32 proposals) can be a valid report with no lines or OCR. Null is not
   a completeness claim. Omitting the worker gives eligible lines `manual`
   with no attempts; a configured but missing/unreadable worker yields an

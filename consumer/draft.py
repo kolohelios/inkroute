@@ -35,22 +35,69 @@ def _exact_cover(rectangles, width, height):
     return True
 
 
+def _rule_interiors(rules, size):
+    interiors, previous = [], -1
+    for span in rules:
+        if type(span) is not list or len(span) != 2 or any(type(v) is not int for v in span):
+            raise ValueError("invalid grid rule")
+        start, end = span
+        if not (previous < start < end <= size):
+            raise ValueError("invalid grid rule geometry")
+        if previous >= 0:
+            interiors.append((previous, start))
+        previous = end
+    return interiors
+
+
+def _validate_grid(grid, width, height, pixels):
+    if type(grid) is not dict or grid.keys() != {"horizontal", "vertical"}:
+        raise ValueError("invalid grid fields")
+    horizontal, vertical = grid["horizontal"], grid["vertical"]
+    if (type(horizontal) is not list or type(vertical) is not list
+            or len(horizontal) < 3 or not 3 <= len(vertical) <= 17
+            or (len(horizontal) - 1) * (len(vertical) - 1) > 512):
+        raise ValueError("invalid grid dimensions")
+    rows = _rule_interiors(horizontal, height)
+    cols = _rule_interiors(vertical, width)
+    top, bottom = horizontal[0][0], horizontal[-1][1]
+    left, right = vertical[0][0], vertical[-1][1]
+    if 2 * (right - left) < width:
+        raise ValueError("grid too narrow")
+    # Perpendicular strokes can project one pixel beyond the rule endpoints.
+    # Require ink at every position along the remaining span of each rule.
+    if (any(max(pixels[y * width + left + 1:y * width + right - 1]) >= _INK_THRESHOLD
+            for start, end in horizontal for y in range(start, end))
+            or any(max(pixels[(top + 1) * width + x:(bottom - 1) * width + x:width]) >= _INK_THRESHOLD
+                   for start, end in vertical for x in range(start, end))):
+        raise ValueError("grid rule does not span in ink")
+    return rows, cols
+
+
+def _containing_interval(intervals, start, end):
+    return next((i for i, (lo, hi) in enumerate(intervals, 1) if lo <= start < end <= hi), 0)
+
+
 def _validate_layout(data, width, height, pixels):
     if len(data) > _LAYOUT_LIMIT:
         raise ValueError("oversized layout reply")
     reply = json.loads(data.decode("utf-8"), object_pairs_hook=host.unique)
-    if type(reply) is not dict or reply.keys() != {"status", "lines", "uncovered", "faint", "gutter"}:
+    fields = {"status", "lines", "uncovered", "faint", "gutter", "grid"}
+    if type(reply) is not dict or reply.keys() != fields:
         raise ValueError("invalid layout fields")
     status, detected, uncovered = reply["status"], reply["lines"], reply["uncovered"]
-    gutter = reply["gutter"]
+    gutter, grid = reply["gutter"], reply["grid"]
     if (type(status) is not str
-            or status not in ("Scanned", "Unsplit", "LimitReached", "UnresolvedColumns")
+            or status not in ("Scanned", "Unsplit", "LimitReached", "UnresolvedColumns", "UnresolvedGrid")
             or type(detected) is not list or type(uncovered) is not list):
         raise ValueError("invalid layout status or rectangles")
     # Incomplete or unresolved scans must discard all proposals.
-    if (status != "Scanned" and (detected or gutter is not None)) or len(detected) > 512:
+    if (status != "Scanned" and (detected or gutter is not None or grid is not None)) or len(detected) > 512:
         raise ValueError("inconsistent layout result")
-    if gutter is None:
+    if grid is not None:
+        if gutter is not None:
+            raise ValueError("grid and gutter cannot coexist")
+        gap_limit = 4096
+    elif gutter is None:
         gap_limit = 3 * len(detected) + 1
     else:
         if type(gutter) is not list or len(gutter) != 2 or any(type(v) is not int for v in gutter):
@@ -71,8 +118,12 @@ def _validate_layout(data, width, height, pixels):
         x, y, w, h = box
         if not (0 <= x < x + w <= width and 0 <= y < y + h <= height):
             raise ValueError("rectangle outside page or empty")
-    columns = []
-    prior_column, prior_bottom = 1, 0
+    if grid is not None:
+        rows, cols = _validate_grid(grid, width, height, pixels)
+        top, bottom = grid["horizontal"][0][0], grid["horizontal"][-1][1]
+    columns, cells = [], []
+    prior_block, prior_bottom = (0, 1), 0
+    header_count = 0
     for x, y, w, h in detected:
         if gutter is None or x + w <= left_end:
             column = 1
@@ -80,11 +131,33 @@ def _validate_layout(data, width, height, pixels):
             column = 2
         else:
             raise ValueError("line crosses gutter")
-        if (column < prior_column or (column == prior_column and y < prior_bottom)
-                or (w, h) == (width, height)):
+        # Use one order key for page columns, or above / row-major / below.
+        block, cell = (0, column), None
+        if grid is not None and y + h > top:
+            if y >= bottom:
+                block = (len(rows) + 1, 0)
+            else:
+                block = (_containing_interval(rows, y, y + h), _containing_interval(cols, x, x + w))
+                if 0 in block:
+                    raise ValueError("line crosses grid rules or is beside grid")
+                cell = list(block)
+        overlap = block == prior_block and y < prior_bottom
+        if grid is not None and block == (0, 1) and (overlap or header_count):
+            # Only the last band before a table can split into column headings.
+            a, b, c, d = detected[len(columns) - 1]
+            header_count = header_count + 1 if header_count else 2
+            if (not overlap or (b, d) != (y, h) or x < a + c + 24
+                    or _containing_interval(cols, a, a + c) != header_count - 1
+                    or _containing_interval(cols, x, x + w) != header_count):
+                raise ValueError("invalid grid headings")
+            overlap = False
+        if (block < prior_block or overlap or (w, h) == (width, height)):
             raise ValueError("invalid line order or geometry")
         columns.append(column)
-        prior_column, prior_bottom = column, y + h
+        cells.append(cell)
+        prior_block, prior_bottom = block, y + h
+    if header_count and header_count != len(cols):
+        raise ValueError("incomplete grid headings")
     if not _exact_cover(rectangles, width, height):
         raise ValueError("uncovered rectangles are not the exact complement")
     faint = reply["faint"]
@@ -98,7 +171,7 @@ def _validate_layout(data, width, height, pixels):
             raise ValueError("unmatched faint line")
     if gutter is not None:
         _validate_columns(detected, faint, columns, gutter, width, height, pixels)
-    return status, detected, uncovered, faint, gutter, columns
+    return status, detected, uncovered, faint, gutter, columns, grid, cells
 
 
 def _band_ink(pixels, width, height, box):
@@ -182,9 +255,10 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         return None
     page, width, height, pixels = snapshot.page, snapshot.width, snapshot.height, snapshot.pixels
     try:
-        argv = [snapshot.layout, str(width), str(height), "--draft-print-v4"]
+        argv = [snapshot.layout, str(width), str(height), "--draft-print-v5"]
         data = host.invoke(argv, pixels, _LAYOUT_LIMIT, permit=permit)
-        status, detected, uncovered, faint, gutter, columns = _validate_layout(data, width, height, pixels)
+        status, detected, uncovered, faint, gutter, columns, grid, cells = _validate_layout(
+            data, width, height, pixels)
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
         return None
     if permit.revoked():
@@ -196,6 +270,8 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         reason = "layout_limit"
     elif status == "UnresolvedColumns":
         reason = "unresolved_columns"
+    elif status == "UnresolvedGrid":
+        reason = "unresolved_grid"
     elif not detected:
         reason = "no_lines"
     elif len(detected) > 32:
@@ -206,8 +282,8 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
         reason = None
 
     result = dict(page=page, width=width, height=height, page_sha256=sha256(pixels).hexdigest(),
-                  review_required=True, baseline="print-columns-v4", layout_status=status,
-                  detected=detected, faint=faint, uncovered=uncovered, gutter=gutter,
+                  review_required=True, baseline="print-grid-v5", layout_status=status,
+                  detected=detected, faint=faint, uncovered=uncovered, gutter=gutter, grid=grid,
                   reason=reason, lines=[])
     if reason is not None:
         return None if permit.revoked() else result
@@ -230,10 +306,10 @@ def draft_page(*, page, width, height, pixels, planner, layout, recognizer,
     if report is None or permit.revoked():
         return None
 
-    for box, column, step in zip(detected, columns, report["steps"], strict=True):
+    for box, column, cell, step in zip(detected, columns, cells, report["steps"], strict=True):
         attempts = step["attempts"]  # At most one, because only print/Vision is permitted.
         text, outcome = (attempts[0]["text"], attempts[0]["status"]) if attempts else (None, "manual")
         result["lines"].append(dict(step, id=step["region"]["id"], pixel_bounds=box, column=column,
-                                    detection="faint" if box in faint else "primary",
+                                    cell=cell, detection="faint" if box in faint else "primary",
                                     policy=report["policy"], text=text, status=outcome))
     return None if permit.revoked() else result

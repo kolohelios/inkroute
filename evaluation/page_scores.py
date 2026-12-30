@@ -23,6 +23,7 @@ def _counts():
         styles={style: dict(total=0, matches=0, missing_text=0, **_text_counts())
                 for style in ("script", "print")},
         cell_localization_proxy=dict(localized=0, total=0),
+        cell_structure=dict(total=0, correct=0, exact_text=0, spurious=0),
         missing_text=0, unresolved_text=0, emitted_without_text=0,
         layout_failures=0, attempt_blocked_pages=0, attempt_failures=0,
         layout_statuses={}, reasons={}, statuses={},
@@ -49,7 +50,9 @@ def score_page(reference, report):
     Field exactness and style diagnostics use normalized text from one-to-one
     matches only. Missing text counts refs without attributable nonblank text;
     unresolved text is the subset without a one-to-one geometry match. The cell
-    proxy counts cell-tagged reference slots, not recovered rows or columns.
+    proxy counts localized cell slots regardless of row, column, or order.
+    Cell structure requires localization and the right cell tag on the matched
+    line. Reading order is scored independently, not by absolute line index.
     Raise ValueError rather than truncate a page exceeding the edit budget.
     """
     if not reference:
@@ -79,7 +82,8 @@ def score_page(reference, report):
                               inversions=sum(a > b for i, a in enumerate(order) for b in order[i + 1:]))
     # Limits may retain detections without emitting any corresponding lines.
     by_box = {tuple(line["pixel_bounds"]): text for line, text in zip(lines, emitted)}
-    for slot, want, match in zip(reference, expected, matches):
+    structure = result["cell_structure"]
+    for slot, want, match in zip(reference, expected, matches, strict=True):
         found = match is not None
         got = by_box.get(tuple(detected[match]), "") if found else ""
         result["missing_text"] += not got
@@ -96,6 +100,12 @@ def score_page(reference, report):
             proxy = result["cell_localization_proxy"]
             proxy["total"] += 1
             proxy["localized"] += found
+            structure["total"] += 1
+            if (found and match < len(lines) and lines[match]["pixel_bounds"] == detected[match]
+                    and lines[match]["cell"] == slot["cell"]):
+                structure["correct"] += 1
+                structure["exact_text"] += bool(got) and got == want
+    structure["spurious"] = sum(line["cell"] is not None for line in lines) - structure["correct"]
 
     statuses = Counter(line["status"] for line in lines)
     reason = report["reason"]

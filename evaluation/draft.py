@@ -149,9 +149,9 @@ def dispatch(page, planner, layout, recognizer, vision):
 
 def check_report(report, page, reference, gutter, *, worker_sha=None):
     require(isinstance(report, dict), "draft was refused")
-    require(report["review_required"] is True and report["baseline"] == "print-columns-v4",
+    require(report["review_required"] is True and report["baseline"] == "print-grid-v5",
             "expected a review-only draft")
-    require(report["gutter"] == gutter, "wrong half-open gutter in page pixels")
+    require(report["grid"] is None and report["gutter"] == gutter, "unexpected table or gutter")
     require((report["page"], report["width"], report["height"], report["page_sha256"])
             == (1, *page.size, sha256(page.tobytes()).hexdigest()), "wrong page provenance")
     require(report["layout_status"] == "Scanned" and report["reason"] is None,
@@ -184,7 +184,7 @@ def check_report(report, page, reference, gutter, *, worker_sha=None):
         right = -(-(x + w) * 10_000 // page.width)
         bottom = -(-(y + h) * 10_000 // page.height)
         column = 2 if gutter is not None and x >= gutter[1] else 1
-        require(line["id"] == key and line["pixel_bounds"] == rect
+        require(line["id"] == key and line["pixel_bounds"] == rect and line["cell"] is None
                 and type(line["column"]) is int and line["column"] == column
                 and line["detection"] == ("faint" if rect in faint else "primary")
                 and line["origin"] == "detected" and line["policy"] == "local-lines-v1"
