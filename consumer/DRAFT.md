@@ -69,7 +69,7 @@ pre/post integrity checks, the 16:1 padded aspect limit and single-slot gate.
 A pre-dispatch refusal can report `unavailable` with no runtime digest.
 There is no retry, alternative engine, ranking or implicit acceptance.
 
-This mode uses `baseline: "script-slant-v1"` and adds `classification` to each
+This mode uses `baseline: "script-slant-v2"` and adds `classification` to each
 line: `kind`, a `reason` code, and `slant` (estimated x displacement per 100
 rows down the image, or null). It looks for repeated upright or inclined ink
 strokes inside the detected box. `print` requests Vision, `cursive_line`
@@ -92,7 +92,7 @@ on Apple Silicon macOS and synthetic images authorized for **both** workers.
   < evaluation/register.png > "$out/comparison.json"
 ```
 
-`baseline: "compare-lines-v1"` uses the same layout and original padded
+`baseline: "compare-lines-v2"` uses the same layout and original padded
 line pixels, with planner kind `unknown_line` and action `compare`. Each line
 has `status: "comparison"` and **null `text`**. Display both `attempts` with
 their own engine, status, text and provenance. The fixed order (Vision then
@@ -119,13 +119,14 @@ route when configured.
   text; keep it out of logs and telemetry. Keep stderr separate. Accept only
   exit 0, EOF and one complete report; discard partial output or files left
   by any failure or cancellation. Review locally; do not auto-accept or publish.
-- Expect `review_required: true`, `baseline` (default `"print-grid-v5"`), `page`,
+- Expect `review_required: true`, `baseline` (default `"print-grid-v6"`), `page`,
   `width`, `height`, and `page_sha256` of decoded grayscale pixels, not the PNG.
   Layout reports `layout_status`, `detected`, `faint` (a subset, not confidence),
   `uncovered`, `grid` and `gutter` (null or half-open x interval). Rectangles use
   `[left, top, width, height]` in page pixels. The layout pass ignores
-  isolated specks, not clusters. Check uncovered areas for missed marks,
-  including isolated punctuation. OCR still receives unfiltered crop pixels.
+  isolated specks and can suppress a single dark mark beside an otherwise
+  supported faint line. Check uncovered areas for missed punctuation or
+  marginal marks. OCR still receives unfiltered crop pixels.
 - `grid` is null or holds `horizontal` (y) and `vertical` (x) arrays of
   half-open rule intervals. Each pair of consecutive rules bounds an interior
   from the first rule's end to the next rule's start. For example, x rules

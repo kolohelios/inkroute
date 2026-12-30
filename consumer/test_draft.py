@@ -52,7 +52,7 @@ class DraftTests(unittest.TestCase):
 
     def layout_argv(self):
         args = self.inputs
-        return [args["layout"], str(args["width"]), str(args["height"]), "--draft-print-v5"]
+        return [args["layout"], str(args["width"]), str(args["height"]), "--draft-print-v6"]
 
     def assert_layout_only(self, invoke):
         invoke.assert_called_once()
@@ -153,7 +153,7 @@ class DraftTests(unittest.TestCase):
     def assert_report(self, report, reason=None):
         self.assertIsNotNone(report)
         self.assertIs(report["review_required"], True)
-        self.assertEqual(report["baseline"], "print-grid-v5")
+        self.assertEqual(report["baseline"], "print-grid-v6")
         self.assertEqual(report["gutter"], self.layout["gutter"])
         self.assertEqual(report["grid"], self.layout["grid"])
         self.assertEqual(report["page_sha256"], sha256(self.inputs["pixels"]).hexdigest())

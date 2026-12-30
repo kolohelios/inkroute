@@ -60,7 +60,7 @@ class CompareRunnerTests(unittest.TestCase):
         reason = "attempt_limit" if count > 16 else None
         report = report_for(page, layout_status="Scanned", detected=boxes, faint=boxes,
                             uncovered=uncovered, reason=reason, lines=[] if reason else lines)
-        return page, dict(report, baseline="compare-lines-v1")
+        return page, dict(report, baseline="compare-lines-v2")
 
     def invoke(self, page, report):
         self.capture.return_value = wire(report)
@@ -82,7 +82,7 @@ class CompareRunnerTests(unittest.TestCase):
     def test_rejects_tampered_lines_and_attempts(self):
         page, report = self.fixture()
         attempts = report["lines"][0]["attempts"]
-        for field, value in (("baseline", "print-grid-v5"), ("engines", [REVCITY, VISION]),
+        for field, value in (("baseline", "print-grid-v6"), ("engines", [REVCITY, VISION]),
                              ("attempts", attempts[::-1]), ("attempts", attempts[:1]),
                              ("attempts", attempts[:1] * 2), ("status", "text"),
                              ("text", "synthetic"), ("classification", None),
@@ -150,7 +150,7 @@ class CompareRunnerTests(unittest.TestCase):
         page = Image.new("L", (2048, 2048), 249)
         crop_limited = report_for(page, layout_status="Scanned", detected=[[0, 0, 2048, 2047]],
                                   uncovered=[[0, 2047, 2048, 1]], reason="crop_limit")
-        self.invoke(page, dict(crop_limited, baseline="compare-lines-v1"))
+        self.invoke(page, dict(crop_limited, baseline="compare-lines-v2"))
 
     def test_invalid_options_do_not_launch(self):
         page, _ = self.fixture()
@@ -168,7 +168,7 @@ class CompareRunnerTests(unittest.TestCase):
 
     def test_layout_only_report_still_requires_comparison_configuration(self):
         page, _ = self.fixture()
-        raw = wire(dict(report_for(page), baseline="compare-lines-v1"))
+        raw = wire(dict(report_for(page), baseline="compare-lines-v2"))
         valid = dict(compare_lines=True, revcity_digest=self.digests[REVCITY], revcity_pin=PIN)
         for configured, digest, override in ((False, self.digests[VISION], {}), (True, None, {}),
                                              (True, self.digests[VISION], dict(revcity_digest=None)),

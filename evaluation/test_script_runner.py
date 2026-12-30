@@ -73,7 +73,7 @@ class ScriptRunnerTests(unittest.TestCase):
         uncovered.append([0, bottom, 2000, 200 - bottom])
         report = report_for(page, layout_status="Scanned", detected=boxes, uncovered=uncovered,
                             reason=None, lines=lines)
-        return page, dict(report, baseline="script-slant-v1")
+        return page, dict(report, baseline="script-slant-v2")
 
     def invoke(self, page, report, *, vision=True, revcity=True):
         self.capture.return_value = wire(report)
@@ -148,7 +148,7 @@ class ScriptRunnerTests(unittest.TestCase):
 
     def test_default_keeps_print_schema_without_classifying(self):
         page, report = self.fixture(vision=False, revcity=False)
-        report["baseline"] = "print-grid-v5"
+        report["baseline"] = "print-grid-v6"
         for line in report["lines"]:
             del line["classification"]
             line["region"]["kind"] = "print"

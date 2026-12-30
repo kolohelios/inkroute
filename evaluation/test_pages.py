@@ -25,7 +25,7 @@ def report_for(image, **changes):
                     faint=[], gutter=None, grid=None, reason="unsplit", lines=[])
     return dict(draft_version=1, page=1, width=image.width, height=image.height,
                 page_sha256=sha256(image.tobytes()).hexdigest(), review_required=True,
-                baseline="print-grid-v5", **(defaults | changes))
+                baseline="print-grid-v6", **(defaults | changes))
 
 
 def wire(report):
@@ -75,7 +75,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(tuple(row["fixture"] for row in result["pages"]), KEYS)
         self.assertEqual(result["mode"], "portable_layout_only")
         self.assertEqual((result["protocol"], result["baseline"], result["draft_version"]),
-                         ("synthetic-pages-v2", "print-grid-v5", 1))
+                         ("synthetic-pages-v2", "print-grid-v6", 1))
         totals = result["totals"]
         self.assertEqual((totals["pages"], totals["layout_failures"], totals["reasons"]),
                          (5, 5, {"unsplit": 5}))
@@ -116,7 +116,7 @@ class PageTests(unittest.TestCase):
                 line["attempts"][1]["worker_sha256"] = "0" * 64
                 with self.assertRaisesRegex(ValueError, "worker changed"):
                     pages.benchmark(vision, vision, compare_lines=True, revcity=worker, revcity_pin="a" * 64)
-        self.assertEqual((result["mode"], result["baseline"]), ("comparison", "compare-lines-v1"))
+        self.assertEqual((result["mode"], result["baseline"]), ("comparison", "compare-lines-v2"))
         totals = result["totals"]
         self.assertEqual(totals["pairs"]["revcity_only_exact"], 4)
         self.assertEqual(totals["pairs"]["neither_exact"], 1)
@@ -139,7 +139,7 @@ class PageTests(unittest.TestCase):
                               text="synthetic candidate" if engine else None, attempts=attempts))
         report = report_for(image, layout_status="Scanned", reason=None,
                             detected=[line["pixel_bounds"] for line in lines], lines=lines)
-        report["baseline"] = "script-slant-v1"
+        report["baseline"] = "script-slant-v2"
         expected = score_page(reference, report)
         routing = dict(print=dict(print=1, cursive_line=1, unknown=0, unmatched=0),
                        script=dict(print=0, cursive_line=0, unknown=1, unmatched=1))
@@ -180,7 +180,7 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("synthetic truth", serialized)
         self.assertNotIn("synthetic candidate", serialized)
         self.assertEqual((result["mode"], result["baseline"], result["revcity_runtime_sha256"]),
-                         ("script_routing", "script-slant-v1", "a" * 64))
+                         ("script_routing", "script-slant-v2", "a" * 64))
         self.assertEqual(tuple(row["fixture"] for row in result["pages"]), KEYS)
         self.assertEqual([row["counts"] for row in result["pages"]], [expected_counts] * 5)
         self.assertEqual(result["totals"], dict(baseline["totals"],

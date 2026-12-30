@@ -61,7 +61,7 @@ class ScriptDraftTests(unittest.TestCase):
         stage = argv[0]
         if stage == args["layout"]:
             self.assertIs(permit, self.parent)
-            self.assertEqual(argv[1:], ["13", "11", "--draft-print-v5"])
+            self.assertEqual(argv[1:], ["13", "11", "--draft-print-v6"])
             self.assertIs(data, args["pixels"])
             self.events.append("layout")
             reply = layout_reply(13, 11, self.boxes, faint=[self.boxes[-1]])
@@ -105,7 +105,7 @@ class ScriptDraftTests(unittest.TestCase):
 
     def test_routes_each_line_once_and_keeps_layout_provenance(self):
         report = self.draft()
-        self.assertEqual(report["baseline"], "script-slant-v1")
+        self.assertEqual(report["baseline"], "script-slant-v2")
         self.assertEqual(report["detected"], self.boxes)
         self.assertEqual(self.events, ["layout", "plan", VISION, "verify", REVCITY, "verify"])
         self.assertEqual(self.request["available"], [VISION, REVCITY])
@@ -122,7 +122,7 @@ class ScriptDraftTests(unittest.TestCase):
 
     def test_default_shape_and_no_classifier_call(self):
         report = self.draft(classify_script=False, revcity=None, revcity_pin=None)
-        self.assertEqual(report["baseline"], "print-grid-v5")
+        self.assertEqual(report["baseline"], "print-grid-v6")
         self.assertTrue(all("classification" not in line for line in report["lines"]))
         self.assertEqual(self.events, ["layout", "plan", VISION, VISION, VISION])
         self.classify.assert_not_called()

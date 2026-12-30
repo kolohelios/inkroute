@@ -365,12 +365,65 @@ impl Crop<'_> {
                 }
             }));
         }
+        Self::clear_faint_blockers(width, height, &mut pixels);
         Crop {
             width,
             height,
             pixels: &pixels,
         }
         .segment_print()
+    }
+
+    // A single dark pixel can veto a whole faint line across the page. Only
+    // clear it when the same band would otherwise yield a supported proposal.
+    fn clear_faint_blockers(width: u32, height: u32, pixels: &mut [u8]) {
+        let (mut start, mut dark_count, mut dark) = (0, 0, (0, 0));
+        for end in 0..=height {
+            let crop = Crop {
+                width,
+                height,
+                pixels,
+            };
+            if end < height {
+                let mut has_ink = false;
+                for (x, &p) in crop.row(end).iter().enumerate() {
+                    has_ink |= p < FAINT_INK;
+                    if p < 128 {
+                        dark_count += 1;
+                        dark = (x as u32, end);
+                    }
+                }
+                if has_ink {
+                    continue;
+                }
+            }
+            if dark_count == 1 && end - start >= 3 {
+                let (x, y) = dark;
+                let adjacent = (y.saturating_sub(1)..=(y + 1).min(height - 1)).any(|ny| {
+                    let row = crop.row(ny);
+                    (x.saturating_sub(1)..=(x + 1).min(width - 1))
+                        .any(|nx| (nx != x || ny != y) && row[nx as usize] < FAINT_INK)
+                });
+                // Don't erase a row that would split the band into two weaker
+                // fragments. A mark immediately above/below can also block it:
+                // the faint pass requires a clear row beside a primary band.
+                let splits = y > start
+                    && y + 1 < end
+                    && !crop.row(y).iter().any(|&p| (128..FAINT_INK).contains(&p));
+                if !adjacent
+                    && !splits
+                    && crop
+                        .faint_band(start..end)
+                        .is_some_and(|[left, top, w, h]| {
+                            y + 1 >= top && y <= top + h && (x + 2 < left || x >= left + w + 2)
+                        })
+                {
+                    pixels[(y * width + x) as usize] = 255;
+                }
+            }
+            start = end + 1;
+            dark_count = 0;
+        }
     }
 
     fn faint_gap(&self, gap: Range<u32>, budget: usize, out: &mut Vec<Rect>) -> Result<(), Status> {
