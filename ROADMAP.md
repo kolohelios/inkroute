@@ -83,14 +83,28 @@ limits, cancellation and explicit failures.
 2. **Broaden layout.** Add rotation, columns, paragraph grouping and table
    reconstruction. Test coordinate round trips, merged lines, missing cells,
    margins and conflicting reading orders. Preserve the same page interface.
-3. **Broaden routing.** Evaluate script and non-text classification, mixed
-   regions and competing local readings on detected crops. Show why a region
-   needs attention. Add optional corrections to geometry and order, measuring
-   assisted recovery separately from the original draft.
+3. **Broaden routing.** Separate page structure (form, table, prose or mixed)
+   from text style within each region (machine print, handwritten print or
+   cursive). Measure missed regions, mixed content, blank fields and non-text
+   separately. Compare classifiers against actual recognition errors, including
+   abstentions and uncertain characters or words. Show why a region needs
+   attention. Measure assisted recovery separately from the original draft.
 4. **Qualify complete pages.** Use the [whole-page evaluation protocol](evaluation/README.md#complete-page-acceptance-target)
    across all three document families. Compare the time and edits needed to
    reach a reviewed transcription with manual work. A correct route or a good
    reading on a reference crop cannot compensate for a missing paragraph.
+
+### Later, optional: historical form templates
+
+Recognize a known form and revision only when the layout supports a match.
+Align a blank reference to suggest region boundaries, printed labels and
+label/value relationships. For example, a registration card may have different
+front and back panels. Keep template-supplied text and its source separate from
+observed ink; never fill an answer from a template. Test wrong revisions,
+partial scans and unrelated lookalikes against the same pages without templates.
+Unknown forms must still work through ordinary segmentation and region routing.
+
+### Current evidence
 
 The first [synthetic print baseline](consumer/README.md#experimental-page-draft)
 now runs without annotations. The [mixed register example](evaluation/document.py) detects real line boxes,

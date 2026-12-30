@@ -38,6 +38,10 @@ Run `bash evaluation/vlm.sh` for the model-free dry run. With the pinned local
 runtime, `--show` displays independent plain text and structured candidates;
 `--transcribe` returns both in JSON. Neither output is approved.
 
+The [routing experiment](evaluation/JEV.md) separates page structure,
+handwriting localization and region style from recognition accuracy. Replay
+its synthetic observations offline without a model, provider key or OCR worker.
+
 ## Try a synthetic page draft
 
 On macOS 14+ with Nix flakes, Xcode Command Line Tools, Arial and Apple
