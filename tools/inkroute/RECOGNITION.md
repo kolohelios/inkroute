@@ -96,3 +96,33 @@ handle active cancellation, enforce runtime verification and admission, and
 withhold provisional results. The packaged draft still uses the
 [Python host](../../consumer/document.py) for these duties and execution;
 there is no new command or worker protocol.
+
+### One-shot scheduled-page grant (`local-recognition`)
+
+A trusted host can move a prepared schedule into `PageGrant::new` along with
+its worker paths and optional RevCity pin. The configured engine set must
+match the request, even for unused engines. Paths must be absolute and
+lexically normalized. A scheduled RevCity attempt requires a 64-hex-digit
+pin. The grant owns those inputs, borrows the exact page pixels and is
+consumed by `execute`, even on failure. It does not prove human consent,
+bind external review metadata or replace the separate automatic layout grant.
+
+Keep a `revoker()` handle. Its clones can stop work but cannot dispatch it.
+Trusted callbacks must serialize each short spawn or nonblocking input write
+with `Dispatch::authorized` and poll `revoked()` during waits. Never wait for
+OCR under that lock: revocation can be delayed by a stalled operation. An
+observed revocation discards the page; independently check before display or
+save because a returned report cannot be recalled.
+
+The grant hashes the page and padded frames and samples all active launcher
+files before and after dispatch and at completion. A missing Vision launcher
+stays unavailable; a missing active RevCity launcher aborts the page. Reads
+require a regular executable of at most 64 MiB. The nonblocking, process-local
+RevCity slot covers verification, OCR and postverification, including ordinary
+worker failures. A busy slot or aspect refusal has no runtime digest. If a
+callback panics while holding the slot, later RevCity attempts fail closed in
+that process; do not resume work without confirming cleanup. The host
+must supply an independent, trusted installation verifier, including physical
+path and interpreter checks as in [runtime.py](../../consumer/runtime.py).
+These samples do not authenticate provisioning or exclude replacement between
+checks. This library boundary does not yet supervise processes itself.

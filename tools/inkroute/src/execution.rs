@@ -42,7 +42,7 @@ struct Job {
 
 /// An immutable schedule bound to the original pixels. Not a grant.
 pub struct PreparedPage<'a> {
-    page: &'a Crop<'a>,
+    pub(crate) page: &'a Crop<'a>,
     plan: Plan,
     jobs: Vec<Option<Job>>,
 }

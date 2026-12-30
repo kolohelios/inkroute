@@ -66,6 +66,9 @@ pub struct Plan {
     pub page: u32,
     review_required: bool,
     pub steps: Vec<Step>,
+    /// Host configuration is not part of the v1 response.
+    #[serde(skip)]
+    pub available: BTreeSet<Engine>,
 }
 
 fn route(region: Region, available: &BTreeSet<Engine>) -> Step {
@@ -158,5 +161,6 @@ pub(crate) fn validated(bytes: &[u8]) -> Result<Plan, &'static str> {
             .into_iter()
             .map(|r| route(r, &available))
             .collect(),
+        available,
     })
 }

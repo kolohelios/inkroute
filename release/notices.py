@@ -14,19 +14,27 @@ MIT_OPTIONS = {
     "(MIT OR Apache-2.0) AND Unicode-3.0",
 }
 
+# Exact package/version/expression matches for reviewed registry quirks.
+REVIEWED_LICENSE_FILES = {
+    ("generic-array", "0.14.7", "MIT"): "LICENSE",
+    ("version_check", "0.9.5", "MIT/Apache-2.0"): "LICENSE-MIT",
+}
+
 
 def notices(metadata):
     groups = {}
     for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
         if package["id"] == metadata["resolve"]["root"]:
             continue
-        name = f"{package['name']} {package['version']}"
-        zlib = package["name"] == "zlib-rs" and package["license"] == "Zlib"
-        if not zlib and package["license"] not in MIT_OPTIONS:
+        crate, version, license_expr = package["name"], package["version"], package["license"]
+        name = f"{crate} {version}"
+        reviewed_file = REVIEWED_LICENSE_FILES.get((crate, version, license_expr))
+        zlib = crate == "zlib-rs" and license_expr == "Zlib"
+        if not zlib and reviewed_file is None and license_expr not in MIT_OPTIONS:
             raise ValueError(f"Review license options for {name}")
         root = Path(package["manifest_path"]).parent
         files = {p.name.upper(): p for p in root.iterdir() if p.is_file()}
-        required = ["LICENSE"] if zlib else ["LICENSE-MIT"]
+        required = ["LICENSE" if zlib else reviewed_file or "LICENSE-MIT"]
         if "Unicode-3.0" in package["license"]:
             required.append("LICENSE-UNICODE")
         required.extend(key for key in ("COPYRIGHT", "COPYING", "NOTICE") if key in files)
