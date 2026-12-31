@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #[path = "structure/blocks.rs"]
 mod blocks;
+#[path = "structure/diagram.rs"]
+mod diagram;
 #[path = "structure/rules.rs"]
 mod rules;
 use inkroute::{
@@ -139,17 +141,29 @@ fn detect(page: &Page, rgb: &[u8]) -> Report {
     report
 }
 fn run() -> Option<()> {
+    let mut args = std::env::args_os().skip(1);
+    let trace = match args.next() {
+        None => false,
+        Some(flag) if flag == "--connections" && args.next().is_none() => true,
+        _ => return None,
+    };
     let mut bytes = Vec::new();
     io::stdin()
         .take(8 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)
         .ok()?;
     let (page, rgb) = decode_color_png(&bytes).ok()?;
-    println!("{}", serde_json::to_string(&detect(&page, &rgb)).ok()?);
+    let report = detect(&page, &rgb);
+    let json = if trace {
+        serde_json::to_string(&diagram::propose(&report, &page.pixels))
+    } else {
+        serde_json::to_string(&report)
+    };
+    println!("{}", json.ok()?);
     Some(())
 }
 fn main() -> ExitCode {
-    if std::env::args_os().len() == 1 && run().is_some() {
+    if run().is_some() {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(2)
