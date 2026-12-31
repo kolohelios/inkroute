@@ -26,7 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          # Depth 0 also fetches unrelated branches, including pre-restack
+          # copies of the same jj changes. Git's infinite depth fetches the
+          # PR merge ref and both parents' full histories without those refs.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2147483647 || 0 }}
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@c8249a3f7a40404c74628cf4686960563414c544 # verified in run 52471387464
       - name: Initialize the local Jujutsu workspace
