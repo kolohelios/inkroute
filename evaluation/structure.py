@@ -55,18 +55,22 @@ def _validate(report, size):
     return report
 
 
-def invoke(detector: Path, image: Image.Image) -> dict:
+def _detect(detector: Path, image: Image.Image, *, connections=False) -> dict:
     """Run the trusted detector with only a clean RGB PNG on stdin."""
     clean = Image.new("RGB", image.size)
     clean.paste(image.convert("RGB"))
     with BytesIO() as png:
         clean.save(png, format="PNG")
         result = subprocess.run(
-            [str(detector.resolve())], input=png.getvalue(), stdout=subprocess.PIPE,
+            [str(detector.resolve())] + (["--connections"] if connections else []),
+            input=png.getvalue(), stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, env={}, timeout=TIMEOUT, check=True,
         )
-    return _validate(json.loads(result.stdout.decode("utf-8"), object_pairs_hook=_unique_object),
-                     image.size)
+    return json.loads(result.stdout.decode("utf-8"), object_pairs_hook=_unique_object)
+
+
+def invoke(detector: Path, image: Image.Image) -> dict:
+    return _validate(_detect(detector, image), image.size)
 
 
 def overlay(image: Image.Image, report: dict) -> Image.Image:
