@@ -3,6 +3,9 @@
 For the results across protocols, see the [experiment log](../docs/research/experiment-log.md)
 and [engine comparison](../docs/research/engine-comparison.md).
 
+For [mixed-page drafts](MIXED.md), inspect independent plain text, diagram
+and form candidates, local engine disagreements and review overlays.
+
 For [synthetic structure overlays](STRUCTURE.md), compare full color with
 its grayscale control and inspect shape, ruling, texture and text proposals.
 

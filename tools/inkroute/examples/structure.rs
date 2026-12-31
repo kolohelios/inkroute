@@ -6,6 +6,8 @@ mod blocks;
 mod diagram;
 #[path = "structure/forms.rs"]
 mod forms;
+#[path = "structure/mixed.rs"]
+mod mixed;
 #[path = "structure/rules.rs"]
 mod rules;
 use inkroute::{
@@ -148,6 +150,7 @@ fn run() -> Option<()> {
         None => "structure",
         Some(flag) if flag == "--connections" && args.next().is_none() => "connections",
         Some(flag) if flag == "--fields" && args.next().is_none() => "fields",
+        Some(flag) if flag == "--mixed" && args.next().is_none() => "mixed",
         _ => return None,
     };
     let mut bytes = Vec::new();
@@ -160,6 +163,7 @@ fn run() -> Option<()> {
     let json = match mode {
         "connections" => serde_json::to_string(&diagram::propose(&report, &page.pixels)),
         "fields" => serde_json::to_string(&forms::propose(&report, &page.pixels, &rgb)),
+        "mixed" => serde_json::to_string(&mixed::plan(&report, &page.pixels, &rgb)),
         _ => serde_json::to_string(&report),
     };
     println!("{}", json.ok()?);
