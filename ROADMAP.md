@@ -106,6 +106,10 @@ Unknown forms must still work through ordinary segmentation and region routing.
 
 ### Current evidence
 
+The [research journal](docs/research/README.md) connects the benchmark results
+to routing, uncertainty and transcription decisions. It separates synthetic
+observations from historical evidence and proposed behavior.
+
 The first [synthetic print baseline](consumer/README.md#experimental-page-draft)
 now runs without annotations. The [mixed register example](evaluation/document.py) detects real line boxes,
 but a simulated reviewer supplies labels and adds a missed faint annotation.
