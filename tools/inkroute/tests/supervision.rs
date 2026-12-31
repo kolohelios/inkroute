@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        mpsc, LazyLock,
+        mpsc, LazyLock, Mutex, MutexGuard,
     },
     thread,
     time::{Duration, Instant},
@@ -29,17 +29,23 @@ const RIGHT: [u16; 4] = [5000, 0, 5000, 10_000];
 const FULL: [u16; 4] = [0, 0, 10_000, 10_000];
 static PAGE: LazyLock<Crop<'static>> = LazyLock::new(|| Crop::new(2, 2, &[7, 64, 9, 231]).unwrap());
 
-struct Scratch(PathBuf);
+// A concurrent fork can temporarily inherit another test's open script writer
+// before exec closes it. Linux can then reject the fixture launch (ETXTBSY),
+// testing spawn failure rather than the verifier or signal under test. Serialize
+// fixture lifetimes, not the threads exercising cancellation within a test.
+struct Scratch(PathBuf, #[allow(dead_code)] MutexGuard<'static, ()>);
 
 impl Scratch {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
+        static FIXTURES: Mutex<()> = Mutex::new(());
+        let guard = FIXTURES.lock().unwrap_or_else(|err| err.into_inner());
         let temp = env::temp_dir().canonicalize().unwrap();
         loop {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = temp.join(format!("inkroute-supervision-{}-{id}", std::process::id()));
             match fs::DirBuilder::new().mode(0o700).create(&path) {
-                Ok(()) => return Self(path),
+                Ok(()) => return Self(path, guard),
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
                 Err(error) => panic!("create {}: {error}", path.display()),
             }
