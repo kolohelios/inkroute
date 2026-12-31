@@ -138,6 +138,37 @@ traced ink boundaries. Do not combine these results with synthetic scores.
   detection, reversible coordinates and explicit handling of crossing boxes.
   Do not silently clip them or infer that an empty reading means a blank field.
 
+## E20 — Separate panels before localization
+
+**Exploratory follow-up to E19.** Same separately authorized scan. No
+identifying content or reusable input in the checkout. The panel split was
+automatic on this image; the choice of a two-panel policy was informed by
+prior inspection. It is not general layout discovery.
+
+- **Method:** Detect near-continuous dark borders and a central divider. Send
+  metadata-free native-resolution panels separately to Jev 1.16. Compare
+  generic and role-informed questions, mapping fractional boxes back to the
+  original page. Some question groupings changed between passes. Do not
+  attribute all differences solely to cropping. Four calls cost $0.000093387
+  total, individually reconciled. No retries or fallback.
+- **Localization:** Both signature prompts on the first panel improved from
+  below to above IoU 0.5 against the previous comparison crop. The generic
+  first-answer proposal moved the other way despite a higher model score.
+  Generic and role-informed boxes on the same panel sometimes disagreed
+  substantially. The additional fields lack independent box annotations.
+- **Recognition:** A disposable, verified RevCity July 2025 installation read
+  the proposed handwriting without candidate words or reference text. Local
+  E17 refinement helped the first entry on the panel but not its signature.
+  On the same reader, both tight whole-page proposals for the first entry
+  produced fewer normalized edits than their panel counterparts. None was
+  exact. These are paired crop diagnostics, not whole-page transcription
+  scores. A plausible location is not a verified reading. Ambiguous signatures are not identity
+  labels; retain competing attempts rather than selecting against a known name.
+- **Negative control:** The same divider rule accepted a synthetic ruled table
+  as two panels and missed broken and off-center dividers. Test competing page
+  and panel hypotheses, including tables and crossing text, before adopting
+  the split. No change to the packaged engine.
+
 ## Exploratory notes — not reproducible benchmarks
 
 These separately authorized diagnostics used non-public material. The examples,
