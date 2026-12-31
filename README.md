@@ -24,7 +24,10 @@ cp evaluation/register.png "$work/document.png"
 [One authorized page](consumer/TRANSCRIBE.md) produces independent text,
 structured evidence and a read-only offline review. This example runs Vision
 only. With a verified RevCity installation, eligible lines automatically get
-independent readings and alternatives. No cloud routing. The review embeds
+independent readings and alternatives. When readers return no text, Inkroute
+can use spare slots to enlarge and enhance the crop for Vision. Check these
+proposals under **Automatic recovery triage**; they never replace the original
+readings or fill gaps in the plain text. No cloud routing. The review embeds
 the entire source image; keep it as private as the input.
 
 **Stable planner:** the standalone `inkroute` planner takes labeled rectangles

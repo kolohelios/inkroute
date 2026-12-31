@@ -24,6 +24,7 @@ pub(super) fn add(items: &mut Vec<Item>, role: &'static str, source: usize, boun
         route: "vision",
         compare: false,
         attempts: vec![],
+        recovery: None,
         sensitivity: vec![],
     });
     id
@@ -33,7 +34,7 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
     let (width, height) = (page.width as usize, page.height as usize);
     let grid = dense_grid::detect(page);
     let mut items = Vec::new();
-    let mut report = json!({"version":1,"policy":"local-page-v3","width":width,"height":height,
+    let mut report = json!({"version":1,"policy":"local-page-v4","width":width,"height":height,
         "layout":"mixed","truncated":false,"review_required":true,"cloud_allowed":false,
         "calibrated":false,"links":[],"coordinates":"source_xywh_half_open"});
     // A dense grid is an alternative segmentation, not hundreds of independent

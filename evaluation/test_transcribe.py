@@ -27,7 +27,15 @@ frame = sys.stdin.buffer.read()
 magic, width, height = struct.unpack('>4sII', frame[:12])
 pixels = frame[12:]
 assert magic == b'INK1' and width > 0 and height > 0 and len(pixels) == width * height
-if 17 in pixels:
+if MODE == 'mutate' and min(pixels) <= 180:
+    from pathlib import Path
+    with Path(__file__).with_name('vision').open('a') as launcher:
+        launcher.write('# changed')
+if MODE in ('weak', 'mutate') and min(pixels) > 180:
+    TEXT = ''
+elif MODE == 'empty':
+    TEXT = ''
+elif MODE == 'standard' and 17 in pixels:
     sys.exit(1)
 print(json.dumps({'version': 1, 'text': TEXT}))
 """
@@ -44,7 +52,7 @@ class TranscribeTests(unittest.TestCase):
         self.png = self.root / "document.png"
         self.bundle = self.root / "document.inkroute"
         stub = self.root / "vision.py"
-        stub.write_text(f"TEXT = {TEXT!r}\n{WORKER}", encoding="utf-8")
+        self.reader("standard")
         # Use an absolute interpreter even when its path contains spaces.
         self.worker = self.root / "vision"
         python, script = (shlex.quote(str(p)) for p in (Path(sys.executable).absolute(), stub))
@@ -71,11 +79,17 @@ class TranscribeTests(unittest.TestCase):
         self.assertIs(report["review_required"], True)
         self.assertIs(report["cloud_allowed"], False)
         self.assertEqual(report["source_png_sha256"], sha256(self.png.read_bytes()).hexdigest())
-        self.assertEqual(report["policy"], "local-page-v3")
+        self.assertEqual(report["policy"], "local-page-v4")
+        recovery = report["recovery"]
+        self.assertLessEqual(recovery["attempts"], recovery["attempt_limit"])
+        self.assertLessEqual(recovery["attempt_limit"], 24)
+        self.assertEqual(recovery["attempts"], sum(
+            len(i.get("recovery", {}).get("attempts", [])) for i in report["items"]))
         batches = report["budget"]["batch_attempts"]
         self.assertTrue(1 <= len(batches) <= 3)
         self.assertTrue(all(0 < n <= 32 for n in batches))
         self.assertEqual(sum(len(i["attempts"]) for i in report["items"]), sum(batches))
+        self.assertLessEqual(sum(batches) + recovery["attempts"], 96)
         self.assertIs(type(report["truncated"]), bool)
         self.assertIsInstance(report["layout"], str)
         items = report["items"]
@@ -142,9 +156,73 @@ class TranscribeTests(unittest.TestCase):
         for band in (bands[0], bands[2]):
             self.assertIn(TEXT, [a["text"] for a in band["attempts"]])
         self.assertTrue(bands[1]["attempts"])
+        self.assertTrue(all("recovery" not in b for b in bands))
         transcript = self.read("transcription.txt")
         self.assertRegex(transcript, r"\[omitted: [^\]\n]+\]")
         self.assertGreaterEqual(transcript.count(TEXT), 2)
+
+    def reader(self, mode):
+        (self.root / "vision.py").write_text(
+            f"TEXT = {TEXT!r}\nMODE = {mode!r}\n{WORKER}", encoding="utf-8")
+
+    def test_recovery_preserves_original_and_binds_a_different_frame(self):
+        self.reader("weak")
+        page = Image.new("L", (480, 150), 255)
+        ImageDraw.Draw(page).text((28, 70), "River Road 1846", fill=219)
+        report = self.transcribe(page)
+        band = report["items"][0]
+        self.assertEqual((band["role"], band["status"]), ("band", "unread"))
+        primary, = band["attempts"]
+        self.assertIsNone(primary["text"])
+        evidence = band["recovery"]
+        self.assertEqual(evidence["status"], "candidate")
+        reading, = evidence["attempts"]
+        self.assertEqual(reading["text"], TEXT)
+        self.assertNotEqual(primary["frame_sha256"], reading["frame_sha256"])
+        x, y, w, h = reading["bounds"]
+        self.assertTrue(x > 0 and y > 0 and x + w < page.width and y + h < page.height)
+        self.assertEqual((reading["width"], reading["height"]), (2 * w + 24, 2 * h + 24))
+        self.assertIn("[omitted: band", self.read("transcription.txt"))
+        review = self.read("review.html")
+        self.assertIn('href="#recovery-1"', review)
+        self.assertIn('<use href="#source-pixels"', review)
+        self.assertIn(f'viewBox="{x} {y} {w} {h}"', review)
+        self.assertIn(html.escape(TEXT), review)
+        self.assertNotIn("<script", review.lower())
+
+    def test_changed_launcher_during_recovery_withholds_entire_bundle(self):
+        self.reader("mutate")
+        page = Image.new("L", (480, 150), 255)
+        ImageDraw.Draw(page).text((28, 70), "River Road 1846", fill=219)
+        page.save(self.png)
+        result = self.invoke()
+        self.assertTrue(self.worker.read_text().endswith("# changed"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.bundle.exists())
+
+    def test_blank_has_no_recovery_dispatch(self):
+        self.reader("weak")
+        report = self.transcribe(Image.new("L", (200, 100), 255))
+        self.assertEqual(report["recovery"]["attempts"], 0)
+        self.assertEqual(report["items"][0]["recovery"]["status"], "skipped")
+
+    def test_recovery_never_reads_across_a_mask(self):
+        self.reader("empty")
+        _, page = next(fixtures())
+        report = self.transcribe(page)
+        mask, = [i for i in report["items"] if i["role"] == "mask"]
+        self.assertNotIn("recovery", mask)
+        x, y, w, h = mask["bounds"]
+        skipped = 0
+        for item in report["items"]:
+            if "recovery" not in item:
+                continue
+            a, b, c, d = item["bounds"]
+            if x < a + c and a < x + w and y < b + d and b < y + h:
+                self.assertEqual(item["recovery"]["reason"], "protected_context")
+                self.assertEqual(item["recovery"]["attempts"], [])
+                skipped += 1
+        self.assertGreater(skipped, 0)
 
     def test_large_grid_preserves_row_proposals_and_band_attempts(self):
         rows = 38
@@ -178,7 +256,28 @@ class TranscribeTests(unittest.TestCase):
                 b["id"] for b in bands if b["bounds"][1] < top + h
                 and b["bounds"][1] + b["bounds"][3] > top])
 
+    def test_recovery_prioritizes_localized_rows_and_stops_at_24(self):
+        self.reader("empty")
+        page = Image.new("L", (320, 970), 255)
+        draw = ImageDraw.Draw(page)
+        for y in range(35, 936, 30):
+            draw.line((12, y, 305, y), fill=95)
+            if y > 35:
+                draw.text((145, y - 17), "Workshop", fill=45)
+        for x in (12, 66, 134, 305):
+            draw.line((x, 35, x, 935), fill=95)
+        report = self.transcribe(page)
+        self.assertEqual(report["recovery"]["attempts"], 24)
+        rows = [i for i in report["items"] if i["role"] == "row"]
+        self.assertEqual(len(rows), 30)
+        for row in rows[:24]:
+            self.assertEqual(row["recovery"]["status"], "unread")
+            self.assertEqual(len(row["recovery"]["attempts"]), 1)
+        for item in rows[24:] + [i for i in report["items"] if i["role"] == "band"]:
+            self.assertEqual(item["recovery"]["reason"], "attempt_budget")
+
     def test_three_batches_keep_excess_windows_visible(self):
+        self.reader("empty")
         page = Image.new("L", (320, 2770), 255)
         draw = ImageDraw.Draw(page)
         for y in range(35, 2736, 30):
@@ -189,7 +288,9 @@ class TranscribeTests(unittest.TestCase):
         self.assertEqual(report["budget"]["batch_attempts"], [32, 32, 32])
         self.assertTrue(report["truncated"])
         items = report["items"]
-        self.assertTrue(all(i["attempts"] for i in items[:96]))
+        self.assertEqual(report["recovery"]["attempt_limit"], 0)
+        self.assertTrue(all(i["recovery"]["reason"] == "attempt_budget" for i in items[:96]))
+        self.assertTrue(all("recovery" not in i for i in items[96:]))
         self.assertGreater(len(items), 96)
         for item in items[96:]:
             self.assertEqual(item["status"], "limit")
