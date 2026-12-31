@@ -1,0 +1,423 @@
+{
+  "answers_by_request_sha256": {
+    "94cbd3878214505b5fa78b5d72def21ee5645aec3d850532b5c85471afb680f6": {
+      "count": {
+        "type": "choice",
+        "choice": "none",
+        "probabilities": {
+          "none": 1,
+          "one": 0,
+          "three": 0,
+          "two": 0
+        },
+        "confidence": 1
+      },
+      "first": {
+        "type": "box",
+        "box": {
+          "top": 0.01,
+          "bottom": 0.36,
+          "left": 0.02,
+          "right": 0.91
+        },
+        "confidence": 0.07
+      },
+      "second": {
+        "type": "box",
+        "box": {
+          "top": 0.45,
+          "bottom": 0.53,
+          "left": 0.31,
+          "right": 0.91
+        },
+        "confidence": 0.14
+      },
+      "third": {
+        "type": "box",
+        "box": {
+          "top": 0.74,
+          "bottom": 0.77,
+          "left": 0.3,
+          "right": 0.91
+        },
+        "confidence": 0.12
+      }
+    },
+    "a59c7ef4e2f30f34f3eb140c1bb5c71a872454ff6ba33aa88b74ab1cc088e046": {
+      "count": {
+        "type": "choice",
+        "choice": "none",
+        "probabilities": {
+          "none": 1,
+          "one": 0,
+          "three": 0,
+          "two": 0
+        },
+        "confidence": 1
+      },
+      "first": {
+        "type": "box",
+        "box": {
+          "top": 0.81,
+          "bottom": 0.84,
+          "left": 0.19,
+          "right": 0.7
+        },
+        "confidence": 0.39
+      },
+      "second": {
+        "type": "box",
+        "box": {
+          "top": 0.82,
+          "bottom": 0.85,
+          "left": 0.2,
+          "right": 0.69
+        },
+        "confidence": 0.24
+      },
+      "third": {
+        "type": "box",
+        "box": {
+          "top": 0.81,
+          "bottom": 0.86,
+          "left": 0.2,
+          "right": 0.69
+        },
+        "confidence": 0.2
+      }
+    },
+    "2788506b7d5fcb8d326cea2e1a7265bd1b4179a6246eb3fa4015019f584e2f3f": {
+      "count": {
+        "type": "choice",
+        "choice": "one",
+        "probabilities": {
+          "none": 0,
+          "one": 1,
+          "three": 0,
+          "two": 0
+        },
+        "confidence": 1
+      },
+      "first": {
+        "type": "box",
+        "box": {
+          "top": 0.67,
+          "bottom": 0.76,
+          "left": 0.39,
+          "right": 0.79
+        },
+        "confidence": 0.88
+      },
+      "second": {
+        "type": "box",
+        "box": {
+          "top": 0.67,
+          "bottom": 0.76,
+          "left": 0.38,
+          "right": 0.79
+        },
+        "confidence": 0.5
+      },
+      "third": {
+        "type": "box",
+        "box": {
+          "top": 0.67,
+          "bottom": 0.76,
+          "left": 0.38,
+          "right": 0.8
+        },
+        "confidence": 0.67
+      }
+    },
+    "3ff31afe1fb5bbdd99209fc823f928d86673184ef869098297a58dd05c60aa7d": {
+      "count": {
+        "type": "choice",
+        "choice": "one",
+        "probabilities": {
+          "none": 0,
+          "one": 1,
+          "three": 0,
+          "two": 0
+        },
+        "confidence": 1
+      },
+      "first": {
+        "type": "box",
+        "box": {
+          "top": 0.41,
+          "bottom": 0.46,
+          "left": 0.57,
+          "right": 0.94
+        },
+        "confidence": 0.88
+      },
+      "second": {
+        "type": "box",
+        "box": {
+          "top": 0.41,
+          "bottom": 0.46,
+          "left": 0.57,
+          "right": 0.94
+        },
+        "confidence": 0.75
+      },
+      "third": {
+        "type": "box",
+        "box": {
+          "top": 0.41,
+          "bottom": 0.46,
+          "left": 0.57,
+          "right": 0.94
+        },
+        "confidence": 0.7
+      }
+    },
+    "2cd7b364aeb33f7500b23e0cdbc401ed4f8ec46c0f340545baed1f8d454a424b": {
+      "count": {
+        "type": "choice",
+        "choice": "two",
+        "probabilities": {
+          "none": 0,
+          "one": 0.01,
+          "three": 0,
+          "two": 0.99
+        },
+        "confidence": 0.99
+      },
+      "first": {
+        "type": "box",
+        "box": {
+          "top": 0.33,
+          "bottom": 0.42,
+          "left": 0.35,
+          "right": 0.82
+        },
+        "confidence": 0.91
+      },
+      "second": {
+        "type": "box",
+        "box": {
+          "top": 0.44,
+          "bottom": 0.52,
+          "left": 0.33,
+          "right": 0.89
+        },
+        "confidence": 0.86
+      },
+      "third": {
+        "type": "box",
+        "box": {
+          "top": 0.38,
+          "bottom": 0.51,
+          "left": 0.34,
+          "right": 0.88
+        },
+        "confidence": 0.33
+      }
+    },
+    "c475c01aae1b4bf4cbad70b4b4a22e143858bc8550d7bd93f93d4c51f6116860": {
+      "count": {
+        "type": "choice",
+        "choice": "two",
+        "probabilities": {
+          "none": 0,
+          "one": 0.03,
+          "three": 0,
+          "two": 0.97
+        },
+        "confidence": 0.96
+      },
+      "first": {
+        "type": "box",
+        "box": {
+          "top": 0.38,
+          "bottom": 0.43,
+          "left": 0.45,
+          "right": 0.93
+        },
+        "confidence": 0.94
+      },
+      "second": {
+        "type": "box",
+        "box": {
+          "top": 0.56,
+          "bottom": 0.67,
+          "left": 0.49,
+          "right": 0.96
+        },
+        "confidence": 0.35
+      },
+      "third": {
+        "type": "box",
+        "box": {
+          "top": 0.37,
+          "bottom": 0.43,
+          "left": 0.47,
+          "right": 0.95
+        },
+        "confidence": 0.21
+      }
+    },
+    "fa1bb26ff5fd238319821a6ffb4707955feae6dc408bdc2aaba9bf1f28b377ad": {
+      "count": {
+        "type": "choice",
+        "choice": "three",
+        "probabilities": {
+          "none": 0,
+          "one": 0,
+          "three": 1,
+          "two": 0
+        },
+        "confidence": 1
+      },
+      "first": {
+        "type": "box",
+        "box": {
+          "top": 0.19,
+          "bottom": 0.29,
+          "left": 0.12,
+          "right": 0.7
+        },
+        "confidence": 0.77
+      },
+      "second": {
+        "type": "box",
+        "box": {
+          "top": 0.32,
+          "bottom": 0.42,
+          "left": 0.16,
+          "right": 0.85
+        },
+        "confidence": 0.69
+      },
+      "third": {
+        "type": "box",
+        "box": {
+          "top": 0.51,
+          "bottom": 0.58,
+          "left": 0.12,
+          "right": 0.78
+        },
+        "confidence": 0.48
+      }
+    },
+    "81e754817bf508607b073cdee392f9f4df8dd2c817a8f7ef9d1b0035c2b66ad0": {
+      "count": {
+        "type": "choice",
+        "choice": "three",
+        "probabilities": {
+          "none": 0,
+          "one": 0,
+          "three": 1,
+          "two": 0
+        },
+        "confidence": 1
+      },
+      "first": {
+        "type": "box",
+        "box": {
+          "top": 0.18,
+          "bottom": 0.29,
+          "left": 0.12,
+          "right": 0.7
+        },
+        "confidence": 0.68
+      },
+      "second": {
+        "type": "box",
+        "box": {
+          "top": 0.33,
+          "bottom": 0.43,
+          "left": 0.16,
+          "right": 0.85
+        },
+        "confidence": 0.75
+      },
+      "third": {
+        "type": "box",
+        "box": {
+          "top": 0.51,
+          "bottom": 0.58,
+          "left": 0.12,
+          "right": 0.78
+        },
+        "confidence": 0.49
+      }
+    }
+  },
+  "vision_by_frame_sha256": {
+    "7bbe7c7f45600769408982934c640a746f5fae501fc0f988b74f31db0b797087": "Elva Vale",
+    "34e0bc9789d471a14ccf410a8ec5ce35fc136f9202ccb976595206fed6c7e544": "Elva Vale",
+    "bfac1cbaa248e7dbf7b98f67b7b9374920b7747f7c1e9f6d0e4c479aeda8db6f": "Elva Vale",
+    "99830a9b153e088d4a23a5a6357d99ac9b45251cc5011715b7323bcaea3ed134": "The river is low.",
+    "73d773da0bd902524b317b31e6184b739405c66c43fcb7102624d5a39fa42850": "The river is low.",
+    "5c175fafc3e6f0f5d6e71176e8a3e2d4471025210579c710c7aa1e913c8ec64d": "The river is low.",
+    "f30241fd3c1d49c8242dd262f7f02a006e2da9792d4a1524de0d1cce524f5faa": "17 June 1846",
+    "672b6dd6b68a9dbf95094abb78d1d058cadecf0d284a412921effa7bf0e73c3d": "",
+    "15913c06de88ed459a40550a18e0b126c43124e49b06018bcc69e798fa5a8128": "17 June 1846",
+    "37c2cbfe1194831a6e05228e6b4ea13247d18de45d0bee09020f42a90556503f": "",
+    "79f5c413623b7165294adc622ddf028c452767bf52d78aa0a8e8aea31cca4ec9": "17 June 1846",
+    "b5fb570ebe3db1a2e28fd2da267b4f4a335cf3622013b4ca0dbfdf6e4be43687": "The river is low.",
+    "3f032e21237893231420adc9cc3624447c0b45138b800747b6df8997a1be7048": "Send word to me.",
+    "d6adf75879c261c16a69644840351ef95e8d54b58844ed411ec5bc03dd04be6c": "17 june 184t",
+    "09135d8c872c8be03be1929cf99dd6e69a4253b2fb14eb3fd7bdbe5d677bd209": "Send word to me.",
+    "17d79119fb0c7a9aba8927d197aae84d1ee3034e0aa4430745cebdeded9811e2": "17 June 1846",
+    "209b3d2aea572a8a53af39ac7237951fd7fb6f78bc7beb6ec1a76680057ad38c": "Send word to me.",
+    "73bdaff0e45247c290199b16973d22419bfe87e941eab59c7e46497b7bde0edb": "17 June 1846",
+    "4b03740170eb6f009cfb843e820248ca0f5bb32f96a6b0ccfabade5003b61bd5": "My dear Nora,",
+    "8e132cb7637361b72cf8d1f4020bdd77376ea73f3cea28a774966c326e36e9cd": "The river is lou",
+    "f263d48c13e2c9256e402a074497eb22bf22b2adb974a4b9686766277307c2fb": "Send word to me",
+    "5cd369057888c0b344d9e8acc67d8312b0968a26072a386813ef321d22f6c9ae": "My dear Nora,",
+    "4f1e1d90e3a846f5bd2d86659c545b814f0747b40b03f8c46b331dd81dc0f65e": "The river is low.",
+    "da4f79fdc51f9318b66e0bd284ae7cbf71fbbefa4a8980a8f972bb3b905620eb": "Send word to me.",
+    "6917ca262baee9fe5e6c9b7c5e71981349eb7ce75e3f3f3f7709f6d70f511b77": "My dear Nora,",
+    "775db7e0368d340c0e7736ae938deb49a277914e90a53adbdeb797cafb807c1b": "The river is low.",
+    "a9c08ed8b0d6df29daafe5efd601d8f5edc5975fc20065181ee6fd2c58c5a528": "Send word to me.",
+    "87af29bb9777dd25c7c63639fdb37cf639095dcfe1f123e63a4d78efdc3ec35e": "My dear Nora,",
+    "5944b4f9248132149fa07ce467f3bef23953f3cb3e238d4f1a8052e5737af405": "The river is low",
+    "ac5872eae95cf4e4a6bad2f5406ff8b3ceef0f340e87b370e939624ac6aa39dd": "Send word to me",
+    "f98488680857b54a9b688f79043aa544ec893df1fe6dde42d390c63a4073ad7e": "My dear Nora,",
+    "aba86e69634e53bc34b2b2ce69ec3eef04979d5e3fbb011a73fcc9ea6bbf9417": "The river is low.",
+    "0e24974b0cbfe457bedb1883b8dc3b2163d64d7f0ecf833ef469feba37ab290d": "Send word to me.",
+    "aa124f3f302201d738c703906214727f6bb323725a1b40603cb2a0d531742fee": "My dear Nora,",
+    "9c8567afd592334e0d839b40f61c137046ad4880576aa99d88b498cd18c2f0eb": "The river is low",
+    "5be85ba66d177b1925fdeb68b47a614d1fff72e2dd05267c62265ccbc1715c41": "Send word to me",
+    "3ea82ee58b34c3e1199170f15f21f3298cd4804fd8daeef2cfd4890a50abc3c0": "Elva Vale",
+    "a07b40e3743992fd7ffaa9827a96597631c9e0dcfd3a3455f3a722fee9f34803": "The river is low.",
+    "d5a9d8d315530b9084ab2d1deaab44847da7644249e13a435773f951c83bb5f0": "17 June 1846",
+    "d7eb31bcc3de340609556c87d5adc9a384e3b6225d9e877f447df16f201e0cae": "The river is low.",
+    "865470a366e450801910a3f221e40b36a90145254fe6c52141d6243c3be9012e": "Send word to me.",
+    "24288059413abee6fe4d4d758f2c51c66e92b2472a5194e7634eacf1da524c48": "17 June 1846",
+    "83c8508c363b0960326b49989a813b7a3800503e7da6b62fda202b9fd7771993": "My dear Nora,",
+    "f7ef21c5ead839af34be78de9991dd91df14f9fd3b438db81650d1610ca99be0": "The river is low.",
+    "0e8835a1e35353fe5be513b707d556b56044e4986b3f05d13c85c3c2793fc79d": "Send word to me.",
+    "5d4c02b6597dbd1c7571682d3b4001bede45eb22e2ca049d2b6a671a56717bb4": "My dear Nora,",
+    "6fb5822b3dc942a86c47cc94f1b26cce5df4292f85c75dbe48958495eb071d20": "The river is low.",
+    "ff90e072851b6f8502829314fff19ef7ad6ffd65d5e2fc063be6c57f6b73773f": "Send word to me.",
+    "7eea2eae4066f8925cb49715ee250c6111a713ccaedee5c8af039242f1feb3ac": "Elva Vale",
+    "2330f1df433b9f7647ba5debc69fba13ca4e4edf3e7ea40345fc0b77079b45ea": "Elva Vale",
+    "6a0cf2e202dbf59e5bb9aedf402145f69594fd0faeeb737cf865f0f009935a00": "The river is low",
+    "bb19b924c2549d40050dc5c6f8a23e4fb8ae61a6f394964916ee7eb46abc3ceb": "The river is low.",
+    "fc1a985bfcec8a2e38b922faac0d9dda0ebc62b692ec50e48d418bbe2ec14077": "17 June 1846",
+    "1b6f412ae69ca8bef0636112d65bd648362f7358433a552768855185b57414e2": "The river is low",
+    "e831929f0b0fdbb04f16eb94a401067e1fc199f1a5b717ff02193a826c0c4b52": "17 June 1846",
+    "16f27457bf4cd11020af213fd9a1388d12884bb128c6399f5bd08f222a3bd6b6": "The river is low.",
+    "87b93cccf9b1980d9a45f1d9d0586d3714b54b1e512f6f90ea6bb24b59bfa4b7": "Send word to me",
+    "a2a5bc2e7b767dae3b98a482ccda863719169ddc2b47677e46293bca5d567f37": "17 June 1846",
+    "75ad192eeff8c3efe66b7319319d21aebd48c99c5667dba758130fea0bcf7359": "Send word to me",
+    "fab62564c4098587227dd6a17c91f1a0933e4adf4a7227bce0324d37d26edd23": "17 June 1846",
+    "51086a429dc5f110a30fde3ee23945909d9f1fdb7d164f92d7658515cc71b6d9": "My dear Nora,",
+    "d454aa515de60628cc71b342a160ffa9ecbb3085b640701d57c44c2296fe3817": "The river is low",
+    "cbe05983b34ed6b5e0b43521714e24b4e5d4cc67daf0c22924b808cbcb55f86e": "Send word to me",
+    "980a717a53d3ac69999c2f1e7041dcd9dfc6acf5f4dd3f0e3422c456d56234e9": "My dear Nora,",
+    "185254bd094fdb8c60842d67d3d91d8bdf6049494dd13ba1d33522a3d84beb3a": "The river is low.",
+    "00a866930b259c2342a89a6d08c3c8d0846f391210b37da6585b52dd32d9c23c": "Send word to me.",
+    "94bbfe50d14ac1a3285b65cea37e43704d70490b3bd9d09a551d32056a56f757": "My dear Nora,",
+    "956943821767fd872f9acdf546b651bead55af214ed0a4dee6863f22a26f234b": "The river is low",
+    "2a7c94ea7c080ae57f14e7240bc9e06c04ff5ffc1f83003150b588b831e8b1e0": "Send word to me",
+    "148c281fac21f90f25fd31a0beb63cf6789aa80d879ed19d1a964403cc284df7": "My dear Nora,",
+    "c151ffb01effb8195c3d3cbb3d3d77c882eac7b4e2d01cc949dc03a416edd07a": "The river is low.",
+    "c6c04002c0cefd9bf65c0ea9cc377b716f6d7f48a016aa773a52c0d4e597e8a4": "Send word to me."
+  },
+  "vision_worker_sha256": "7cc604e9771f16d88b81e2868cb15d49630d4ebd5cfa15041f3a71ae4e92f3d6"
+}

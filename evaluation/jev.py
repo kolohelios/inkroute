@@ -39,6 +39,10 @@ def request(image, *, page):
         if image.size != (384, 88):
             raise ValueError("unexpected strip size")
         image = ImageOps.expand(image, (0, 148), fill=image.getpixel((0, 0)))
+    return image_request(image, PAGE if page else REGION)
+
+
+def image_request(image, questions):
     buf = BytesIO()
     image.save(buf, format="PNG")
     png = buf.getvalue()
@@ -46,7 +50,7 @@ def request(image, *, page):
         raise ValueError("unexpected raster")
     url = "data:image/png;base64," + b64encode(png).decode("ascii")
     payload = dict(model=MODEL, state=["Document image:", dict(type="image_url", image_url=dict(url=url))],
-                   questions=PAGE if page else REGION,
+                   questions=questions,
                    provider=dict(only=[PROVIDER], order=[PROVIDER], allow_fallbacks=False,
                                  data_collection="deny", zdr=True,
                                  max_price=dict(prompt="0.042", completion="0", image="0", request="0")))
@@ -66,8 +70,8 @@ def _answer(answers, key, kind):
     return a
 
 
-def decision(raw, *, page):
-    """Accept only typed in-range results. Keep a refusal local to its question."""
+def validated_answers(raw, questions):
+    """Check the bounded Decisions envelope before reading individual answers."""
     if raw is None or len(raw) > 65536:
         return {}
     try:
@@ -79,8 +83,14 @@ def decision(raw, *, page):
             or reply.get("truncated", False) is not False):
         return {}
     answers = reply.get("answers")
-    if not isinstance(answers, dict) or set(answers) - (PAGE if page else REGION).keys():
+    if not isinstance(answers, dict) or set(answers) - questions.keys():
         return {}
+    return answers
+
+
+def decision(raw, *, page):
+    """Accept only typed in-range results. Keep a refusal local to its question."""
+    answers = validated_answers(raw, PAGE if page else REGION)
     if not page:
         a = _answer(answers, "style", "choice")
         choice = a.get("choice")
@@ -98,14 +108,21 @@ def decision(raw, *, page):
     p = _answer(answers, "form", "noul").get("noul")
     if _unit(p):
         result["form_score"] = p
-    box = _answer(answers, "handwriting", "box").get("box")
+    rect = rectangle(answers, "handwriting")
+    if rect:
+        result["xyxy"] = rect
+        result["box_confidence"] = answers["handwriting"].get("confidence")
+    return result
+
+
+def rectangle(answers, name):
+    box = _answer(answers, name, "box").get("box")
     keys = ("left", "top", "right", "bottom")
     if isinstance(box, dict) and set(box) == set(keys) and all(map(_unit, box.values())):
         x, y, u, v = (box[k] for k in keys)
         if x < u and y < v:
-            result["xyxy"] = [x, y, u, v]
-            result["box_confidence"] = answers["handwriting"].get("confidence")
-    return result
+            return [x, y, u, v]
+    return None
 
 
 def benchmark(evaluator, predict=None):

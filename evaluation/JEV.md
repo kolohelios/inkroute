@@ -6,6 +6,9 @@ The classifier predicts appearance, not an engine or a transcription.
 Nothing in `inkroute draft` uses these predictions. There is no credential
 handling, HTTP sender or paid CI job here.
 
+The [multi-line follow-up](JEV-MULTI.md) tests zero through three cursive
+lines, local boundary refinement and actual OCR on predicted crops.
+
 ## Replay the comparison
 
 From the checkout with the pinned Nix shells available:

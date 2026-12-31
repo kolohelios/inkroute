@@ -98,6 +98,12 @@ IDs identify experiments, not releases. Unless noted, these are development fixt
 - **Observation:** Unpadded requests yielded 0/2 usable (HTTP 400); padded style probes 16/16, form decisions 4/4, single boxes 4/4 (mean IoU 0.871). Twenty billed decisions cost $0.000503118. Character edits over 57: always Vision 0, always RevCity 21, Rust policy 11, Jev policy 1, post-score oracle 0. Jev routed a correctly labeled cursive line to the worse reader.
 - **Impact / next:** No routing change. Freeze prompts, vary writers and image conditions, include zero and multiple handwritten targets, and compare OCR on actual detector boxes with failures and correction effort counted.
 
+## E17 — Counting, locating and reading multiple cursive lines
+[Protocol and replay](../../evaluation/JEV-MULTI.md)
+- **Hypothesis / method:** A separate count decision can suppress spurious ordinal boxes. Ask Jev 1.16 for a count and three boxes on each of eight synthetic pages. Test Vision on the accepted crops with and without 12 pixels of surrounding source. After seeing failures, try local ink refinement and additional crop controls.
+- **Observation:** Counts 8/8 despite six raw boxes on the two negative pages. Original proposals matched 10/12 lines; Vision read 6/12 exactly, or 10/12 with context. Refinement matched 12/12, but tight crops lost punctuation (5/12 exact); adding context reached 12/12. Eight calls cost $0.000442407. No new paid calls for refinement or OCR.
+- **Impact / next:** Keep localization boundaries separate from the pixels used for OCR. Freeze the adjustment before testing unfamiliar hands, crowded rows, nearby print and pages outside the count range. Post-hoc development result, not an automatic routing rule.
+
 ## Exploratory notes — not reproducible benchmarks
 
 These separately authorized diagnostics used non-public material. The examples,
