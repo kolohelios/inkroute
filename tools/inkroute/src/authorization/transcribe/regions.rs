@@ -23,8 +23,10 @@ pub(super) fn add(items: &mut Vec<Item>, role: &'static str, source: usize, boun
         limit_reason: None,
         route: "vision",
         compare: false,
+        cursive: false,
         attempts: vec![],
         recovery: None,
+        revcity_word_differences: None,
         sensitivity: vec![],
     });
     id
@@ -34,7 +36,7 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
     let (width, height) = (page.width as usize, page.height as usize);
     let grid = dense_grid::detect(page);
     let mut items = Vec::new();
-    let mut report = json!({"version":1,"policy":"local-page-v4","width":width,"height":height,
+    let mut report = json!({"version":1,"policy":"local-page-v5","width":width,"height":height,
         "layout":"mixed","truncated":false,"review_required":true,"cloud_allowed":false,
         "calibrated":false,"links":[],"coordinates":"source_xywh_half_open"});
     // A dense grid is an alternative segmentation, not hundreds of independent
@@ -135,6 +137,9 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
             let id = add(&mut items, "text", i + 1, bounds);
             items[id - 1].compare =
                 !matches!(class.kind, crate::script::Kind::Print) && w >= h && w <= 16 * h;
+            items[id - 1].cursive = print.grid.is_none()
+                && items[id - 1].compare
+                && matches!(class.kind, crate::script::Kind::CursiveLine);
             groups.push(crate::paragraphs::DraftLine {
                 pixel_bounds: line.bounds,
                 column: if print

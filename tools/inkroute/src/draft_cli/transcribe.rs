@@ -17,7 +17,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE:&str="inkroute transcribe document.png\nAuthorize one local read of the entire PNG and creation of document.inkroute/ beside it. The review includes the source image. No network or automatic acceptance. Configure an absolute INKROUTE_VISION worker path first.";
+const USAGE:&str="inkroute transcribe document.png\nAuthorize one local read of the entire PNG and creation of document.inkroute/ beside it. The review includes the source image. No network or automatic acceptance. Configure an absolute INKROUTE_VISION worker path first. INKROUTE_TROCR and INKROUTE_TROCR_PIN authorize offline handwriting comparisons.";
 
 fn launch(path: &Path) -> Result<(), Error> {
     let watch = monitor(getppid())?;
@@ -67,6 +67,23 @@ fn launch(path: &Path) -> Result<(), Error> {
         vision,
         revcity,
     );
+    let grant = match (
+        env::var_os("INKROUTE_TROCR"),
+        env::var_os("INKROUTE_TROCR_PIN"),
+    ) {
+        (None, None) => grant,
+        (Some(runtime), Some(pin)) => grant
+            .with_trocr(
+                runtime.into(),
+                pin.into_string().map_err(|_| Error::Configuration)?,
+                option_env!("INKROUTE_DRAFT_PYTHON")
+                    .ok_or(Error::Failed)?
+                    .into(),
+                root.join("libexec/trocr.py"),
+            )
+            .map_err(|_| Error::Configuration)?,
+        _ => return Err(Error::Configuration),
+    };
     let (text, report) = watch.supervise(grant.revoker(), || {
         grant.execute().map_err(|e| match e {
             Abort::InvalidCrop => Error::InvalidImage,
@@ -101,7 +118,7 @@ pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         Err(Error::Usage) => USAGE,
         Err(Error::Exists) => "output exists; move it before running again",
         Err(Error::Configuration) => {
-            "check INKROUTE_VISION and optional INKROUTE_REVCITY / INKROUTE_REVCITY_PIN"
+            "check INKROUTE_VISION and optional INKROUTE_REVCITY / INKROUTE_REVCITY_PIN and INKROUTE_TROCR / INKROUTE_TROCR_PIN"
         }
         Err(Error::InvalidImage) => {
             "expected a regular, bounded, metadata-free grayscale or RGB PNG"

@@ -14,6 +14,25 @@ use std::path::Path;
 use std::process::Command;
 use transport::{invoke, Target};
 
+#[cfg(feature = "draft-cli")]
+pub(super) fn handwriting(
+    command: Command,
+    frame: Option<&Frame>,
+    dispatch: &Dispatch<'_>,
+) -> Result<Vec<u8>, Abort> {
+    let Some(frame) = frame else {
+        return invoke(command, b"", Target::Verifier, dispatch).map_err(|_| Abort::Stale);
+    };
+    let mut data = Vec::with_capacity(12 + frame.pixels.len());
+    data.extend_from_slice(b"INK1");
+    data.extend_from_slice(&frame.width.to_be_bytes());
+    data.extend_from_slice(&frame.height.to_be_bytes());
+    data.extend_from_slice(&frame.pixels);
+    // A broken envelope or exit can mean runtime verification failed. Only
+    // an explicitly framed inference failure can leave the grant usable.
+    invoke(command, &data, Target::Handwriting, dispatch).map_err(|_| Abort::Stale)
+}
+
 pub(crate) struct Reading {
     pub text: Option<String>,
     pub alternatives: Option<Alternatives>,

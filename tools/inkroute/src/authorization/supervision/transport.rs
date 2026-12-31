@@ -15,6 +15,8 @@ pub(super) enum Target {
     Recognizer,
     Verifier,
     Evidence,
+    #[cfg(feature = "draft-cli")]
+    Handwriting,
 }
 
 pub(super) fn invoke(
@@ -29,6 +31,8 @@ pub(super) fn invoke(
         Target::Recognizer => (100, 64 * 1024 + 128),
         Target::Verifier => (30, 0),
         Target::Evidence => (90, 64 * 1024),
+        #[cfg(feature = "draft-cli")]
+        Target::Handwriting => (20, 8192),
     };
     let deadline = Instant::now() + Duration::from_secs(seconds);
     if dispatch.revoked() || !preflight(Path::new(command.get_program())).unwrap_or(false) {

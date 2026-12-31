@@ -1,5 +1,6 @@
 //! One local page grant for independent transcription and structured evidence.
 //! The host authorizes the entire page, including sensitive material, before use.
+mod handwriting;
 mod recovery;
 mod regions;
 mod visual;
@@ -23,6 +24,7 @@ pub struct LocalGrant<'a> {
     recognizer: PathBuf,
     vision: PathBuf,
     revcity: Option<RevCity>,
+    handwriting: Option<handwriting::Installation>,
     state: Revocation,
 }
 
@@ -38,10 +40,14 @@ struct Item {
     limit_reason: Option<&'static str>,
     #[serde(skip)]
     compare: bool,
+    #[serde(skip)]
+    cursive: bool,
     route: &'static str,
     attempts: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery: Option<recovery::Evidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revcity_word_differences: Option<Value>,
     sensitivity: Vec<&'static str>,
 }
 
@@ -95,6 +101,11 @@ impl Item {
         } else {
             "failed"
         };
+        if engine == Engine::Revcity && status == "candidate" {
+            if let (Some(vision), Some(other)) = (self.text(), attempt["text"].as_str()) {
+                self.revcity_word_differences = Some(handwriting::differences(vision, other));
+            }
+        }
         self.attempts.push(attempt);
     }
 }
@@ -113,6 +124,7 @@ impl<'a> LocalGrant<'a> {
             recognizer,
             vision,
             revcity,
+            handwriting: None,
             state: Revocation::new(),
         }
     }
@@ -129,6 +141,9 @@ impl<'a> LocalGrant<'a> {
         let (mut page, rgb) = decode_color_png(self.png).map_err(|_| Abort::InvalidCrop)?;
         let (mut items, mut report) = regions::analyze(&mut page, &rgb)?;
         check()?;
+        if let Some(runtime) = &self.handwriting {
+            runtime.verify(&super::Dispatch(&self.state))?;
+        }
         let mut workers = BTreeMap::from([(Engine::AppleVision, self.vision.clone())]);
         if let Some(r) = &self.revcity {
             workers.insert(Engine::Revcity, r.worker.clone());

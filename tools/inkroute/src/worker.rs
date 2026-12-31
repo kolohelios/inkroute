@@ -28,7 +28,7 @@ struct Reply {
     text: String,
 }
 
-fn decode(bytes: &[u8]) -> Result<Option<String>, Failure> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<Option<String>, Failure> {
     // Serde also accepts a positional array for a struct.
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err(Failure::Malformed);

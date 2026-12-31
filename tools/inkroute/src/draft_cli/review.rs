@@ -423,6 +423,48 @@ fn recovery_summary(out: &mut String, items: &[Item<'_>]) {
     out.push_str("</ul></section>");
 }
 
+const HANDWRITING_SECOND_OPINION: &str = "trocr_small_handwritten";
+
+fn word_differences(out: &mut String, value: &Value, reader: &str) {
+    let changes = list(value);
+    if changes.is_empty() {
+        return;
+    }
+    out.push_str("<p><strong>Different words · Vision / ");
+    text(out, reader);
+    out.push_str("</strong><br>Compared by position only. Check the full readings for missing or split words.</p><ul>");
+    for change in changes {
+        let (Some(pos), Some(start), Some(end)) = (
+            number(&change["position"]),
+            number(&change["common_prefix_bytes"]),
+            number(&change["common_suffix_bytes"]),
+        ) else {
+            continue;
+        };
+        let _ = write!(out, "<li>{pos}: ");
+        for key in ["vision", "other"] {
+            if key == "other" {
+                out.push_str(" / ");
+            }
+            let word = plain(&change[key]);
+            let (a, b) = (start as usize, word.len().saturating_sub(end as usize));
+            out.push_str("<bdi>");
+            if let Some(mid) = word.get(a..b) {
+                text(out, &word[..a]);
+                out.push_str("<mark>");
+                text(out, mid);
+                out.push_str("</mark>");
+                text(out, &word[b..]);
+            } else {
+                text(out, word);
+            }
+            out.push_str("</bdi>");
+        }
+        out.push_str("</li>");
+    }
+    out.push_str("</ul>");
+}
+
 fn recovery_card(
     out: &mut String,
     item: &Item<'_>,
@@ -440,11 +482,15 @@ fn recovery_card(
         <h4>Automatic recovery · Item {id}</h4><p><strong>{label}</strong> · Original status unchanged.\
         <br><a href=\"#recovery-index\">Back to recovery triage</a></p>");
     let attempts = list(&recovery["attempts"]);
-    if let Some([x, y, w, h]) = attempts
-        .first()
-        .and_then(|a| bounds(&a["bounds"], width, height))
-    {
-        let _=write!(out,"<figure><svg class=\"crop\" viewBox=\"{x} {y} {w} {h}\" role=\"img\" aria-label=\"Original pixels for item {id}\"><use href=\"#source-pixels\"/></svg><figcaption>Original crop before enhancement</figcaption></figure>");
+    if let Some(first) = attempts.first() {
+        if let Some([x, y, w, h]) = bounds(&first["bounds"], width, height) {
+            let caption = if plain(&first["engine"]) == HANDWRITING_SECOND_OPINION {
+                "Original crop before padding"
+            } else {
+                "Original crop before enhancement"
+            };
+            let _=write!(out,"<figure><svg class=\"crop\" viewBox=\"{x} {y} {w} {h}\" role=\"img\" aria-label=\"Original pixels for item {id}\"><use href=\"#source-pixels\"/></svg><figcaption>{caption}</figcaption></figure>");
+        }
     }
     out.push_str("<p class=\"notice\">Broader context may refer to different words. ");
     out.push_str("No reading is selected or approved.</p>");
@@ -458,6 +504,7 @@ fn recovery_card(
                 out.push_str("A mask or sensitivity hint prevented further processing.")
             }
             "attempt_budget" => out.push_str("No recovery slots remained."),
+            "comparison_budget" => out.push_str("No handwriting comparison slots remained."),
             "time_budget" => out.push_str("Too little time remained for another reading."),
             _ => token(out, &recovery["reason"]),
         }
@@ -488,8 +535,10 @@ fn recovery_card(
     } else {
         out.push_str("<ul class=\"readings\" role=\"list\">");
         for attempt in attempts {
-            let engine = match plain(&attempt["engine"]) {
+            let engine_key = plain(&attempt["engine"]);
+            let engine = match engine_key {
                 "apple_vision" => "Apple Vision",
+                HANDWRITING_SECOND_OPINION => "TrOCR small handwritten",
                 _ => "Unknown engine",
             };
             let outcome = match plain(&attempt["status"]) {
@@ -498,10 +547,20 @@ fn recovery_card(
                 "failed" => "Failed",
                 _ => "Unknown status",
             };
-            let _ = write!(
-                out,
-                "<li><p><strong>{engine}</strong> · {outcome}</p><p class=\"muted\">Preparation: "
-            );
+            let _ = write!(out, "<li><p><strong>{engine}</strong> · {outcome}</p>");
+            if engine_key == HANDWRITING_SECOND_OPINION {
+                out.push_str("<p>Automatic handwriting second opinion. ");
+                out.push_str(match plain(&attempt["trigger"]) {
+                    "reader_disagreement" => "The original line readers disagreed.",
+                    "band_mismatch" => {
+                        "The line’s words did not match the overlapping broader reading."
+                    }
+                    _ => "No recognized trigger was reported.",
+                });
+                out.push_str("</p><p class=\"notice\"><strong>Unverified:</strong> TrOCR may invent fluent text \
+                              even from blank areas. Check the source and compare with any original OCR attempts below.</p>");
+            }
+            out.push_str("<p class=\"muted\">Preparation: ");
             token(out, &attempt["preparation"]);
             out.push_str("<br>Source crop (x, y, width, height in pixels): ");
             if let Some([x, y, w, h]) = bounds(&attempt["bounds"], width, height) {
@@ -523,6 +582,7 @@ fn recovery_card(
             }
             if let Some(reading) = attempt["text"].as_str().filter(|s| !s.is_empty()) {
                 excerpt(out, reading);
+                word_differences(out, &attempt["word_differences"], engine);
                 for other in list(&attempt["also_seen_in"])
                     .iter()
                     .filter_map(number)
@@ -606,6 +666,7 @@ fn item_card(
         }
         out.push_str("</p>");
     }
+    word_differences(out, &item.value["revcity_word_differences"], "RevCity");
     recovery_card(out, item, roles, width, height);
     let attempts = list(&value["attempts"]);
     if attempts.is_empty() {
@@ -879,6 +940,8 @@ mod tests {
         assert!(html.contains("Apple Vision</strong> · Candidate only"));
         assert!(html.contains("Unknown engine</strong> · Candidate only"));
         assert!(html.contains("Apple Vision</strong> · Failed"));
+        assert!(html.contains("Original crop before enhancement"));
+        assert!(!html.contains("Automatic handwriting second opinion"));
         assert!(html.contains("first proposal"));
         assert!(html.contains("[0, 1, 20, 19] · Scale: 2×"));
         assert!(html.contains("unavailable or invalid · Scale: unavailable or invalid"));
@@ -889,6 +952,66 @@ mod tests {
         assert_eq!(html.matches("&lt;script&gt;&quot;&amp;⟦U+202E⟧").count(), 4);
         assert!(!html.contains("<script"));
         assert!(!html.contains('\u{202e}'));
+    }
+
+    #[test]
+    fn highlights_only_different_text_and_escapes_it() {
+        let mut out = String::new();
+        word_differences(
+            &mut out,
+            &json!([{"position":2,"vision":"É<y","other":"É&y","common_prefix_bytes":2,"common_suffix_bytes":1}]),
+            "RevCity",
+        );
+        assert!(out.contains("É<mark>&lt;</mark>y"));
+        assert!(out.contains("É<mark>&amp;</mark>y"));
+    }
+
+    #[test]
+    fn handwriting_second_opinion_preserves_original_readings_for_comparison() {
+        let report = json!({"width": 20, "height": 20, "items": [
+            {"id": 1, "status": "disagreement", "bounds": [2, 3, 4, 5], "attempts": [
+                {"engine": "reader A", "status": "candidate", "text": "original A"},
+                {"engine": "reader B", "status": "candidate", "text": "original B"}
+            ], "recovery": {"status": "candidate", "attempts": [
+                {"engine": "trocr_small_handwritten", "status": "candidate", "text": "<script>",
+                 "preparation": "primary-padded-v1", "scale": 1, "bounds": [2, 3, 4, 5],
+                 "trigger": "reader_disagreement"}
+            ]}}
+        ]});
+        let html = render(&[], &report, "original draft");
+        assert!(html.contains("aria-label=\"Item 1: Disagreement\""));
+        assert!(html.contains("Candidate readings (1)"));
+        assert!(html.contains("TrOCR small handwritten</strong> · Candidate only"));
+        assert!(html.contains("The original line readers disagreed."));
+        assert!(html.contains("TrOCR may invent fluent text even from blank areas."));
+        assert!(html.contains("No reading is selected or approved."));
+        assert!(html.contains("Original crop before padding"));
+        assert!(html.contains("primary-padded-v1</bdi>"));
+        assert!(html.contains("[2, 3, 4, 5] · Scale: 1×"));
+        assert!(!html.contains("<script>"));
+        let (recovery, originals) = html
+            .split_once("<summary>Competing OCR attempts (2)")
+            .unwrap();
+        assert!(recovery.contains("&lt;script&gt;"));
+        assert!(originals.contains("original A") && originals.contains("original B"));
+        assert!(originals.contains("original draft"));
+        assert!(!originals.contains("&lt;script&gt;"));
+    }
+
+    #[test]
+    fn failed_handwriting_second_opinion_explains_band_mismatch() {
+        let report = json!({"items": [
+            {"id": 1, "status": "candidate", "recovery": {"status": "failed", "attempts": [
+                {"engine": "trocr_small_handwritten", "status": "failed", "failure": "<failed>",
+                 "trigger": "band_mismatch"}
+            ]}}
+        ]});
+        let html = render(&[], &report, "");
+        assert!(html.contains("Failed (1)"));
+        assert!(html.contains("TrOCR small handwritten</strong> · Failed"));
+        assert!(html.contains("The line’s words did not match the overlapping broader reading."));
+        assert!(html.contains("&lt;failed&gt;"));
+        assert!(html.contains("No reading reported."));
     }
 
     #[test]
