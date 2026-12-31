@@ -6,12 +6,18 @@ mod reply;
 mod transport;
 
 use super::{Dispatch, PageGrant, Report};
+use crate::evidence::Alternatives;
 use crate::execution::{Abort, Frame};
 use crate::plan::Engine;
-use crate::Failure;
+use crate::{Crop, Failure};
 use std::path::Path;
 use std::process::Command;
 use transport::{invoke, Target};
+
+pub(crate) struct Reading {
+    pub text: Option<String>,
+    pub alternatives: Option<Alternatives>,
+}
 
 impl PageGrant<'_> {
     /// Consume the grant using an operator-trusted absolute `inkroute-recognize`
@@ -26,6 +32,42 @@ impl PageGrant<'_> {
         recognizer: &Path,
         verifier: Option<(&Path, &Path)>,
     ) -> Result<Report<Result<Option<String>, Failure>>, Abort> {
+        self.supervised(recognizer, verifier, |_, worker, frame, dispatch| {
+            recognize(recognizer, worker, frame, dispatch)
+        })
+    }
+
+    pub(super) fn execute_draft(
+        self,
+        recognizer: &Path,
+        verifier: Option<(&Path, &Path)>,
+        evidence: bool,
+    ) -> Result<Report<Result<Reading, Failure>>, Abort> {
+        self.supervised(recognizer, verifier, |engine, worker, frame, dispatch| {
+            if evidence && engine == Engine::Revcity {
+                // Reuse exactly the scheduled padded pixels, not a second crop or OCR pass.
+                let crop = Crop::new(frame.width, frame.height, &frame.pixels)?;
+                let bytes = line::capture(worker, &crop, dispatch)?;
+                let (text, alternatives) = line::interpret(&bytes, dispatch)?;
+                Ok(Reading {
+                    text: (!text.is_empty()).then_some(text),
+                    alternatives,
+                })
+            } else {
+                Ok(Reading {
+                    text: recognize(recognizer, worker, frame, dispatch)?,
+                    alternatives: None,
+                })
+            }
+        })
+    }
+
+    fn supervised<T>(
+        self,
+        recognizer: &Path,
+        verifier: Option<(&Path, &Path)>,
+        mut run: impl FnMut(Engine, &Path, &Frame, &Dispatch<'_>) -> Result<T, Failure>,
+    ) -> Result<Report<Result<T, Failure>>, Abort> {
         if !super::normal(recognizer) {
             return Err(Abort::InvalidPlan);
         }
@@ -45,7 +87,7 @@ impl PageGrant<'_> {
                 verifier
                     .is_some_and(|(python, script)| verify(worker, pin, python, script, dispatch))
             },
-            |_, worker, frame, dispatch| Ok(recognize(recognizer, worker, frame, dispatch)),
+            |engine, worker, frame, dispatch| Ok(run(engine, worker, frame, dispatch)),
         )
     }
 }

@@ -99,7 +99,7 @@ def _valid_pin(pin):
     return type(pin) is str and re.fullmatch(r"[0-9a-fA-F]{64}", pin)
 
 
-def _expected_attempt(attempt, engine, crop_size, digest, pin):
+def _expected_attempt(attempt, engine, crop_size, digest, pin, evidence=False):
     _check(type(attempt) is dict)
     status, text = attempt["status"], attempt["text"]
     _check(type(status) is str and status in STATUSES)
@@ -111,8 +111,17 @@ def _expected_attempt(attempt, engine, crop_size, digest, pin):
         elif status != "unavailable" or attempt["runtime_sha256"] is not None:
             # A dispatched worker can report unavailable; predispatch refusal has no runtime digest.
             runtime_digest = pin.lower()
-    return dict(engine=engine, status=status, text=text, worker_sha256=digest,
-                runtime_sha256=runtime_digest)
+    expected = dict(engine=engine, status=status, text=text, worker_sha256=digest,
+                    runtime_sha256=runtime_digest)
+    if evidence and engine == REVCITY:
+        from evaluation.page_evidence import validate
+
+        alternatives = attempt["alternatives"]
+        if alternatives is not None:
+            _check(status == "text")
+            validate(alternatives, text)
+        expected["alternatives"] = alternatives
+    return expected
 
 
 def _validate_paragraphs(paragraphs, lines, grid=None):
@@ -222,9 +231,11 @@ def _validate_side_fields(side_fields, lines, gutter=None, grid=None, *, unpaire
 
 def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
               revcity_digest=None, revcity_pin=None, compare_lines=False, paragraphs=False,
-              field_pairs=False, side_fields=False, allow_missing_value=False):
+              field_pairs=False, side_fields=False, allow_missing_value=False, revcity_evidence=False):
     _check(all(type(flag) is bool for flag in
-               (compare_lines, paragraphs, field_pairs, side_fields, allow_missing_value)))
+               (compare_lines, paragraphs, field_pairs, side_fields, allow_missing_value, revcity_evidence)))
+    if revcity_evidence:
+        _check((classify_script or compare_lines) and revcity_digest is not None and _valid_pin(revcity_pin))
     _check(not allow_missing_value or side_fields)
     if compare_lines:
         _check(not classify_script and configured and digest is not None
@@ -237,6 +248,8 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
                   baseline=(COMPARE_BASELINE if compare_lines else
                             SCRIPT_BASELINE if classify_script else BASELINE))
     fields = {"detected", "uncovered", "faint", "gutter", "grid", "layout_status", "reason", "lines"}
+    if revcity_evidence:
+        header["revcity_evidence_version"] = 1
     if paragraphs:
         header["paragraphs_version"] = 1
         fields.add("paragraphs")
@@ -296,7 +309,8 @@ def _validate(raw, page, pixels, configured, digest, *, classify_script=False,
             x, y, w, h = box
             crop = ImageOps.expand(page.crop((x, y, x + w, y + h)), PADDING, fill=255)
             attempts = [_expected_attempt(attempt, engine, crop.size,
-                                          revcity_digest if engine == REVCITY else digest, revcity_pin)
+                                          revcity_digest if engine == REVCITY else digest, revcity_pin,
+                                          revcity_evidence)
                         for engine, attempt in zip(engines, attempts)]
             status, text = (("comparison", None) if compare_lines else
                             (attempts[0]["status"], attempts[0]["text"]))
@@ -359,7 +373,8 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
            revcity: Path | None = None, revcity_pin: str | None = None,
            compare_lines: bool = False, deskew: bool = False, paragraphs: bool = False,
            field_pairs: bool = False, side_fields: bool = False,
-           allow_missing_value: bool = False, public_layout: bool = False) -> tuple[dict, int]:
+           allow_missing_value: bool = False, public_layout: bool = False,
+           revcity_evidence: bool = False) -> tuple[dict, int]:
     """Return a validated report and subprocess wall time in ms, or raise RuntimeError.
 
     Comparison requires both workers and excludes script routing. RevCity requires a runtime pin.
@@ -369,7 +384,8 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
     try:
         _check(all(type(flag) is bool for flag in
                    (classify_script, compare_lines, deskew, paragraphs, field_pairs, side_fields,
-                    allow_missing_value, public_layout)))
+                    allow_missing_value, public_layout, revcity_evidence)))
+        _check(not revcity_evidence or revcity is not None)
         if public_layout:
             _check(vision is None and revcity is None and revcity_pin is None
                    and not any((classify_script, compare_lines, deskew, paragraphs,
@@ -409,6 +425,9 @@ def invoke(binary: Path, page: Image.Image, vision: Path | None, *, classify_scr
             revcity_digest = _worker_digest(revcity_worker)
             _check(revcity_digest is not None)
             options.update(revcity_digest=revcity_digest, revcity_pin=revcity_pin)
+        if revcity_evidence:
+            argv.append("--revcity-evidence")
+            options["revcity_evidence"] = True
         if paragraphs:
             argv.append("--paragraphs")
             options["paragraphs"] = True

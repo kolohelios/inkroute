@@ -2,7 +2,7 @@
 mod args;
 mod pipes;
 
-use inkroute::authorization::{DraftGrant, DraftOptions};
+use inkroute::authorization::DraftGrant;
 use inkroute::png::decode_png;
 use inkroute::Crop;
 use rustix::process::{getppid, Pid};
@@ -74,13 +74,22 @@ impl Watch {
         })
     }
 
-    fn process(&self, options: DraftOptions) -> Result<(), Error> {
+    fn process(&self, parsed: args::Parsed) -> Result<(), Error> {
+        let args::Parsed {
+            options,
+            revcity_evidence,
+        } = parsed;
         let data = pipes::read_page(|| self.check())?;
         let page = decode_png(&data).map_err(|_| Error::InvalidImage)?;
         drop(data);
         self.check()?;
         let source = Crop::new(page.width, page.height, &page.pixels).map_err(|_| Error::Failed)?;
         let grant = DraftGrant::new(&source, options).map_err(|_| Error::Failed)?;
+        let grant = if revcity_evidence {
+            grant.with_revcity_evidence().map_err(|_| Error::Failed)?
+        } else {
+            grant
+        };
         let report = self.execute(grant)?;
         pipes::publish(&report, || self.check())
     }
@@ -93,7 +102,7 @@ fn launch(args: &[OsString], parent: Option<Pid>) -> Result<(), Error> {
     // These are build-time bindings, never looked up in the caller's environment.
     let root = Path::new(option_env!("INKROUTE_DRAFT_ROOT").ok_or(Error::Failed)?);
     let python = Path::new(option_env!("INKROUTE_DRAFT_PYTHON").ok_or(Error::Failed)?);
-    let options = args::parse(
+    let parsed = args::parse(
         args,
         &root.join("libexec/inkroute-recognize"),
         python,
@@ -108,7 +117,7 @@ fn launch(args: &[OsString], parent: Option<Pid>) -> Result<(), Error> {
     for sig in [SIGINT, SIGTERM] {
         signal_hook::flag::register(sig, watch.interrupted.clone()).map_err(|_| Error::Failed)?;
     }
-    let result = watch.process(options);
+    let result = watch.process(parsed);
     watch.check()?;
     result
 }
@@ -116,7 +125,7 @@ fn launch(args: &[OsString], parent: Option<Pid>) -> Result<(), Error> {
 pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
     let parent = getppid();
     // Keep one argument beyond the longest valid invocation to reject extras.
-    let args: Vec<_> = args.take(15).collect();
+    let args: Vec<_> = args.take(16).collect();
     let (message, code) = match launch(&args, parent) {
         Ok(()) => return ExitCode::SUCCESS,
         Err(Error::Usage) => ("usage", 2),

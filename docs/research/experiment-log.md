@@ -199,6 +199,13 @@ views of one entry are not eight independent examples. No new cloud calls.
 - **Observation:** Both paths read `The niver`. The expected `river` ranked second at the word and complete-line levels, despite the wrong `n` having a 0.897 peak versus 0.081 for `r`. Two evidence runs agreed. Wrong installation pin withheld all output. One selected development line, no evidence of general recall or faster review.
 - **Impact / next:** Preserve the original. Test absent alternatives and ambiguous token boundaries on independent lines. Do not equate peak emissions, retained mass or agreement with correctness.
 
+## E23 — Alternatives on automatically detected lines
+
+- **Method:** Run the packaged draft sequentially on `evaluation.cursive.cursive_page()` with Vision and guarded RevCity July 2025. Compare script routing and comparison with `--revcity-evidence` against ordinary comparison. Validate geometry, padded crop digests, attempts and evidence independently in Python. No reference or dictionary during inference.
+- **Observation:** All five lines routed to RevCity in script mode and had evidence in both modes. Removing the new keys reproduced the ordinary comparison report exactly (37,032 vs 4,741 bytes before removal). A wrong pin withheld the entire page. Ordinary Vision controls: synthetic census 9/9 regions, 6/6 exact cells, 0/127 character edits; parish register 7/7 regions, 0/116 edits.
+- **Post-hoc inspection:** RevCity read `27 June 2846`. Both `17` and `1846` ranked second as individual words, but `17 June 1846` was absent from the five displayed lines. On another line the beam preferred an extra hyphen over the greedy reading. Keep the original and do not compose marginal alternatives. One familiar synthetic note, not a recall or review-time estimate.
+- **Separate private layout diagnostic:** A dense ruled scan remained unsplit in all three modes. Built-in deskew abstained. An exploratory horizontal projection sweep exposed more regular rules but correcting the drift still yielded no regions. No OCR or cloud requests. Test dense row reconstruction separately; alternatives cannot help where no lines are proposed.
+
 ## Exploratory notes — not reproducible benchmarks
 
 These separately authorized diagnostics used non-public material. The examples,

@@ -66,6 +66,7 @@ impl DraftOptions {
 pub struct DraftGrant<'a> {
     source: &'a Crop<'a>,
     options: DraftOptions,
+    evidence: bool,
     state: Revocation,
 }
 
@@ -81,8 +82,19 @@ impl<'a> DraftGrant<'a> {
         Ok(Self {
             source,
             options,
+            evidence: false,
             state: Revocation::new(),
         })
+    }
+
+    /// Authorize evidence only on the existing RevCity schedule. This does not
+    /// add an engine, change segmentation, or select a comparison winner.
+    pub fn with_revcity_evidence(mut self) -> Result<Self, Abort> {
+        if self.options.revcity.is_none() || self.options.mode == Mode::Print {
+            return Err(Abort::InvalidPlan);
+        }
+        self.evidence = true;
+        Ok(self)
     }
 
     pub fn revoker(&self) -> Revoker {
@@ -129,7 +141,7 @@ impl<'a> DraftGrant<'a> {
                 .revcity
                 .as_ref()
                 .map(|r| (r.python.as_path(), r.verifier.as_path()));
-            Some(grant.execute_local(&options.recognizer, verifier)?)
+            Some(grant.execute_draft(&options.recognizer, verifier, self.evidence)?)
         } else {
             None
         };
@@ -141,6 +153,7 @@ impl<'a> DraftGrant<'a> {
             options,
             &draft,
             result.as_ref(),
+            self.evidence,
         )?;
         self.check()?;
         Ok(bytes)

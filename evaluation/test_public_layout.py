@@ -34,7 +34,7 @@ class PublicLayoutCLITests(unittest.TestCase):
         audit.unlink()
 
         extras = [(flag,) for flag in (packaged.ALLOW, PUBLIC, "--classify-script",
-                                       "--compare-lines", "--deskew", "--paragraphs",
+                                       "--compare-lines", "--revcity-evidence", "--deskew", "--paragraphs",
                                        "--field-pairs", "--side-fields", "--allow-missing-value",
                                        "--help", "--unknown", "positional")]
         extras += [("--page", "8"), ("--side-fields", "--allow-missing-value"),

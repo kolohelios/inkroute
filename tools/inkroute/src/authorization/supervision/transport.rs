@@ -84,7 +84,7 @@ pub(super) fn invoke(
     }
     #[cfg(target_os = "macos")]
     if let Some(dir) = scratch.as_mut() {
-        dir.cleanup().map_err(|_| ())?;
+        dir.cleanup().map_err(|_| dispatch.0.revoke())?;
     }
     if dispatch.revoked() || Instant::now() >= deadline {
         return Err(());

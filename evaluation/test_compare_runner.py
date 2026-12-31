@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from hashlib import sha256
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -62,11 +63,30 @@ class CompareRunnerTests(unittest.TestCase):
                             uncovered=uncovered, reason=reason, lines=[] if reason else lines)
         return page, dict(report, baseline="compare-lines-v2")
 
-    def invoke(self, page, report):
+    def invoke(self, page, report, *, evidence=False):
         self.capture.return_value = wire(report)
         validated, _ = page_runner.invoke(self.binary, page, self.vision, compare_lines=True,
-                                          revcity=self.revcity, revcity_pin=PIN)
+                                          revcity=self.revcity, revcity_pin=PIN, revcity_evidence=evidence)
         self.assertEqual(validated, report)
+
+    def test_evidence_belongs_only_to_the_matching_revcity_attempt(self):
+        page, report = self.fixture(count=2)
+        frozen = json.loads(Path(__file__).with_name("alternatives.json").read_text())
+        report["revcity_evidence_version"] = 1
+        vision, rev = report["lines"][0]["attempts"]
+        rev.update(text=frozen["text"], alternatives=dict(frozen["alternatives"], calibrated=False))
+        report["lines"][1]["attempts"][1]["alternatives"] = None
+        self.invoke(page, report, evidence=True)
+        self.assertIn("--revcity-evidence", self.capture.call_args.args[0])
+        with self.assertRaises(RuntimeError):
+            self.invoke(page, report)
+        for target, key, value in ((vision, "alternatives", None), (rev, "text", "wrong"),
+                                   (report, "revcity_evidence_version", True)):
+            with patch.dict(target, {key: value}), self.assertRaises(RuntimeError):
+                self.invoke(page, report, evidence=True)
+        del rev["alternatives"]
+        with self.assertRaises(RuntimeError):
+            self.invoke(page, report, evidence=True)
 
     def test_agreement_and_disagreement_stay_review_only(self):
         page, report = self.fixture()

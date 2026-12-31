@@ -333,6 +333,11 @@ class DraftCLITests(unittest.TestCase):
         self.assertEqual((report["baseline"], report["layout_status"], report["reason"]),
                          ("compare-lines-v2", "Scanned", "attempt_limit"))
         self.assertEqual((report["detected"], report["lines"]), (boxes, []))
+        self.assertNotIn("revcity_evidence_version", report)
+        enabled = self.invoke(*DRAFT, COMPARE, *self.worker_args, *self.revcity_args,
+                              "--revcity-evidence", data=stream.getvalue())
+        self.assertEqual((enabled.returncode, enabled.stderr), (0, b""))
+        self.assertEqual(json.loads(enabled.stdout), dict(report, revcity_evidence_version=1))
         self.assertFalse((self.root / "frames").exists())
 
     def test_compare_lines_rejects_invalid_runtime_without_vision_only_output(self):

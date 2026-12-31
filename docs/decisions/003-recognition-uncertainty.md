@@ -1,9 +1,9 @@
 # 003 · Keep character evidence and competing word readings
 
-**Status:** [opt-in synthetic single-line experiment](../../evaluation/ALTERNATIVES.md).
+**Status:** Opt-in for [single synthetic lines](../../evaluation/ALTERNATIVES.md)
+and [automatically detected synthetic lines](../../consumer/DRAFT.md#revcity-alternatives-on-detected-lines).
 The ordinary [RevCity worker protocol](../../adapters/revcity/worker.py) still
-returns a string. A separate Rust grant provides bounded character, word and
-line alternatives. No change to ordinary drafts or the stable planner.
+returns a string. No change to ordinary drafts or the stable planner.
 
 ## Why
 

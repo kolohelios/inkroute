@@ -58,11 +58,15 @@ impl Scratch {
     }
 
     fn worker(&self, name: &str, tag: char, reply: &str) -> PathBuf {
+        self.worker_with_protocol(name, tag, "--inkroute-worker-v1", reply)
+    }
+
+    fn worker_with_protocol(&self, name: &str, tag: char, protocol: &str, reply: &str) -> PathBuf {
         let parent = if tag == 'W' { "root=${root%/*}\n" } else { "" };
         self.script(
             name,
             &format!(
-                "{parent}[ \"$#\" = 1 ] && [ \"$1\" = --inkroute-worker-v1 ] || exit 99\n\
+                "{parent}[ \"$#\" = 1 ] && [ \"$1\" = {protocol} ] || {{ printf X >> \"$root/events\"; exit 99; }}\n\
              \"$root/cat\" > /dev/null\nprintf {tag} >> \"$root/events\"\n{reply}"
             ),
         )
@@ -106,11 +110,11 @@ fn options(mode: Mode, vision: PathBuf, revcity: Option<RevCity>) -> DraftOption
     }
 }
 
-fn pixels() -> Vec<u8> {
-    let mut page = vec![255; 100 * 80];
-    for [x, y, w, h] in BOXES {
+fn pixels(width: usize, boxes: &[[usize; 4]]) -> Vec<u8> {
+    let mut page = vec![255; width * 80];
+    for &[x, y, w, h] in boxes {
         for row in y..y + h {
-            page[row * 100 + x..row * 100 + x + w].fill(36);
+            page[row * width + x..row * width + x + w].fill(36);
         }
     }
     page
@@ -120,7 +124,7 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn report(bytes: Vec<u8>, page: &[u8], baseline: &str) -> Value {
+fn report(bytes: Vec<u8>, page: &[u8], baseline: &str, boxes: &[[usize; 4]]) -> Value {
     let body = std::str::from_utf8(bytes.strip_suffix(b"\n").unwrap()).unwrap();
     let value: Value = serde_json::from_str(body).unwrap();
     assert_eq!(body.len(), value.to_string().len(), "compact JSON");
@@ -129,18 +133,19 @@ fn report(bytes: Vec<u8>, page: &[u8], baseline: &str) -> Value {
     assert_eq!(value["page"], 7);
     assert_eq!(value["baseline"], baseline);
     assert_eq!(value["layout_status"], "Scanned");
-    assert_eq!(value["detected"], json!(BOXES));
+    assert_eq!(value["detected"], json!(boxes));
     assert_eq!(value["page_sha256"], digest(page));
-    assert_eq!(value["lines"].as_array().unwrap().len(), BOXES.len());
-    let mut padded = [255; 68 * 29];
-    for row in padded.chunks_exact_mut(68).skip(12).take(5) {
-        row[12..56].fill(36);
-    }
-    let crop_sha256 = digest(&padded);
-    for (line, bounds) in value["lines"].as_array().unwrap().iter().zip(BOXES) {
+    assert_eq!(value["lines"].as_array().unwrap().len(), boxes.len());
+    for (line, &bounds) in value["lines"].as_array().unwrap().iter().zip(boxes) {
+        let [_, _, w, h] = bounds;
+        let stride = w + 24;
+        let mut padded = vec![255; stride * (h + 24)];
+        for row in padded.chunks_exact_mut(stride).skip(12).take(h) {
+            row[12..12 + w].fill(36);
+        }
         assert_eq!(line["pixel_bounds"], json!(bounds));
         assert_eq!(line["padding"], 12);
-        assert_eq!(line["crop_sha256"], crop_sha256);
+        assert_eq!(line["crop_sha256"], digest(&padded));
     }
     value
 }
@@ -156,7 +161,7 @@ fn attempt(
            "worker_sha256": digest(&fs::read(worker).unwrap()), "runtime_sha256": pin})
 }
 
-fn assert_paragraphs(value: &Value, text: Option<&str>) {
+fn assert_paragraphs(value: &Value, width: usize, text: Option<&str>) {
     assert_eq!(value["side_fields_version"], 1);
     assert_eq!(value["side_fields"], json!([]));
     assert_eq!(value["field_pairs_version"], 1);
@@ -165,7 +170,7 @@ fn assert_paragraphs(value: &Value, text: Option<&str>) {
     assert_eq!(
         value["paragraphs"],
         json!([{
-            "id": "paragraph-1", "line_ids": ["line-1", "line-2"], "pixel_bounds": [10, 10, 44, 13],
+            "id": "paragraph-1", "line_ids": ["line-1", "line-2"], "pixel_bounds": [10, 10, width, 13],
             "column": 1, "cell": null, "start_reason": "page_start", "text": text.map(|s| format!("{s} {s}")),
         }])
     );
@@ -181,7 +186,7 @@ fn source_revocation_reaches_the_active_child_and_stops_the_next_line() {
     };
     let scratch = Scratch::new();
     let vision = scratch.worker("synthetic vision", 'A', r#"exec "$root/sleep" 12"#);
-    let page = pixels();
+    let page = pixels(100, &BOXES);
     let crop = Crop::new(100, 80, &page).unwrap();
     let grant = DraftGrant::new(&crop, options(Mode::Print, vision, None)).unwrap();
     let handle = grant.revoker();
@@ -208,7 +213,7 @@ fn source_revocation_reaches_the_active_child_and_stops_the_next_line() {
 
 #[test]
 fn print_preserves_text_and_groups_only_resolved_lines() {
-    let page = pixels();
+    let page = pixels(100, &BOXES);
     let crop = Crop::new(100, 80, &page).unwrap();
     for (reply, status, text) in [
         (REPLY, "text", Some(TEXT)),
@@ -226,7 +231,13 @@ fn print_preserves_text_and_groups_only_resolved_lines() {
             assert_eq!(cancelled.execute_local().unwrap_err(), Abort::Stale);
             assert!(!scratch.0.join("events").exists());
         }
-        let value = report(grant().execute_local().unwrap(), &page, "print-grid-v6");
+        let value = report(
+            grant().execute_local().unwrap(),
+            &page,
+            "print-grid-v6",
+            &BOXES,
+        );
+        assert!(value.get("revcity_evidence_version").is_none());
         for line in value["lines"].as_array().unwrap() {
             assert_eq!(line["status"], status);
             assert_eq!(line["text"], json!(text));
@@ -235,20 +246,69 @@ fn print_preserves_text_and_groups_only_resolved_lines() {
                 json!([attempt("apple_vision", &vision, status, text, None)])
             );
         }
-        assert_paragraphs(&value, text);
+        assert_paragraphs(&value, BOXES[0][2], text);
         assert_eq!(scratch.trace(), "AA");
     }
 }
 
+const EVIDENCE_PROTOCOL: &str = "--inkroute-revcity-evidence-v1";
+const BINARY_REPLY: &str = r#"exec "$root/cat" "$root/ctc-reply""#;
+const GREEDY: &str = "xx";
+
+fn ctc_reply(text: &str, blank_scores: &[f32]) -> Vec<u8> {
+    let mut bytes = b"CTC1".to_vec();
+    bytes.extend(u16::try_from(text.len()).unwrap().to_be_bytes());
+    bytes.extend(text.as_bytes());
+    bytes.extend(u16::try_from(blank_scores.len()).unwrap().to_be_bytes());
+    bytes.push(if blank_scores.is_empty() { 0 } else { 2 });
+    for &blank in blank_scores {
+        for (symbol, score) in [(0_u32, blank), (u32::from('x'), 1.0 - blank)] {
+            bytes.extend(symbol.to_be_bytes());
+            bytes.extend(score.to_be_bytes());
+        }
+    }
+    bytes
+}
+
 #[test]
-fn compare_never_selects_and_failed_postcheck_withholds_page() {
-    let page = pixels();
-    let crop = Crop::new(100, 80, &page).unwrap();
+fn compare_never_selects_with_or_without_revcity_evidence() {
     // Run all RevCity cases sequentially: the process-local admission slot is nonblocking.
-    for (reply, reject_post) in [(REPLY, false), ("exit 1", false), ("exit 1", true)] {
+    for (evidence, reply, status, text, reject_post) in [
+        (false, REPLY, "text", Some(TEXT), false),
+        (false, "exit 1", "failed", None, false),
+        (false, "exit 1", "failed", None, true),
+        (true, BINARY_REPLY, "text", Some(GREEDY), false),
+        (true, BINARY_REPLY, "text", Some(TEXT), false),
+        (true, BINARY_REPLY, "malformed", None, false),
+        (true, "exit 1", "failed", None, false),
+        (true, "exit 99", "unavailable", None, false),
+        (true, BINARY_REPLY, "text", Some(GREEDY), true),
+    ] {
+        let aspect_limited = status == "unavailable";
+        let (width, boxes) = if aspect_limited {
+            // The padded 524 × 29 crops exceed RevCity's 16:1 limit.
+            (625, BOXES.map(|[x, y, _, h]| [x, y, 500, h]))
+        } else {
+            (100, BOXES)
+        };
+        let page = pixels(width, &boxes);
+        let crop = Crop::new(u32::try_from(width).unwrap(), 80, &page).unwrap();
         let scratch = Scratch::new();
         let vision = scratch.worker("synthetic vision", 'A', REPLY);
-        let worker = scratch.worker("runtime/inkroute-revcity", 'W', reply);
+        let worker = if evidence {
+            if reply == BINARY_REPLY {
+                // The greedy path x/blank/x yields xx, but x has greater total mass.
+                let bytes = match text {
+                    Some(GREEDY) => ctc_reply(GREEDY, &[0.375, 0.625, 0.375]),
+                    Some(text) => ctc_reply(text, &[]),
+                    None => b"CTC1\0\x01".to_vec(), // Missing the declared text and frame header.
+                };
+                fs::write(scratch.0.join("ctc-reply"), bytes).unwrap();
+            }
+            scratch.worker_with_protocol("runtime/inkroute-revcity", 'W', EVIDENCE_PROTOCOL, reply)
+        } else {
+            scratch.worker("runtime/inkroute-revcity", 'W', reply)
+        };
         let verifier = scratch.0.join("runtime_pin.py");
         fs::write(&verifier, if reject_post { "reject\n" } else { "ok\n" }).unwrap();
         let verifier_script = format!(
@@ -262,36 +322,86 @@ if [ "$mode" = reject ]; then
 fi
 "#
         );
-        let rev = RevCity {
-            worker: worker.clone(),
-            pin: PIN.to_uppercase(),
-            python: scratch.script("fake python", &verifier_script),
-            verifier,
+        let python = scratch.script("fake python", &verifier_script);
+        let grant = || {
+            let rev = RevCity {
+                worker: worker.clone(),
+                pin: PIN.to_uppercase(),
+                python: python.clone(),
+                verifier: verifier.clone(),
+            };
+            let grant =
+                DraftGrant::new(&crop, options(Mode::Compare, vision.clone(), Some(rev))).unwrap();
+            if evidence {
+                grant.with_revcity_evidence().unwrap()
+            } else {
+                grant
+            }
         };
-        let grant =
-            DraftGrant::new(&crop, options(Mode::Compare, vision.clone(), Some(rev))).unwrap();
+        if evidence && text == Some(GREEDY) && !reject_post {
+            let revoked = grant();
+            revoked.revoker().revoke();
+            assert_eq!(revoked.execute_local().unwrap_err(), Abort::Stale);
+            assert!(!scratch.0.join("events").exists());
+        }
+        let grant = grant();
         if reject_post {
             assert_eq!(grant.execute_local().unwrap_err(), Abort::Stale);
             assert_eq!(scratch.trace(), "AV\nWV\n");
             continue;
         }
-        let value = report(grant.execute_local().unwrap(), &page, "compare-lines-v2");
-        let matched = reply == REPLY;
-        let status = if matched { "text" } else { "failed" };
-        let text = matched.then_some(TEXT);
+        let value = report(
+            grant.execute_local().unwrap(),
+            &page,
+            "compare-lines-v2",
+            &boxes,
+        );
+        assert_eq!(
+            value.get("revcity_evidence_version"),
+            evidence.then_some(&json!(1))
+        );
         for line in value["lines"].as_array().unwrap() {
             assert_eq!(line["action"], "compare");
             assert_eq!(line["status"], "comparison");
             assert_eq!(line["text"], Value::Null);
+            let mut attempts = line["attempts"].clone();
+            let alternatives = attempts[1].as_object_mut().unwrap().remove("alternatives");
+            if evidence {
+                let alternatives =
+                    alternatives.expect("enabled RevCity attempt has alternatives key");
+                if text == Some(GREEDY) {
+                    assert_eq!(alternatives["decoder"], "ctc-prefix-v1");
+                    assert_eq!(alternatives["steps"], 3);
+                    assert_eq!(alternatives["characters"][0]["symbol"], "x");
+                    assert_eq!(alternatives["characters"][1]["start"], 2);
+                    assert_eq!(alternatives["lines"][0]["text"], "x");
+                    assert_eq!(alternatives["lines"][1]["text"], GREEDY);
+                } else {
+                    assert_eq!(alternatives, Value::Null);
+                }
+            } else {
+                assert!(alternatives.is_none());
+            }
             assert_eq!(
-                line["attempts"],
+                attempts,
                 json!([
                     attempt("apple_vision", &vision, "text", Some(TEXT), None),
-                    attempt("revcity", &worker, status, text, Some(PIN)),
+                    attempt(
+                        "revcity",
+                        &worker,
+                        status,
+                        text,
+                        (!aspect_limited).then_some(PIN)
+                    ),
                 ])
             );
         }
-        assert_paragraphs(&value, None);
-        assert_eq!(scratch.trace(), "AV\nWV\nAV\nWV\n");
+        assert_paragraphs(&value, boxes[0][2], None);
+        let trace = if aspect_limited {
+            "AA"
+        } else {
+            "AV\nWV\nAV\nWV\n"
+        };
+        assert_eq!(scratch.trace(), trace);
     }
 }

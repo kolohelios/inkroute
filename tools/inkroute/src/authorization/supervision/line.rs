@@ -1,8 +1,9 @@
 use super::{invoke, verify, Dispatch, Target};
 use crate::authorization::{digest, normal, RevCity, Revocation, Revoker, REVCITY_GATE};
-use crate::evidence::{decode, Evidence};
+use crate::evidence::{decode, Alternatives, Evidence};
 use crate::{Crop, Failure};
 use sha2::{Digest, Sha256};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -68,23 +69,9 @@ impl<'a> EvidenceGrant<'a> {
             valid.then_some(()).ok_or(Failure::Unavailable)
         };
         verify_install()?;
-        let mut command = Command::new(&worker);
-        command.arg("--inkroute-revcity-evidence-v1");
-        let result = invoke(
-            command,
-            &self.crop.worker_frame(),
-            Target::Evidence,
-            &dispatch,
-        );
+        let result = capture(&worker, &self.crop, &dispatch);
         verify_install()?;
-        let bytes = result.map_err(|_| Failure::Failed)?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let (text, alternatives) = decode(&bytes, || {
-            check()?;
-            (Instant::now() < deadline)
-                .then_some(())
-                .ok_or(Failure::Timeout)
-        })?;
+        let (text, alternatives) = interpret(&result?, &dispatch)?;
         let crop_sha256 = format!("{:x}", Sha256::digest(self.crop.pixels));
         check()?;
         Ok(Evidence {
@@ -100,4 +87,31 @@ impl<'a> EvidenceGrant<'a> {
             alternatives,
         })
     }
+}
+
+// Both call sites already hold the shared RevCity gate and bracket the
+// attempt with verification. Never acquire a second grant for a page crop.
+pub(super) fn capture(
+    worker: &Path,
+    crop: &Crop<'_>,
+    dispatch: &Dispatch<'_>,
+) -> Result<Vec<u8>, Failure> {
+    let mut command = Command::new(worker);
+    command.arg("--inkroute-revcity-evidence-v1");
+    invoke(command, &crop.worker_frame(), Target::Evidence, dispatch).map_err(|_| Failure::Failed)
+}
+
+pub(super) fn interpret(
+    bytes: &[u8],
+    dispatch: &Dispatch<'_>,
+) -> Result<(String, Option<Alternatives>), Failure> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    decode(bytes, || {
+        if dispatch.revoked() {
+            return Err(Failure::Cancelled);
+        }
+        (Instant::now() < deadline)
+            .then_some(())
+            .ok_or(Failure::Timeout)
+    })
 }
