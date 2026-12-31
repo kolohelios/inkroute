@@ -408,7 +408,7 @@ fn item_card(out: &mut String, item: &Item<'_>, roles: &HashMap<u32, &str>, path
     let context = list(&value["context_ids"]);
     if !context.is_empty() {
         out.push_str(
-            "<details class=\"context\"><summary>Field context</summary><ul class=\"options\">",
+            "<details class=\"context\"><summary>Related regions</summary><ul class=\"options\">",
         );
         for id in context.iter().filter_map(number) {
             if let Some(name) = roles.get(&id) {

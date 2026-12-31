@@ -308,8 +308,15 @@ pub fn propose(report: &Report, pixels: &[u8]) -> Diagram {
         .collect();
     let rows = levels(&nodes);
     for pair in rows.windows(2) {
-        if report.truncated {
-            // An omitted node could provide a competing destination.
+        if report.truncated
+            || pair
+                .iter()
+                .flat_map(|level| level.iter())
+                .any(|node| report.regions[node.id - 1].style == "framed_interior")
+        {
+            // An omitted node could provide a competing destination. An interior
+            // crop is not a border: the ridge tracer can follow the rim itself.
+            // Retain these levels as blockers rather than linking across them.
             graph.unresolved.extend(pair[0].iter().map(|n| n.id));
         } else {
             corridor(&mut graph, pixels, &pair[0], &pair[1]);

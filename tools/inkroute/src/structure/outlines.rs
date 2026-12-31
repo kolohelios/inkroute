@@ -168,6 +168,7 @@ pub(super) fn extend(report: &mut Report, page: &Page, rgb: &[u8]) {
         return;
     }
 
+    enclosed(report, rgb);
     let mut mask = vec![0; gray.len()];
     let mut marked = 0;
     for y in FLANK..h - FLANK {
@@ -289,6 +290,107 @@ pub(super) fn extend(report: &mut Report, page: &Page, rgb: &[u8]) {
     }
 }
 
+// Thick, uneven borders can have no narrow ridges at all. Find the enclosed
+// paper instead. Keep the interior as the OCR crop, not the colored edge.
+fn enclosed(report: &mut Report, rgb: &[u8]) {
+    let (w, h) = (report.width / 4, report.height / 4);
+    let color = super::blocks::color_tiles(report.width, report.height, rgb, 32);
+    let mut boxes = Vec::new();
+    super::blocks::visit(
+        color.iter().map(|v| !v).collect(),
+        w,
+        |[x, y, a, b], area| {
+            if x < 2
+                || y < 2
+                || x + a + 2 > w
+                || y + b + 2 > h
+                || a < 10
+                || b < 6
+                || a > 6 * b
+                || b > 2 * a
+                || area * 4 < a * b * 3
+                || area * 400 < w * h
+            {
+                return;
+            }
+            // A real colored rim should continue beyond the immediate boundary.
+            // Reject small holes in lettering and cavities in a solid color field.
+            let rim = |n: usize, sample: &dyn Fn(usize, usize) -> bool| {
+                let support = (0..n)
+                    .filter(|&i| (1..=3).filter(|&j| sample(i, j)).count() >= 2)
+                    .count();
+                // A single offset can land on another frame or ornament. Look
+                // for paper beyond the rim at more than one distance.
+                let outside = (0..n)
+                    .filter(|&i| {
+                        [b / 3 + 2, b / 2 + 2, b + 2]
+                            .into_iter()
+                            .any(|j| !sample(i, j))
+                    })
+                    .count();
+                support * 3 >= n * 2 && outside * 2 >= n
+            };
+            let at = |u: usize, v: usize| u < w && v < h && color[v * w + u];
+            if rim(a, &|i, j| at(x + i, y.wrapping_sub(j)))
+                && rim(a, &|i, j| at(x + i, y + b + j - 1))
+                && rim(b, &|i, j| at(x.wrapping_sub(j), y + i))
+                && rim(b, &|i, j| at(x + a + j - 1, y + i))
+            {
+                boxes.push([x * 4, y * 4, a * 4, b * 4]);
+            }
+        },
+    );
+    // Shared colored walls are stronger evidence for cells than nodes. Check
+    // the actual intervening tiles: closely spaced frames can have a white gap.
+    let wall = |[x, y, a, b]: Box4, [u, v, c, e]: Box4| {
+        let across = |lo: usize, hi: usize, start: usize, end: usize, vertical: bool| {
+            if start >= end || end - start > 32 || hi.saturating_sub(lo) < 16 {
+                return false;
+            }
+            let solid = (lo..hi)
+                .step_by(4)
+                .filter(|&i| {
+                    (start..end).step_by(4).all(|j| {
+                        let (col, row) = if vertical { (j, i) } else { (i, j) };
+                        color[row / 4 * w + col / 4]
+                    })
+                })
+                .count();
+            solid * 8 >= hi - lo
+        };
+        across(
+            y.max(v),
+            (y + b).min(v + e),
+            (x + a).min(u + c),
+            x.max(u),
+            true,
+        ) || across(
+            x.max(u),
+            (x + a).min(u + c),
+            (y + b).min(v + e),
+            y.max(v),
+            false,
+        )
+    };
+    let separate: Vec<_> = boxes
+        .iter()
+        .copied()
+        .filter(|&a| !boxes.iter().any(|&b| wall(a, b)))
+        .collect();
+    for &bounds in &separate {
+        if separate
+            .iter()
+            .any(|&other| other != bounds && similar(bounds, other))
+            && !report
+                .regions
+                .iter()
+                .any(|r| r.kind == "shape" && intersects(r.bounds, bounds))
+        {
+            report.push_styled("shape", bounds, "framed_interior");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,6 +452,24 @@ mod tests {
                 .filter(|r| r.kind == "shape")
                 .map(|r| r.bounds)
                 .collect()
+        }
+    }
+
+    #[test]
+    fn thick_rims_retain_enclosed_paper_but_not_shared_walls() {
+        for (offset, expected) in [(60, 2), (40, 0)] {
+            let mut s = Sheet::new();
+            for y in [12, 12 + offset] {
+                for i in 0..12 {
+                    s.rect([24 + i, y + i, 120 - 2 * i, 52 - 2 * i], COLOR);
+                }
+                s.pixel(70, y + 20, INK);
+            }
+            enclosed(&mut s.report, &s.rgb);
+            assert_eq!(s.report.regions.len(), expected);
+            if expected > 0 {
+                assert_eq!(s.report.regions[0].bounds, [36, 24, 96, 28]);
+            }
         }
     }
 

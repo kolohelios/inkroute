@@ -63,6 +63,10 @@ impl Report {
     }
 
     fn push(&mut self, kind: &'static str, bounds: Box4) {
+        self.push_styled(kind, bounds, "unknown");
+    }
+
+    fn push_styled(&mut self, kind: &'static str, bounds: Box4, style: &'static str) {
         if self.regions.len() >= MAX {
             self.truncated = true;
             return;
@@ -70,7 +74,7 @@ impl Report {
         self.regions.push(Region {
             kind,
             bounds,
-            style: "unknown",
+            style,
         });
     }
 }
