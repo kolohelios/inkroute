@@ -1,12 +1,17 @@
 use super::InvalidPng;
 
-pub(super) fn grayscale(
+pub(super) fn decode(
     filtered: &mut [u8],
     width: usize,
     channels: usize,
+    mut rgb: Option<&mut Vec<u8>>,
 ) -> Result<Vec<u8>, InvalidPng> {
     let stride = width * channels + 1;
-    let mut gray = Vec::with_capacity(filtered.len() / stride * width);
+    let pixel_count = filtered.len() / stride * width;
+    let mut gray = Vec::with_capacity(pixel_count);
+    if let Some(rgb) = rgb.as_mut() {
+        rgb.reserve_exact(pixel_count * 3);
+    }
     let mut previous: &[u8] = &[];
 
     for scanline in filtered.chunks_exact_mut(stride) {
@@ -34,6 +39,16 @@ pub(super) fn grayscale(
                     _ => return Err(InvalidPng),
                 };
                 row[i] = row[i].wrapping_add(predictor);
+            }
+        }
+
+        if let Some(rgb) = rgb.as_mut() {
+            if channels == 1 {
+                for &sample in row.iter() {
+                    rgb.extend_from_slice(&[sample; 3]);
+                }
+            } else {
+                rgb.extend_from_slice(row);
             }
         }
 
@@ -74,13 +89,13 @@ fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{grayscale, paeth};
+    use super::{decode, paeth};
 
     #[test]
     fn reverses_all_filters_in_place_with_wrapping() {
         let mut filtered = [0, 250, 10, 1, 255, 2, 2, 2, 249, 3, 255, 255, 4, 2, 140];
         assert_eq!(
-            grayscale(&mut filtered, 2, 1).ok().as_deref(),
+            decode(&mut filtered, 2, 1, None).ok().as_deref(),
             Some([250, 10, 255, 1, 1, 250, 255, 251, 1, 141].as_slice())
         );
         assert_eq!(
@@ -100,7 +115,7 @@ mod tests {
     fn rgb_predicts_from_the_same_channel_and_converts_to_l() {
         let mut filtered = [4, 255, 0, 0, 1, 255, 0, 0, 1, 255];
         assert_eq!(
-            grayscale(&mut filtered, 3, 3).ok().as_deref(),
+            decode(&mut filtered, 3, 3, None).ok().as_deref(),
             Some([76, 150, 29].as_slice())
         );
         assert_eq!(filtered, [4, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
@@ -108,6 +123,6 @@ mod tests {
 
     #[test]
     fn rejects_unknown_filter() {
-        assert!(grayscale(&mut [0, 42, 5, 0], 1, 1).is_err());
+        assert!(decode(&mut [0, 42, 5, 0], 1, 1, None).is_err());
     }
 }
