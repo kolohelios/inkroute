@@ -67,6 +67,60 @@ fixed 208 threshold, including much of the paper. This motivates a separate
 background-normalization experiment; it does not prove that changing a
 threshold alone recovers the layout. Keep this baseline and all limits intact.
 
+## Dense-grid pilot (E24)
+
+Separate local experiment, **not** a new draft mode. With the same verified
+external cache as above, run from the checkout:
+
+```sh
+nix develop --offline --no-update-lock-file --command cargo build --locked \
+  --manifest-path tools/inkroute/Cargo.toml --features draft-png --example dense_grid
+nix develop --offline --no-update-lock-file .#document --command \
+  python3 -B -m evaluation.dense_grid --detector tools/inkroute/target/debug/examples/dense_grid
+```
+
+`popp-generic-train-dense-grid-v1` sends only metadata-free grayscale pixels
+as PNG to a trusted [Rust example](../tools/inkroute/examples/dense_grid.rs).
+The [runner](dense_grid.py) samples the launcher digest, checks both geometries
+and scores independently with the unchanged matcher. No reference, page key,
+expected count or text goes to detection. Only aggregate and per-page counts,
+provenance and digests leave the runner. No downloads, workers or paid calls.
+
+- In each direction sample at most 256 positions in the central 90% of the
+  span. Two of three nearby samples must be more than 14 levels darker than
+  both neighbors four pixels across the rule. No pixels are altered.
+- Sweep integer end drift through ±5% (at most 64 pixels); maximize the sum
+  of squared votes above a 10% floor. Keep peaks with 18% horizontal or 38%
+  vertical support, suppressing neighbors within five pixels. Abstain above
+  129 peaks per axis. Require at least three separators spanning half the width.
+- Try horizontal pitches 12–160 pixels from every observed peak. Greedily
+  follow the nearest next peak within one sixth of the pitch. Keep the longest
+  run with at least six rules; never synthesize a missing boundary. A gap can
+  still produce a wrong multiple of the true pitch. One grid per page at most.
+- Horizontal positions are source y at the left edge, plus `drift` across the
+  width. Vertical positions are source x at the top plus half the full-height
+  `lean` (truncated toward zero). They are estimates, not validated cell edges.
+  For successive y positions a,b with gap g, score two independent windows:
+  `rows` = [a,b); `writing` = [b−floor(3g/4),b+floor(g/2)). Extend y bounds
+  by signed drift, clip to the page and use the outer mid-height separators as
+  fixed x bounds. These overlapping envelopes are not isolated OCR crops.
+
+| Development variant | Proposed | Matched / 299 | Unmatched proposals | Order inversions / pairs |
+|---|---:|---:|---:|---:|
+| Original packaged control | 0 | 0 | 0 | not evaluable |
+| Initial inter-rule trial | 207 | 0 | 207 | not evaluable |
+| Revised inter-rule | 307 | 1 | 306 | not evaluable |
+| Revised writing-line | 307 | 299 | 8 | 0 / 4,321 |
+
+The first trial used a single contrast sample, 20% support both ways and
+consecutive gaps within 20% of the first gap (minimum 12). **Post hoc:**
+after seeing false separators and inspecting a public ALTO overlay, we changed
+voting and spacing and added the writing-line interpretation. Writing in this
+sample sits on rules, not halfway between them. Both revised variants are
+reported; no automatic selector. One unboxed slot remains. This is training
+set development, not evidence of transfer, exact crops, cells or OCR quality.
+Blank graph paper also produces a convincing grid without a single record.
+
 ## Attribution
 
 Thomas Constum, Nicolas Kempf, Thierry Paquet, Pierrick Tranouez, Clément
