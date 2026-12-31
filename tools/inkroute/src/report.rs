@@ -3,7 +3,7 @@ mod fields;
 mod lines;
 mod side;
 
-use crate::authorization::{DraftOptions, Report};
+use crate::authorization::{DraftOptions, Reading, Report};
 use crate::deskew::{source_bounds, Deskewed};
 use crate::draft::PreparedDraft;
 use crate::execution::Abort;
@@ -29,7 +29,8 @@ pub(crate) fn assemble(
     corrected: Option<&Deskewed<'_>>,
     options: &DraftOptions,
     draft: &PreparedDraft,
-    result: Option<&Report<Result<Option<String>, Failure>>>,
+    result: Option<&Report<Result<Reading, Failure>>>,
+    evidence: bool,
 ) -> Result<Vec<u8>, Abort> {
     let layout = &draft.layout;
     let hash: [u8; 32] = Sha256::digest(analysis.pixels).into();
@@ -38,7 +39,7 @@ pub(crate) fn assemble(
         (None, Some(report))
             if report.page_sha256 == hash && report.execution.plan().page == options.page =>
         {
-            lines::lines(draft, report, options)?
+            lines::lines(draft, report, options, evidence)?
         }
         _ => return Err(Abort::InvalidReport),
     };
@@ -50,6 +51,9 @@ pub(crate) fn assemble(
         "gutter": layout.gutter, "grid": layout.grid, "reason": draft.reason,
     });
     inner["lines"] = Value::Array(lines);
+    if evidence {
+        inner["revcity_evidence_version"] = json!(1);
+    }
     if options.field_pairs {
         // Never infer a form across table rows, cells or an empty grid.
         let pairs = if layout.grid.is_none() {

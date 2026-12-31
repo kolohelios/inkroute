@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use crate::authorization::{Attempt, DraftOptions, Report};
+use crate::authorization::{Attempt, DraftOptions, Reading, Report};
 use crate::draft::{Mode, PreparedDraft};
 use crate::execution::{Abort, Outcome, PADDING};
 use crate::paragraphs::DraftLine;
@@ -15,27 +15,31 @@ fn interval(rules: &[[u32; 2]], start: u32, end: u32) -> Result<u32, Abort> {
         .ok_or(Abort::InvalidPlan)
 }
 
-fn reply_status(
-    reply: &Result<Option<String>, Failure>,
-) -> Result<(&'static str, Option<&str>), Abort> {
+fn reply_status(reply: &Result<Reading, Failure>) -> Result<(&'static str, Option<&str>), Abort> {
     Ok(match reply {
-        Ok(Some(text)) if !text.is_empty() => ("text", Some(text)),
-        Ok(None) => ("no_text", None),
+        Ok(Reading {
+            text: Some(text), ..
+        }) if !text.is_empty() => ("text", Some(text)),
+        Ok(Reading {
+            text: None,
+            alternatives: None,
+        }) => ("no_text", None),
         Err(Failure::Unavailable) => ("unavailable", None),
         Err(Failure::Cancelled) => ("cancelled", None),
         Err(Failure::Timeout) => ("timeout", None),
         Err(Failure::Truncated) => ("truncated", None),
         Err(Failure::Malformed) => ("malformed", None),
         Err(Failure::Failed) => ("failed", None),
-        Ok(Some(_)) | Err(Failure::InvalidCrop) => return Err(Abort::InvalidPlan),
+        Ok(_) | Err(Failure::InvalidCrop) => return Err(Abort::InvalidPlan),
     })
 }
 
 // The caller has already bound this execution to the draft's proposals and page.
 pub(super) fn lines(
     draft: &PreparedDraft,
-    report: &Report<Result<Option<String>, Failure>>,
+    report: &Report<Result<Reading, Failure>>,
     options: &DraftOptions,
+    evidence: bool,
 ) -> Result<(Vec<Value>, Vec<DraftLine>), Abort> {
     let layout = &draft.layout;
     let execution = &report.execution;
@@ -112,6 +116,7 @@ pub(super) fn lines(
         for (&engine, outcome) in engines.iter().zip(rows) {
             let worker = report.launchers.get(&engine).ok_or(Abort::InvalidPlan)?;
             let revcity = engine == Engine::Revcity;
+            let mut alternatives = None;
             let (attempt_status, attempt_text, runtime) = match (outcome, revcity, worker) {
                 (
                     Outcome::AspectLimit | Outcome::Attempted(Attempt::Unavailable),
@@ -134,6 +139,7 @@ pub(super) fn lines(
                         return Err(Abort::InvalidPlan);
                     }
                     let (status, text) = reply_status(reply)?;
+                    alternatives = reply.as_ref().ok().and_then(|r| r.alternatives.as_ref());
                     (status, text, runtime)
                 }
                 _ => return Err(Abort::InvalidPlan),
@@ -142,13 +148,24 @@ pub(super) fn lines(
                 status = attempt_status;
                 text = attempt_text;
             }
-            attempts.push(json!({
+            let mut attempt = json!({
                 "engine": engine,
                 "status": attempt_status,
                 "text": attempt_text,
                 "worker_sha256": worker.as_ref().map(super::hex),
                 "runtime_sha256": runtime,
-            }));
+            });
+            if evidence && revcity {
+                let mut summary =
+                    serde_json::to_value(alternatives).map_err(|_| Abort::InvalidReport)?;
+                if summary.is_object() {
+                    summary["calibrated"] = json!(false);
+                }
+                attempt["alternatives"] = summary;
+            } else if alternatives.is_some() {
+                return Err(Abort::InvalidReport);
+            }
+            attempts.push(attempt);
         }
 
         let mut line = serde_json::to_value(step).map_err(|_| Abort::InvalidPlan)?;

@@ -268,6 +268,30 @@ geometry and no OCR, not a partial comparison. This is a diagnostic mode:
 took much longer without adding exact readings. Vision remains the default
 route when configured.
 
+## RevCity alternatives on detected lines
+
+Add `--revcity-evidence` to either synthetic command above with a configured
+RevCity worker and independently verified pin. The runtime must include the
+[evidence protocol](../tools/inkroute/RECOGNITION.md#single-line-revcity-evidence-local-recognition).
+Do not repin an existing installation merely to clear a mismatch. The flag is
+invalid for print-only, deskew and public layout. It never changes routing.
+
+The v1 report adds `revcity_evidence_version: 1` even on blocked pages. Only
+RevCity attempts gain `alternatives`: either null or a [bounded CTC summary](../evaluation/ALTERNATIVES.md#how-to-read-the-report)
+with `calibrated: false`. Use the enclosing line's ID, pixel bounds, padding and
+crop digest, and the attempt's worker and runtime digests. Character intervals
+are **model steps**, not page coordinates. Word offsets are half-open UTF-8
+byte ranges in that attempt's verbatim `text`. Do not replace it with a higher
+ranked reading or join word candidates into a new line. Comparison still has
+no winner. Without the flag neither new key appears.
+
+One supervised evidence call replaces the scheduled RevCity call on the same
+padded pixels. No fallback, retries or extra crops. Null can mean greedy-only
+output (including unsupported codecs or too many steps), no text, refusal or
+failure; check `status`. Invalid binary replies do not provide usable text.
+The same page deadline and report cap apply; integrity failure, revocation or
+an oversized report withholds the page, not just the alternatives.
+
 ## Input and output
 
 - Supply `--allow-synthetic-draft` each time and a decimal `--page` from 1 to

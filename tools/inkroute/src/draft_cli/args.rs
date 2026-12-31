@@ -6,20 +6,25 @@ use std::path::{Path, PathBuf};
 
 pub(super) const USAGE: &str = "usage: inkroute draft --allow-synthetic-draft --page N [--paragraphs] [--field-pairs] [--side-fields [--allow-missing-value]] \
 [--vision-worker /absolute/operator/trusted/executable] \
-[--classify-script [--revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex]]\n       \
+[--classify-script [--revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex [--revcity-evidence]]]\n       \
 inkroute draft --allow-synthetic-draft --page N --compare-lines [--paragraphs] [--field-pairs] [--side-fields [--allow-missing-value]] \
 --vision-worker /absolute/operator/trusted/executable \
---revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex\n       \
+--revcity-worker /canonical/runtime/inkroute-revcity --revcity-pin 64-hex [--revcity-evidence]\n       \
 inkroute draft --allow-synthetic-draft --page N --deskew [--paragraphs] [--field-pairs] [--side-fields [--allow-missing-value]] \
 [--vision-worker /absolute/operator/trusted/executable]\n       \
 inkroute draft --allow-public-layout --page N (experimental)";
+
+pub(super) struct Parsed {
+    pub(super) options: DraftOptions,
+    pub(super) revcity_evidence: bool,
+}
 
 pub(super) fn parse(
     args: &[OsString],
     recognizer: &Path,
     python: &Path,
     verifier: &Path,
-) -> Option<DraftOptions> {
+) -> Option<Parsed> {
     let mut args = args.iter();
     let mut seen = HashSet::new();
     let (mut page, mut vision, mut worker, mut pin) = (None, None, None, None);
@@ -34,6 +39,7 @@ pub(super) fn parse(
             | "--classify-script"
             | "--compare-lines"
             | "--deskew"
+            | "--revcity-evidence"
             | "--paragraphs"
             | "--field-pairs"
             | "--side-fields"
@@ -79,6 +85,10 @@ pub(super) fn parse(
         }),
         _ => return None,
     };
+    let revcity_evidence = seen.contains("--revcity-evidence");
+    if revcity_evidence && (revcity.is_none() || !matches!(mode, Mode::Compare | Mode::Script)) {
+        return None;
+    }
     let options = DraftOptions {
         page: page?,
         mode,
@@ -91,7 +101,10 @@ pub(super) fn parse(
         vision,
         revcity,
     };
-    options.valid().then_some(options)
+    options.valid().then_some(Parsed {
+        options,
+        revcity_evidence,
+    })
 }
 
 #[cfg(test)]
@@ -100,7 +113,7 @@ mod tests {
 
     const PIN: &str = "0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789ABCDEF";
 
-    fn parse_text(args: &str) -> Option<DraftOptions> {
+    fn parse_text(args: &str) -> Option<Parsed> {
         let args: Vec<_> = args.split_whitespace().map(OsString::from).collect();
         parse(
             &args,
@@ -115,10 +128,13 @@ mod tests {
         let print = parse_text(
             "--page 000000000004294967295 --deskew --paragraphs --allow-synthetic-draft",
         )
-        .unwrap();
+        .unwrap()
+        .options;
         assert_eq!((print.page, print.mode), (u32::MAX, Mode::Print));
         assert!(print.deskew && print.paragraphs && !print.field_pairs && !print.side_fields);
-        let script = parse_text("--allow-synthetic-draft --page 1 --classify-script").unwrap();
+        let script = parse_text("--allow-synthetic-draft --page 1 --classify-script")
+            .unwrap()
+            .options;
         assert_eq!(script.mode, Mode::Script);
         assert!(script.revcity.is_none());
         let compare = parse_text(&format!(
@@ -126,7 +142,8 @@ mod tests {
              --vision-worker /synthetic/vision \
              --revcity-worker /synthetic/inkroute-revcity --revcity-pin {PIN}"
         ))
-        .unwrap();
+        .unwrap()
+        .options;
         assert_eq!(compare.mode, Mode::Compare);
         assert!(
             compare.field_pairs
@@ -146,7 +163,9 @@ mod tests {
                 u32::MAX,
             ),
         ] {
-            let options = parse_text(args).unwrap();
+            let parsed = parse_text(args).unwrap();
+            assert!(!parsed.revcity_evidence);
+            let options = parsed.options;
             assert_eq!((options.page, options.mode), (page, Mode::Print));
             assert!(options.vision.is_none() && options.revcity.is_none());
             assert!(
@@ -176,6 +195,7 @@ mod tests {
             "--vision-worker /synthetic/vision",
             "--revcity-worker /synthetic/inkroute-revcity",
             "--revcity-pin 00",
+            "--revcity-evidence",
             "--unknown",
         ] {
             for args in [
@@ -185,6 +205,47 @@ mod tests {
             ] {
                 assert!(parse_text(&args).is_none(), "{args}");
             }
+        }
+    }
+
+    #[test]
+    fn revcity_evidence_is_opt_in_with_configured_workers() {
+        for mode in [
+            "--classify-script",
+            "--compare-lines --paragraphs --field-pairs --side-fields --allow-missing-value \
+             --vision-worker /synthetic/vision",
+        ] {
+            let args = format!(
+                "--allow-synthetic-draft --page 1 {mode} \
+                 --revcity-worker /synthetic/inkroute-revcity --revcity-pin {PIN}"
+            );
+            assert!(!parse_text(&args).unwrap().revcity_evidence);
+            let opted_in = parse_text(&format!("{args} --revcity-evidence")).unwrap();
+            assert!(opted_in.revcity_evidence);
+            assert!(parse_text(&format!("{args} --revcity-evidence --revcity-evidence")).is_none());
+        }
+    }
+
+    #[test]
+    fn rejects_revcity_evidence_outside_configured_synthetic_modes() {
+        for args in [
+            "".to_owned(),
+            "--deskew".to_owned(),
+            "--classify-script".to_owned(),
+            "--compare-lines --vision-worker /synthetic/vision".to_owned(),
+            "--classify-script --revcity-worker /synthetic/inkroute-revcity".to_owned(),
+            "--classify-script --revcity-worker /synthetic/inkroute-revcity --revcity-pin 00"
+                .to_owned(),
+            format!("--classify-script --revcity-pin {PIN}"),
+            format!("--revcity-worker /synthetic/inkroute-revcity --revcity-pin {PIN}"),
+        ] {
+            assert!(
+                parse_text(&format!(
+                    "--allow-synthetic-draft --page 1 --revcity-evidence {args}"
+                ))
+                .is_none(),
+                "{args}"
+            );
         }
     }
 

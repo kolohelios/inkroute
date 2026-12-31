@@ -192,8 +192,15 @@ can yield no alternatives. The raw worker limit is not a JSON report size.
 `evidence::Evidence` records the runtime pin, raw pixel SHA-256, dimensions,
 original text and optional bounded [review evidence](../../evaluation/ALTERNATIVES.md).
 The line itself has no page coordinate system; callers must bind its source
-region and transform. No automatic winner selection, identity inference or
-changes to the packaged page report or stable planner.
+region and transform. No automatic winner selection or identity inference.
+
+For [synthetic page evidence](../../consumer/DRAFT.md#revcity-alternatives-on-detected-lines),
+call `DraftGrant::with_revcity_evidence()` before execution. This requires
+script or comparison mode and a configured RevCity runtime. The page grant
+retains its slot and verification checks; it does not nest an `EvidenceGrant`.
+Transport failure becomes a failed attempt, invalid evidence a malformed
+attempt and decode timeout a timeout. Integrity or cleanup uncertainty and
+revocation still withhold the page. Ordinary drafts and the planner are unchanged.
 
 ### Automatic source-to-report grant (`local-recognition`)
 

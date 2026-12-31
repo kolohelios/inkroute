@@ -8,6 +8,7 @@ mod supervision;
 
 pub use draft::{DraftGrant, DraftOptions, RevCity};
 pub use supervision::EvidenceGrant;
+pub(crate) use supervision::Reading;
 
 use crate::execution::{Abort, Execution, Frame, PreparedPage};
 use crate::plan::Engine;
