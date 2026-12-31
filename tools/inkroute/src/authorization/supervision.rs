@@ -106,7 +106,7 @@ fn verify(worker: &Path, pin: &str, python: &Path, script: &Path, dispatch: &Dis
     invoke(command, b"", Target::Verifier, dispatch).is_ok()
 }
 
-fn recognize(
+pub(super) fn recognize(
     recognizer: &Path,
     worker: &Path,
     frame: &Frame,

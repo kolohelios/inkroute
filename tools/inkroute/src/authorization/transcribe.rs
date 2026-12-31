@@ -1,6 +1,8 @@
 //! One local page grant for independent transcription and structured evidence.
 //! The host authorizes the entire page, including sensitive material, before use.
+mod recovery;
 mod regions;
+mod visual;
 use super::{Attempt, PageGrant, Reading, RevCity, Revocation, Revoker};
 use crate::draft::planner_bounds;
 use crate::execution::{
@@ -38,6 +40,8 @@ struct Item {
     compare: bool,
     route: &'static str,
     attempts: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<recovery::Evidence>,
     sensitivity: Vec<&'static str>,
 }
 
@@ -119,12 +123,13 @@ impl<'a> LocalGrant<'a> {
     /// Consume the grant once. An ordinary failed attempt leaves a review gap;
     /// revocation or changed installations discard the entire result.
     pub fn execute(self) -> Result<(String, Value), Abort> {
+        let started = std::time::Instant::now();
         let check = || (!self.state.revoked()).then_some(()).ok_or(Abort::Stale);
         check()?;
         let (mut page, rgb) = decode_color_png(self.png).map_err(|_| Abort::InvalidCrop)?;
         let (mut items, mut report) = regions::analyze(&mut page, &rgb)?;
         check()?;
-        let mut workers = BTreeMap::from([(Engine::AppleVision, self.vision)]);
+        let mut workers = BTreeMap::from([(Engine::AppleVision, self.vision.clone())]);
         if let Some(r) = &self.revcity {
             workers.insert(Engine::Revcity, r.worker.clone());
         }
@@ -167,6 +172,10 @@ impl<'a> LocalGrant<'a> {
             }
         }
         regions::annotate(&mut items);
+        let spare = (TRANSCRIPTION_BATCHES - batches.len()) * ATTEMPT_LIMIT + ATTEMPT_LIMIT
+            - batches.last().ok_or(Abort::InvalidPlan)?.attempts;
+        report["recovery"] = self.recover(&page, &mut items, &result.launchers, spare, started)?;
+        check()?;
         let mut text = String::new();
         for item in items.iter().filter(|r| r.role == "band") {
             if item.status == "candidate" {
@@ -216,7 +225,7 @@ fn schedule(page: &Page, items: &mut [Item], compare: bool) -> Result<Vec<Batch>
     let mut batches = vec![Batch::default()];
     let mut comparisons = 0;
     // Independent bands always go first. Eligible comparisons consume two slots;
-    // no worker outcome can schedule another job or change the route.
+    // recovery never displaces any job in this primary plan.
     for (i, item) in items.iter_mut().enumerate() {
         if item.route == "skip" {
             continue;

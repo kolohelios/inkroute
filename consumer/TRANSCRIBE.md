@@ -18,7 +18,7 @@ This invocation explicitly authorizes **one whole-page local run** using
 those installations and writing a new adjacent `document.inkroute/` directory.
 Only invoke it on material you may process and store this way. Use a private,
 trusted, non-synced parent directory outside the checkout. No automatic network
-route, paid model, engine fallback, retry, corrections or approval. This is
+route, paid model, failed-worker retry, corrections or approval. This is
 not [supported private deployment qualification](PRIVATE-OCR-READINESS.md).
 It does not expand the existing synthetic or public-layout grants.
 
@@ -51,7 +51,7 @@ rasterizer before this command; coordinates refer to the supplied PNG.
   visible path hypotheses, never relationships. Label-only does not mean blank;
   no detected mark, unread, withheld, failed and unexamined are different.
 
-The `local-page-v3` router tests dense ruling before generic forms. Ten or more candidate
+The `local-page-v4` router tests dense ruling before generic forms. Ten or more candidate
 rows use up to 24 full-width bands: up to three header slices, up to 20
 row groups split at mid-width rule positions, and a footer. This leaves at
 least eight slots in the first batch for separate writing windows. Later
@@ -89,6 +89,38 @@ runtime verification withhold the bundle. Files are staged privately and
 published together without replacing a previous destination. This is not
 crash recovery or a guarantee against hostile local processes.
 
+## When recognition returns no text
+
+Open **Automatic recovery triage** in `review.html` to jump to new candidates,
+still-empty crops, failures and skips. Compare each proposal with the original
+pixels shown above it and the surrounding page. A cropped stroke, page rule or
+neighboring word can look like part of an answer. The proposal is never inserted
+into `transcription.txt`, even when the original band has an omission marker.
+
+`unread-visual-v1` runs automatically after the primary plan. Only items with
+at least one attempt and **all** attempts `unread` qualify. Failed, truncated,
+unexamined and partially successful comparisons do not. Items overlapping a
+detected mask or carrying a sensitivity hint are skipped. Localized items go
+before broad bands. Each can use one Vision slot, up to 24 across the page,
+from the unused tail of the same 96 slots. Unused gaps between batches are not
+reclaimed. No new preparation starts after 110 seconds of grant execution.
+The original deadline, revocation and launcher checks still apply.
+
+`ink-contrast-2x-v1` estimates paper brightness (locally for grid windows),
+suppresses thin ruling on a copy, finds an ink envelope inside the original
+box, adjusts contrast and doubles the crop with interpolation before adding
+the usual white padding. It may erase genuine strokes or amplify noise. Too
+little ink or an oversized frame means no dispatch, not a finding of blankness.
+The source, primary attempts, item status and independent text are unchanged.
+
+Top-level `recovery` counts additional attempts separately from the primary
+`budget.batch_attempts`. Each qualifying item's `recovery` records its status,
+skip reason, context item IDs and attempts, including source bounds, preparation,
+padded dimensions and grayscale frame digest. `also_seen_in` links the entire
+proposal to overlapping contextual readings when wording matches literally
+apart from whitespace, with at least four alphanumeric characters. It is not
+independent corroboration or an assignment to a particular row or field.
+
 ## Development checks
 
 Use the README setup, then in the repository root:
@@ -115,6 +147,61 @@ separate comparisons copy `cursive_letter.png` and `workshop_mixed.png` to a
 fresh directory before enabling RevCity. See [E30](../docs/research/experiment-log.md#e30--local-page-bundles) for the
 initial policy and [E31](../docs/research/experiment-log.md#e31--dense-transcription-bands-and-broad-colored-frames)
 for the band and frame changes.
+
+### Visual recovery controls
+
+For [E33](../docs/research/experiment-log.md#e33--visual-recovery-after-empty-readings),
+use the same setup with Vision only and a fresh output directory. These are
+small development controls, not independent writers. Generate pixels before
+recognition; use the expected strings only for comparison afterward.
+
+```sh
+mkdir "$WORK/recovery"
+nix develop --no-update-lock-file .#document --command python3 -B - <<'PY'
+from PIL import Image, ImageDraw, ImageFont
+from pathlib import Path
+import os
+out = Path(os.environ['WORK']) / 'recovery'
+for size in (9, 11, 14, 17):
+    for tone in (80, 219, 236, 246):
+        page = Image.new('L', (480, 150), 255)
+        ImageDraw.Draw(page).text((28, 70), 'River Road 1846', fill=tone,
+                                  font=ImageFont.load_default(size=size))
+        page.save(out / f'line-{size}-{tone}.png')
+for name in ('white', 'rules', 'emptybox', 'speckles'):
+    page = Image.new('L', (480, 150), 255)
+    draw = ImageDraw.Draw(page)
+    if name == 'rules':
+        for y in range(15, 150, 20):
+            draw.line((0, y, 479, y), fill=120)
+    if name == 'emptybox':
+        draw.rectangle((70, 50, 190, 98), outline=170)
+    if name == 'speckles':
+        for x in range(45, 430, 23):
+            draw.point((x, 45 + x % 5), fill=55)
+    page.save(out / f'{name}.png')
+words = 'Rose Lake Elm - Hill Oak West - Ash Park East - Pine Vale South -'.split()
+for size in (9, 12, 16):
+    page = Image.new('L', (1600, 680), 255)
+    draw = ImageDraw.Draw(page)
+    for y in range(60, 621, 35):
+        draw.line((12, y, 1585, y), fill=90)
+    for x in (12, 160, 690, 1330, 1585):
+        draw.line((x, 60, x, 620), fill=90)
+    for i, word in enumerate(words):
+        if word != '-':
+            draw.text((190, 90 + 35*i - size), f'{word} Road {1840+i}', fill=85,
+                      font=ImageFont.load_default(size=size))
+    page.save(out / f'grid-{size}.png')
+PY
+for page in "$WORK/recovery"/*.png; do inkroute transcribe "$page"; done
+```
+
+Compare `band` items on single lines and controls, and `row` items in source
+order on grids. Count missing or extra windows separately. Check literal
+`attempts[0].text` and `recovery.attempts[0].text` separately against the
+rendered string, with no punctuation or whitespace normalization. Report all
+nonempty mismatches, no-text responses and any text on negative controls.
 
 For future authorized regressions, freeze references outside recognition,
 score plain text edits, missing bands, localized lines/cells, exact labels and

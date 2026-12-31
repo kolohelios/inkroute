@@ -56,9 +56,16 @@ nav, .status-list { display: flex; flex-wrap: wrap; gap: .45rem 1.1rem; margin-t
 .marker:is(:target, :hover, :focus) .pin { fill: #102c3d; stroke: #ffe995; stroke-width: 3; }
 .route:target { stroke: #16135d; stroke-width: 5; stroke-dasharray: none; }
 .cards { display: grid; gap: .75rem; margin: .7rem 0 0; }
-.item:target, .panel:target { outline: .18rem solid var(--focus); outline-offset: .12rem; }
+.item:target, .panel:target, .recovery:target { outline: .18rem solid var(--focus); outline-offset: .12rem; }
 .item-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem .8rem; }
 .item p + p, .panel h2 + p, .context { margin-top: .35rem; }
+.recovery { margin-block: .85rem; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: .45rem; background: #f7f9fb; }
+.recovery-groups { display: grid; gap: .3rem; list-style: none; padding: 0; margin: .5rem 0 0; font-size: .91rem; }
+.recovery-groups > li, .recovery-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: .18rem .6rem; }
+.recovery-links a { min-width: 1.5rem; }
+.recovery figure { margin: .75rem 0; overflow: auto; }
+.crop { display: block; width: 100%; height: auto; max-height: 18rem; overflow: hidden; }
+.recovery .notice { margin-block: .5rem; font-size: .91rem; }
 .readings { list-style: none; margin: .65rem 0 0; padding: 0; }
 .readings > li { border-top: 1px solid var(--line); padding-top: .55rem; margin-top: .55rem; }
 .excerpt { margin: .32rem 0; padding: .55rem .7rem; background: #f2f6f8; border-inline-start: .2rem solid #8da7b5; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }

@@ -20,6 +20,22 @@ const STATUSES: &[(&str, &str)] = &[
     ("no_mark", "No mark detected"),
 ];
 
+const RECOVERY_STATUSES: &[(&str, &str)] = &[
+    ("disagreement", "Disagreement"),
+    ("candidate", "Candidate readings"),
+    ("failed", "Failed"),
+    ("unread", "Still unread"),
+    ("skipped", "Skipped"),
+    ("", "Unknown status"),
+];
+
+fn recovery_index(value: &Value) -> usize {
+    RECOVERY_STATUSES
+        .iter()
+        .position(|&(key, _)| key == plain(&value["status"]))
+        .unwrap_or(RECOVERY_STATUSES.len() - 1)
+}
+
 fn status_index(key: &str) -> usize {
     STATUSES.iter().position(|&(k, _)| k == key).unwrap_or(6)
 }
@@ -164,7 +180,7 @@ fn source(
                   <div class=\"image-scroll\" role=\"region\" aria-label=\"Scrollable marked source\" tabindex=\"0\">");
     let _ = write!(out, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" \
         viewBox=\"0 0 {width} {height}\" aria-label=\"Source image with numbered review regions\">\
-        <image aria-hidden=\"true\" width=\"{width}\" height=\"{height}\" href=\"data:image/png;base64,");
+        <image id=\"source-pixels\" aria-hidden=\"true\" width=\"{width}\" height=\"{height}\" href=\"data:image/png;base64,");
     base64(out, png);
     out.push_str("\"/>");
     for item in items {
@@ -372,7 +388,166 @@ fn role(value: &Value) -> &str {
     }
 }
 
-fn item_card(out: &mut String, item: &Item<'_>, roles: &HashMap<u32, &str>, paths: &[usize]) {
+fn recovery_summary(out: &mut String, items: &[Item<'_>]) {
+    let mut groups = [const { Vec::new() }; RECOVERY_STATUSES.len()];
+    for item in items {
+        let recovery = &item.value["recovery"];
+        if recovery.is_object() {
+            groups[recovery_index(recovery)].push(item.id);
+        }
+    }
+    if groups.iter().all(Vec::is_empty) {
+        return;
+    }
+    out.push_str("<section class=\"recovery\" id=\"recovery-index\" tabindex=\"-1\">\
+                  <h3>Automatic recovery triage</h3><p class=\"muted\">\
+                  Jump to recovery results by item number. These do not change the original review status.\
+                  </p><ul class=\"recovery-groups\" role=\"list\">");
+    for ((_, label), ids) in RECOVERY_STATUSES.iter().zip(groups) {
+        if ids.is_empty() {
+            continue;
+        }
+        let _ = write!(
+            out,
+            "<li><strong>{label} ({})</strong> <span class=\"recovery-links\">",
+            ids.len()
+        );
+        for id in ids {
+            let _ = write!(
+                out,
+                "<a href=\"#recovery-{id}\" aria-label=\"{label}: item {id}\">{id}</a>"
+            );
+        }
+        out.push_str("</span></li>");
+    }
+    out.push_str("</ul></section>");
+}
+
+fn recovery_card(
+    out: &mut String,
+    item: &Item<'_>,
+    roles: &HashMap<u32, &str>,
+    width: u32,
+    height: u32,
+) {
+    let recovery = &item.value["recovery"];
+    if !recovery.is_object() {
+        return;
+    }
+    let id = item.id;
+    let (_, label) = RECOVERY_STATUSES[recovery_index(recovery)];
+    let _ = write!(out, "<section class=\"recovery\" id=\"recovery-{id}\" tabindex=\"-1\">\
+        <h4>Automatic recovery · Item {id}</h4><p><strong>{label}</strong> · Original status unchanged.\
+        <br><a href=\"#recovery-index\">Back to recovery triage</a></p>");
+    let attempts = list(&recovery["attempts"]);
+    if let Some([x, y, w, h]) = attempts
+        .first()
+        .and_then(|a| bounds(&a["bounds"], width, height))
+    {
+        let _=write!(out,"<figure><svg class=\"crop\" viewBox=\"{x} {y} {w} {h}\" role=\"img\" aria-label=\"Original pixels for item {id}\"><use href=\"#source-pixels\"/></svg><figcaption>Original crop before enhancement</figcaption></figure>");
+    }
+    out.push_str("<p class=\"notice\">Broader context may refer to different words. ");
+    out.push_str("No reading is selected or approved.</p>");
+    if !plain(&recovery["reason"]).is_empty() {
+        out.push_str("<p>Reason: ");
+        match plain(&recovery["reason"]) {
+            "insufficient_ink_or_crop_limit" => {
+                out.push_str("No suitable ink crop within the pixel limit.")
+            }
+            "protected_context" => {
+                out.push_str("A mask or sensitivity hint prevented further processing.")
+            }
+            "attempt_budget" => out.push_str("No recovery slots remained."),
+            "time_budget" => out.push_str("Too little time remained for another reading."),
+            _ => token(out, &recovery["reason"]),
+        }
+        out.push_str("</p>");
+    }
+    let mut seen = HashSet::new();
+    let mut nearby = list(&recovery["context_ids"])
+        .iter()
+        .filter_map(number)
+        .filter(|&other| other > 0 && other != id && seen.insert(other))
+        .peekable();
+    if nearby.peek().is_some() {
+        out.push_str("<p class=\"recovery-links\">Nearby regions:");
+        for other in nearby {
+            if let Some(name) = roles.get(&other) {
+                let _ = write!(out, " <a href=\"#item-{other}\">{other} · {name}</a>");
+            } else {
+                let _ = write!(
+                    out,
+                    " <span class=\"muted\">Item {other} not in this report</span>"
+                );
+            }
+        }
+        out.push_str("</p>");
+    }
+    if attempts.is_empty() {
+        out.push_str("<p class=\"muted\">No recovery attempts recorded.</p>");
+    } else {
+        out.push_str("<ul class=\"readings\" role=\"list\">");
+        for attempt in attempts {
+            let engine = match plain(&attempt["engine"]) {
+                "apple_vision" => "Apple Vision",
+                _ => "Unknown engine",
+            };
+            let outcome = match plain(&attempt["status"]) {
+                "candidate" => "Candidate only",
+                "unread" => "Unread",
+                "failed" => "Failed",
+                _ => "Unknown status",
+            };
+            let _ = write!(
+                out,
+                "<li><p><strong>{engine}</strong> · {outcome}</p><p class=\"muted\">Preparation: "
+            );
+            token(out, &attempt["preparation"]);
+            out.push_str("<br>Source crop (x, y, width, height in pixels): ");
+            if let Some([x, y, w, h]) = bounds(&attempt["bounds"], width, height) {
+                let _ = write!(out, "[{x}, {y}, {w}, {h}]");
+            } else {
+                out.push_str("unavailable or invalid");
+            }
+            out.push_str(" · Scale: ");
+            if let Some(scale) = number(&attempt["scale"]).filter(|&n| n > 0) {
+                let _ = write!(out, "{scale}×");
+            } else {
+                out.push_str("unavailable or invalid");
+            }
+            out.push_str("</p>");
+            if !plain(&attempt["failure"]).is_empty() {
+                out.push_str("<p>Failure: ");
+                token(out, &attempt["failure"]);
+                out.push_str("</p>");
+            }
+            if let Some(reading) = attempt["text"].as_str().filter(|s| !s.is_empty()) {
+                excerpt(out, reading);
+                for other in list(&attempt["also_seen_in"])
+                    .iter()
+                    .filter_map(number)
+                    .filter(|n| roles.contains_key(n))
+                {
+                    let _=write!(out,"<p>Same wording in <a href=\"#item-{other}\">item {other}</a> · not independent verification.</p>");
+                }
+            } else {
+                out.push_str("<p class=\"muted\">No reading reported.</p>");
+            }
+            out.push_str("</li>");
+        }
+        out.push_str("</ul>");
+    }
+    out.push_str("</section>");
+}
+
+fn item_card(
+    out: &mut String,
+    item: &Item<'_>,
+    roles: &HashMap<u32, &str>,
+    paths: &[usize],
+    width: u32,
+    height: u32,
+) {
     let id = item.id;
     let value = item.value;
     let name = role(value);
@@ -431,6 +606,7 @@ fn item_card(out: &mut String, item: &Item<'_>, roles: &HashMap<u32, &str>, path
         }
         out.push_str("</p>");
     }
+    recovery_card(out, item, roles, width, height);
     let attempts = list(&value["attempts"]);
     if attempts.is_empty() {
         out.push_str("<p class=\"muted\">No OCR attempts recorded.</p>");
@@ -552,6 +728,7 @@ pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
         }
         out.push_str("</ul>");
     }
+    recovery_summary(&mut out, &items);
     out.push_str("</section><div class=\"columns\">");
     source(&mut out, png, width, height, &items, &paths);
     out.push_str("<section id=\"items\"><h2>Review items</h2>");
@@ -562,7 +739,7 @@ pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
                       <ul class=\"cards\" role=\"list\">");
         for item in groups.into_iter().flatten() {
             let refs = path_refs.get(&item.id).map_or(&[][..], Vec::as_slice);
-            item_card(&mut out, item, &roles, refs);
+            item_card(&mut out, item, &roles, refs, width, height);
         }
         out.push_str("</ul>");
     }
@@ -664,6 +841,75 @@ mod tests {
         assert!(html.contains("Word alternatives (1)"));
         assert!(html.contains("Character alternatives (1)"));
         assert!(html.find("id=\"item-2\"").unwrap() < html.find("id=\"item-1\"").unwrap());
+    }
+
+    #[test]
+    fn recovery_triage_links_to_unverified_readings_without_changing_primary_status() {
+        let hostile = "<script>\"&\u{202e}";
+        let report = json!({"width": 20, "height": 20, "items": [
+            {"id": 1, "status": "unread", "bounds": [2, 3, 4, 5],
+             "attempts": [{"engine": "Primary OCR", "status": "unread", "text": null}],
+             "recovery": {"status": "disagreement", "reason": hostile,
+                "context_ids": [2, 2, 1, 99, hostile], "attempts": [
+                    {"engine": "apple_vision", "status": "candidate", "text": "first proposal",
+                     "preparation": "padded", "bounds": [0, 1, 20, 19], "scale": 2},
+                    {"engine": hostile, "status": "candidate", "text": hostile,
+                     "preparation": hostile, "bounds": [1, 2, 4, 5], "scale": 1},
+                    {"engine": "apple_vision", "status": "failed", "text": null, "failure": hostile,
+                     "preparation": "tight", "bounds": [4294967295_u32, 0, 1, 1], "scale": -1}
+                ]}},
+            {"id": 2, "role": "label", "status": "unread", "recovery": {"status": "candidate"}},
+            {"id": 3, "status": "unread", "recovery": {"status": "candidate"}},
+            {"id": 4, "status": "unread", "recovery": {"status": "skipped"}},
+            {"id": 5, "status": "unread", "recovery": {"status": "failed"}},
+            {"id": 6, "status": "unread", "recovery": {"status": "unread"}}
+        ]});
+        let html = render(&[], &report, "");
+        assert!(html.contains("id=\"box-1\" href=\"#item-1\" aria-label=\"Item 1: Unread\""));
+        assert!(html.contains("<span class=\"status unread\">Unread</span> 6</a>"));
+        assert!(html.contains("<summary>OCR attempt (1)</summary>"));
+        assert!(html.contains("<h4><bdi class=\"token\">Primary OCR</bdi></h4>"));
+        assert!(html.contains("Candidate readings (2)"));
+        for id in 1..=6 {
+            assert!(html.contains(&format!("href=\"#recovery-{id}\"")));
+            assert!(html.contains(&format!("id=\"recovery-{id}\"")));
+        }
+        assert!(html.contains("Broader context may refer to different words"));
+        assert!(html.contains("No reading is selected or approved"));
+        assert!(html.contains("Apple Vision</strong> · Candidate only"));
+        assert!(html.contains("Unknown engine</strong> · Candidate only"));
+        assert!(html.contains("Apple Vision</strong> · Failed"));
+        assert!(html.contains("first proposal"));
+        assert!(html.contains("[0, 1, 20, 19] · Scale: 2×"));
+        assert!(html.contains("unavailable or invalid · Scale: unavailable or invalid"));
+        assert!(!html.contains("4294967295"));
+        assert_eq!(html.matches("href=\"#item-2\">2 · Label").count(), 1);
+        assert!(!html.contains("href=\"#item-99\""));
+        assert!(html.contains("Item 99 not in this report"));
+        assert_eq!(html.matches("&lt;script&gt;&quot;&amp;⟦U+202E⟧").count(), 4);
+        assert!(!html.contains("<script"));
+        assert!(!html.contains('\u{202e}'));
+    }
+
+    #[test]
+    fn empty_recovery_data_has_no_dead_links() {
+        let report = json!({"items": [
+            {"id": 1, "status": "unread"},
+            {"id": 2, "status": "unread", "recovery": null},
+            {"id": 3, "status": "unread", "recovery": []}
+        ]});
+        let html = render(&[], &report, "");
+        assert!(!html.contains("id=\"recovery-"));
+        assert!(!html.contains("href=\"#recovery-"));
+
+        let report = json!({"items": [{"id": 1, "status": "unread", "recovery": {
+            "status": "skipped", "reason": null, "attempts": [], "context_ids": []
+        }}]});
+        let html = render(&[], &report, "");
+        assert!(html.contains("<strong>Skipped</strong> · Original status unchanged."));
+        assert!(html.contains("No recovery attempts recorded."));
+        assert!(!html.contains("Nearby regions:"));
+        assert!(!html.contains("<p>Reason:"));
     }
 
     #[test]
