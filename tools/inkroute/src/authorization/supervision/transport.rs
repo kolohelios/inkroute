@@ -14,6 +14,7 @@ const DISCONNECT_GRACE: Duration = Duration::from_secs(2);
 pub(super) enum Target {
     Recognizer,
     Verifier,
+    Evidence,
 }
 
 pub(super) fn invoke(
@@ -27,6 +28,7 @@ pub(super) fn invoke(
     let (seconds, limit) = match target {
         Target::Recognizer => (100, 64 * 1024 + 128),
         Target::Verifier => (30, 0),
+        Target::Evidence => (90, 64 * 1024),
     };
     let deadline = Instant::now() + Duration::from_secs(seconds);
     if dispatch.revoked() || !preflight(Path::new(command.get_program())).unwrap_or(false) {
@@ -39,6 +41,16 @@ pub(super) fn invoke(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    #[cfg(target_os = "macos")]
+    let mut scratch = if matches!(target, Target::Evidence) {
+        let scratch = crate::worker::Scratch::new().map_err(|_| ())?;
+        command
+            .env("INKROUTE_SCRATCH", &scratch.path)
+            .env("INKROUTE_HOST_PID", std::process::id().to_string());
+        Some(scratch)
+    } else {
+        None
+    };
     let child = dispatch
         .authorized(|| {
             if Instant::now() >= deadline {
@@ -69,6 +81,10 @@ pub(super) fn invoke(
     if group.cleanup(cfg!(target_os = "macos")).is_err() {
         dispatch.0.revoke();
         return Err(());
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(dir) = scratch.as_mut() {
+        dir.cleanup().map_err(|_| ())?;
     }
     if dispatch.revoked() || Instant::now() >= deadline {
         return Err(());

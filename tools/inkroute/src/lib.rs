@@ -6,6 +6,8 @@
 pub mod authorization;
 pub mod deskew;
 pub mod draft;
+#[cfg(feature = "local-recognition")]
+pub mod evidence;
 pub mod execution;
 pub mod layout;
 pub mod paragraphs;
@@ -81,11 +83,15 @@ impl<'a> Crop<'a> {
         timeout: Duration,
         cancelled: &AtomicBool,
     ) -> Result<Option<String>, Failure> {
+        worker::run(executable, &self.worker_frame(), timeout, cancelled)
+    }
+
+    fn worker_frame(&self) -> Vec<u8> {
         let mut frame = Vec::with_capacity(12 + self.pixels.len());
         frame.extend_from_slice(b"INK1");
         frame.extend_from_slice(&self.width.to_be_bytes());
         frame.extend_from_slice(&self.height.to_be_bytes());
         frame.extend_from_slice(self.pixels);
-        worker::run(executable, &frame, timeout, cancelled)
+        frame
     }
 }

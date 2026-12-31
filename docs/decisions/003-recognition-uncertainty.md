@@ -1,8 +1,9 @@
 # 003 · Keep character evidence and competing word readings
 
-**Status:** design direction; diagnostic prototype only. The packaged RevCity
-worker [returns a string](../../adapters/revcity/worker.py), not a lattice or
-character confidence contract. No change to the stable planner.
+**Status:** [opt-in synthetic single-line experiment](../../evaluation/ALTERNATIVES.md).
+The ordinary [RevCity worker protocol](../../adapters/revcity/worker.py) still
+returns a string. A separate Rust grant provides bounded character, word and
+line alternatives. No change to ordinary drafts or the stable planner.
 
 ## Why
 

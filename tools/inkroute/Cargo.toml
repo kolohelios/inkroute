@@ -21,6 +21,10 @@ name              = "inkroute-recognize"
 path              = "src/recognize.rs"
 required-features = ["local-recognition"]
 
+[[example]]
+name              = "revcity_evidence"
+required-features = ["local-recognition"]
+
 [[test]]
 harness = false
 name    = "adapter"

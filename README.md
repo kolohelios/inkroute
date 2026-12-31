@@ -44,6 +44,9 @@ runtime, `--show` displays independent plain text and structured candidates;
 The [routing experiment](evaluation/JEV.md) separates page structure,
 handwriting localization and region style from recognition accuracy. Replay
 its synthetic observations offline without a model, provider key or OCR worker.
+Run `python3 -B -m evaluation.alternatives` to inspect a [recorded RevCity
+reading](evaluation/ALTERNATIVES.md) with competing characters, words and
+complete lines. No model installation is required for this walkthrough.
 
 ## Try a synthetic page draft
 

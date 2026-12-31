@@ -1,4 +1,6 @@
-//! Directly supervise the existing recognition CLI, not a second worker protocol.
+//! Supervise the recognition CLI and the separate opt-in RevCity evidence worker.
+mod line;
+pub use line::EvidenceGrant;
 mod paths;
 mod reply;
 mod transport;

@@ -240,6 +240,77 @@ esac"#,
             assert_eq!(result.unwrap_err(), Abort::Stale);
         }
     }
+    // Keep both live RevCity tests in the same harness slot: the process-wide
+    // nonblocking gate deliberately refuses concurrent attempts.
+    evidence_grant(&scratch, &worker, &python, &verifier);
+}
+
+fn evidence_grant(scratch: &Scratch, worker: &Path, python: &Path, verifier: &Path) {
+    use inkroute::authorization::{EvidenceGrant, RevCity};
+    let runtime = || RevCity {
+        worker: worker.into(),
+        pin: "A".repeat(64),
+        python: python.into(),
+        verifier: verifier.into(),
+    };
+    let line = || Crop::new(2, 1, &[17, 73]).unwrap();
+    let grant = || EvidenceGrant::new(line(), runtime()).unwrap();
+    let invalid = RevCity {
+        pin: "x".repeat(64),
+        ..runtime()
+    };
+    assert!(matches!(
+        EvidenceGrant::new(line(), invalid),
+        Err(Failure::Unavailable)
+    ));
+    let wide = Crop::new(17, 1, &[0; 17]).unwrap();
+    assert!(matches!(
+        EvidenceGrant::new(wide, runtime()),
+        Err(Failure::InvalidCrop)
+    ));
+    let revoked = grant();
+    revoked.revoker().revoke();
+    assert_eq!(revoked.execute_local().unwrap_err(), Failure::Cancelled);
+    let events = scratch.0.join("events");
+    let frame = scratch.0.join("input");
+    script(
+        worker,
+        r#"[ "$#" = 1 ] && [ "$1" = --inkroute-revcity-evidence-v1 ] || exit 9
+"$root/../cat" > "$root/../input"
+printf W >> "$root/../events"
+read -r mode < "$root/../runtime_pin.py"
+case "$mode" in
+    legacy) printf '%s' '{"version":1,"text":"wrong protocol"}' ;;
+    fail_worker) exit 4 ;;
+    *) printf 'CTC1\000\001x\000\001\002\000\000\000\000\000\000\000\000\000\000\000\170\077\200\000\000' ;;
+esac"#,
+    );
+    for (mode, error, trace) in [
+        ("fail", Some(Failure::Unavailable), "V"),
+        ("post", Some(Failure::Unavailable), "VWV"),
+        ("legacy", Some(Failure::Malformed), "VWV"),
+        ("fail_worker", Some(Failure::Failed), "VWV"),
+        ("ok", None, "VWV"),
+    ] {
+        fs::write(&events, b"").unwrap();
+        fs::write(verifier, format!("{mode}\n")).unwrap();
+        let result = grant().execute_local();
+        assert_eq!(fs::read_to_string(&events).unwrap(), trace, "{mode}");
+        if let Some(expected) = error {
+            assert_eq!(result.unwrap_err(), expected);
+        } else {
+            let evidence = result.unwrap();
+            assert_eq!(fs::read(&frame).unwrap(), b"INK1\0\0\0\x02\0\0\0\x01\x11I");
+            assert_eq!(evidence.text, "x");
+            assert_eq!(evidence.runtime_sha256, "a".repeat(64));
+            assert_eq!(evidence.crop_sha256.len(), 64);
+            assert!(evidence.review_required && !evidence.calibrated);
+            assert_eq!(
+                evidence.alternatives.unwrap().words[0].candidates[0].text,
+                "x"
+            );
+        }
+    }
 }
 
 #[test]

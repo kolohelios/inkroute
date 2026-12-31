@@ -70,6 +70,16 @@ build from source on an unsupported platform. The wheelhouse is not used at run 
 "$py" -Im pip check
 ```
 
+## Optional single-line evidence
+
+The [alternatives walkthrough](../../evaluation/ALTERNATIVES.md) uses a separate
+worker flag to export bounded CTC emissions to Rust. The existing v1 flag and
+JSON reply are unchanged. **The worker file has changed**: the current verifier
+requires a matching installation even for ordinary v1 calls. Keep any older
+runtime with its original trusted checkout. For this version provision a fresh
+external runtime and independently record its pin. Do not refresh an existing
+pin merely to get past verification.
+
 ## Record and verify a runtime pin
 
 After provisioning, stop anything that might change the runtime. From the
