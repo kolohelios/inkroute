@@ -1,6 +1,7 @@
 //! One local page grant for independent transcription and structured evidence.
 //! The host authorizes the entire page, including sensitive material, before use.
 mod handwriting;
+mod paper;
 mod recovery;
 mod regions;
 mod visual;

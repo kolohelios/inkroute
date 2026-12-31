@@ -9,6 +9,10 @@ and form candidates, local engine disagreements and review overlays.
 For [synthetic structure overlays](STRUCTURE.md), compare full color with
 its grayscale control and inspect shape, ruling, texture and text proposals.
 
+For the [Bentham historical handwriting comparison](BENTHAM.md), keep
+whole-page results separate from assisted crops and measure missed lines,
+incorrect words and added review work. Public previews stay outside the tree.
+
 For the optional [POPP historical census layout pilot](POPP.md), use the
 separate public layout mode. It runs without OCR, never downloads data
 implicitly and does not put historical pages in the checkout.

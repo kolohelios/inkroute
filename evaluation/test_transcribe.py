@@ -18,7 +18,7 @@ from evaluation.mixed_fixtures import fixtures
 
 TEXT = '<script src="https://ocr.invalid/payload.js"></script>&'
 FILES = {"transcription.txt", "extraction.json", "review.html"}
-ROLES = set("band node body label value row text mask".split())
+ROLES = set("band node body label value row writing text mask".split())
 STATUSES = set("candidate disagreement unread failed limit withheld unexamined no_mark".split())
 WORKER = """
 import json, struct, sys
@@ -79,7 +79,7 @@ class TranscribeTests(unittest.TestCase):
         self.assertIs(report["review_required"], True)
         self.assertIs(report["cloud_allowed"], False)
         self.assertEqual(report["source_png_sha256"], sha256(self.png.read_bytes()).hexdigest())
-        self.assertEqual(report["policy"], "local-page-v5")
+        self.assertEqual(report["policy"], "local-page-v6")
         self.assertIsNone(report["recovery"]["handwriting"])
         recovery = report["recovery"]
         self.assertLessEqual(recovery["attempts"], recovery["attempt_limit"])
@@ -298,6 +298,31 @@ class TranscribeTests(unittest.TestCase):
             self.assertEqual(item["limit_reason"], "attempts")
             self.assertEqual(item["attempts"], [])
         self.assertIn("no remaining batch space", self.read("review.html"))
+
+    def test_tinted_sheet_preserves_bands_and_adds_writing_windows(self):
+        page = Image.new("RGB", (600, 800), (150, 150, 150))
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((26, 20, 573, 779), fill=(230, 212, 178))
+        for y in range(120, 720, 50):
+            for x in range(85, 475, 15):
+                draw.rectangle((x, y, x + 4, y + 5), fill=(38, 29, 20))
+        report = self.transcribe(page)
+        windows = [i for i in report["items"] if i["role"] == "writing"]
+        self.assertEqual(len(windows), 12)
+        paper = report["paper_lines"]
+        node = paper["node_item_id"]
+        self.assertEqual(report["items"][node - 1]["role"], "node")
+        for index, item in enumerate(windows):
+            self.assertEqual(item["source"], index + 1)
+            self.assertEqual(item["context_ids"], [node])
+            self.assertEqual(paper["lines"][index]["item_id"], item["id"])
+            x, y, w, h = item["bounds"]
+            self.assertTrue(x <= 85 < 460 < x + w)
+            self.assertTrue(y <= 120 + index * 50 < y + h)
+            self.assertEqual(item["attempts"][0]["text"], TEXT)
+        bands = [i for i in report["items"] if i["role"] == "band"]
+        self.assertEqual(self.read("transcription.txt").count(TEXT), len(bands))
+        self.assertIn("Possible writing line", self.read("review.html"))
 
     def test_repeated_broad_frames_preserve_neutral_interiors(self):
         page = Image.new("RGB", (640, 420), "white")
