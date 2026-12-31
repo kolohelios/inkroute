@@ -27,7 +27,9 @@ only. With a verified RevCity installation, eligible lines automatically get
 independent readings and alternatives. When readers return no text, Inkroute
 can use spare slots to enlarge and enhance the crop for Vision. Check these
 proposals under **Automatic recovery triage**; they never replace the original
-readings or fill gaps in the plain text. No cloud routing. The review embeds
+readings or fill gaps in the plain text. An optional [local handwriting reader](adapters/trocr/README.md)
+can compare disputed cursive lines. The review highlights differing words and
+characters without picking a winner. No cloud routing. The review embeds
 the entire source image; keep it as private as the input.
 
 **Stable planner:** the standalone `inkroute` planner takes labeled rectangles

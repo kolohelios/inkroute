@@ -140,6 +140,19 @@ impl Crop<'_> {
         Ok(page)
     }
 
+    /// Rebuild a primary frame for an independently authorized line reader.
+    #[cfg(feature = "draft-cli")]
+    pub(crate) fn line_frame(&self, bounds: Rect) -> Option<Frame> {
+        let [x, y, w, h] = bounds;
+        if w == 0 || h == 0 || x.checked_add(w)? > self.width || y.checked_add(h)? > self.height {
+            return None;
+        }
+        Some(self.frame(Job {
+            bounds,
+            size: padded_size(bounds)?,
+        }))
+    }
+
     // Jobs are constructed only for nonempty rectangles inside this page.
     fn frame(&self, job: Job) -> Frame {
         let [x, y, w, h] = job.bounds;

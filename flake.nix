@@ -65,6 +65,7 @@
             postInstall = (old.postInstall or "") + ''
               mkdir -p "$out/libexec" "$out/lib/inkroute/adapters/revcity"
               mv "$out/bin/inkroute-recognize" "$out/libexec/inkroute-recognize"
+              install -m644 ${./adapters/trocr/worker.py} "$out/libexec/trocr.py"
               ${builtins.concatStringsSep "\n" (
                 map (file: ''
                   install -m644 ${./adapters/revcity + "/${file}"} "$out/lib/inkroute/adapters/revcity/${file}"

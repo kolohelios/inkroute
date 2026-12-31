@@ -7,8 +7,9 @@ separately [provisioned and verified RevCity installation](../adapters/revcity/R
 set **both** `INKROUTE_REVCITY` (absolute launcher) and `INKROUTE_REVCITY_PIN`
 (independently recorded runtime digest). Use the current worker with evidence
 support. Do not generate a replacement pin when verification fails. Treat the
-shell, environment and worker installation as trusted. Neither worker comes
-from the document or a search of the working directory.
+shell, environment and worker installation as trusted. An optional pinned
+[TrOCR installation](../adapters/trocr/README.md) enables automatic handwriting
+second opinions. No worker comes from the document or a directory search.
 
 ```sh
 inkroute transcribe document.png
@@ -51,7 +52,7 @@ rasterizer before this command; coordinates refer to the supplied PNG.
   visible path hypotheses, never relationships. Label-only does not mean blank;
   no detected mark, unread, withheld, failed and unexamined are different.
 
-The `local-page-v4` router tests dense ruling before generic forms. Ten or more candidate
+The `local-page-v5` router tests dense ruling before generic forms. Ten or more candidate
 rows use up to 24 full-width bands: up to three header slices, up to 20
 row groups split at mid-width rule positions, and a footer. This leaves at
 least eight slots in the first batch for separate writing windows. Later
@@ -97,8 +98,8 @@ pixels shown above it and the surrounding page. A cropped stroke, page rule or
 neighboring word can look like part of an answer. The proposal is never inserted
 into `transcription.txt`, even when the original band has an omission marker.
 
-`unread-visual-v1` runs automatically after the primary plan. Only items with
-at least one attempt and **all** attempts `unread` qualify. Failed, truncated,
+The visual pass runs first in `local-recovery-v2` after the primary plan.
+Only items with at least one attempt and **all** attempts `unread` qualify for it. Failed, truncated,
 unexamined and partially successful comparisons do not. Items overlapping a
 detected mask or carrying a sensitivity hint are skipped. Localized items go
 before broad bands. Each can use one Vision slot, up to 24 across the page,
@@ -120,6 +121,41 @@ padded dimensions and grayscale frame digest. `also_seen_in` links the entire
 proposal to overlapping contextual readings when wording matches literally
 apart from whitespace, with at least four alphanumeric characters. It is not
 independent corroboration or an assignment to a particular row or field.
+
+## Handwriting second opinions
+
+On Apple Silicon, setting **both** `INKROUTE_TROCR` (physical runtime directory)
+and `INKROUTE_TROCR_PIN` (independently recorded digest) explicitly authorizes
+`cursive-conflict-v1`. Both are unset by default. Configuration and pin checks
+apply even on pages with no eligible lines. No new command or manual crop.
+
+Only a non-grid print-layout line classified as cursive, with at least four
+letters in the Vision reading, can qualify. A successful pair must disagree
+on words (`reader_disagreement`); for Vision alone the localized wording must
+be absent from all overlapping readable bands (`band_mismatch`). Compare
+lowercased runs of letters and digits, ignoring punctuation and spacing. This
+can miss systematic errors or flag a correct line because a broad crop was
+wrong. No dispatch on failed or empty primary attempts, masks, items carrying
+sensitivity hints, or standalone diagram marks. Script detection can be wrong.
+
+Visual recovery has priority. Up to four disputed lines in page item order
+can then use spare slots under the same total of 24 recovery and 96 page
+attempts, with no more than 16 primary pairs plus extra comparisons combined.
+The 110-second admission cutoff still applies. Each comparison reuses the
+exact padded line, checked against its original frame digest. The reader sees
+no neighbor text, reference spelling or primary readings. `recovery.handwriting`
+records the installation pin and counts, or is null when not configured.
+A new literal difference leaves the recovery status `disagreement`, even if
+two of three engines agree. No status or spelling is promoted to the draft.
+
+In review, **Different words** compares Vision against RevCity or TrOCR.
+Highlighted spans exclude a shared prefix and suffix. They are not model
+probabilities or a reconstruction from parts. `revcity_word_differences` on
+an item and `word_differences` on a TrOCR attempt use one-based positions of
+alphanumeric runs and common UTF-8 byte counts within each token. Equal counts
+are required (1–32 tokens, each at most 128 bytes); null means no alignment,
+not agreement. Punctuation, combining marks and token splits can be lost in
+this view. Always check the complete original attempts and the image.
 
 ## Development checks
 

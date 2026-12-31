@@ -79,7 +79,8 @@ class TranscribeTests(unittest.TestCase):
         self.assertIs(report["review_required"], True)
         self.assertIs(report["cloud_allowed"], False)
         self.assertEqual(report["source_png_sha256"], sha256(self.png.read_bytes()).hexdigest())
-        self.assertEqual(report["policy"], "local-page-v4")
+        self.assertEqual(report["policy"], "local-page-v5")
+        self.assertIsNone(report["recovery"]["handwriting"])
         recovery = report["recovery"]
         self.assertLessEqual(recovery["attempts"], recovery["attempt_limit"])
         self.assertLessEqual(recovery["attempt_limit"], 24)
@@ -329,6 +330,16 @@ class TranscribeTests(unittest.TestCase):
         self.assertNotEqual(self.invoke().returncode, 0)
         self.assertEqual(self.bundle.read_bytes(), b"keep existing file")
         self.assertEqual(set(self.root.iterdir()), entries)
+
+    def test_handwriting_requires_a_verified_installation_before_dispatch(self):
+        Image.new("L", (200, 120), 255).save(self.png)
+        for config in ({"INKROUTE_TROCR": str(self.root)},
+                       {"INKROUTE_TROCR_PIN": "a" * 64},
+                       {"INKROUTE_TROCR": str(self.root), "INKROUTE_TROCR_PIN": "a" * 64}):
+            with self.subTest(keys=list(config)):
+                result = self.invoke(**config)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.bundle.exists())
 
     def test_unverified_optional_reader_withholds_even_earlier_bands(self):
         _, page = next(fixtures())
