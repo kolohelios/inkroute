@@ -51,13 +51,13 @@ rasterizer before this command; coordinates refer to the supplied PNG.
   visible path hypotheses, never relationships. Label-only does not mean blank;
   no detected mark, unread, withheld, failed and unexamined are different.
 
-The `local-page-v2` router tests dense ruling before generic forms. Ten or more candidate
+The `local-page-v3` router tests dense ruling before generic forms. Ten or more candidate
 rows use up to 24 full-width bands: up to three header slices, up to 20
 row groups split at mid-width rule positions, and a footer. This leaves at
-least eight attempt slots for separate writing windows. A row's `context_ids`
+least eight slots in the first batch for separate writing windows. Later
+batches continue through the remaining windows in order. A row's `context_ids`
 point to overlapping bands, **not** verified readings of that row or its cells.
-Skew can still cut through text. The 32-attempt page budget can leave many
-individual windows unread even when every band has a reading.
+Skew can still cut through text.
 
 Otherwise the router considers mixed forms, filled and repeated outlined shapes,
 connectors, and native print lines/cells. For broad colored rims it can localize
@@ -72,8 +72,18 @@ failed comparison keeps both attempts. No cross-engine ranking.
 
 Suspected masks are whitened on the recognition copy, not the review image.
 Detectors can miss masks and identifiers; English sensitivity hints are
-post-recognition only. **None of these files are redacted.** Ordinary failures
-and the shared 32-attempt limit leave gaps; later regions may have no attempts.
+post-recognition only. **None of these files are redacted.**
+
+`transcribe` preflights up to three batches of 32 attempts (96 total) under one
+page grant. The independent text bands go first. Each comparison takes two
+slots in the same batch, so a batch can end one slot early. The maximum is
+still 16 paired comparisons per page. `budget.batch_attempts` shows the plan,
+not successful reads. The planner and older `draft` limits have not changed.
+
+`limit` means no attempt was made. `limit_reason` distinguishes `attempts`
+(no batch space), `comparisons` (paired-reading cap), and `crop_pixels`
+(more than 4,194,304 pixels including padding). An empty worker reading or a
+failed attempt is a different outcome. No batch resets the clock or trust checks.
 Grant failure, revocation, deadline (180 seconds, cooperative), or invalid
 runtime verification withhold the bundle. Files are staged privately and
 published together without replacing a previous destination. This is not

@@ -11,7 +11,7 @@ pub(super) fn overlaps([x, y, w, h]: Box4, [u, v, a, b]: Box4) -> bool {
     x < u + a && u < x + w && y < v + b && v < y + h
 }
 
-fn add(items: &mut Vec<Item>, role: &'static str, source: usize, bounds: Box4) -> usize {
+pub(super) fn add(items: &mut Vec<Item>, role: &'static str, source: usize, bounds: Box4) -> usize {
     let id = items.len() + 1;
     items.push(Item {
         id,
@@ -20,6 +20,7 @@ fn add(items: &mut Vec<Item>, role: &'static str, source: usize, bounds: Box4) -
         bounds,
         context_ids: vec![],
         status: "unexamined",
+        limit_reason: None,
         route: "vision",
         compare: false,
         attempts: vec![],
@@ -32,7 +33,7 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
     let (width, height) = (page.width as usize, page.height as usize);
     let grid = dense_grid::detect(page);
     let mut items = Vec::new();
-    let mut report = json!({"version":1,"policy":"local-page-v2","width":width,"height":height,
+    let mut report = json!({"version":1,"policy":"local-page-v3","width":width,"height":height,
         "layout":"mixed","truncated":false,"review_required":true,"cloud_allowed":false,
         "calibrated":false,"links":[],"coordinates":"source_xywh_half_open"});
     // A dense grid is an alternative segmentation, not hundreds of independent
@@ -219,7 +220,7 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
 
 // Broad prose bands can exceed the reader's observation limit on tables.
 // Partition at mid-width rule positions, including the header and footer.
-// Keep at least eight of the shared 32 slots for separate writing windows.
+// Leave at least eight slots in the first batch for separate writing windows.
 fn grid_bands(grid: &dense_grid::Grid) -> Vec<Box4> {
     let height = grid.height as usize;
     let rule =
