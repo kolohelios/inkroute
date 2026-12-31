@@ -282,10 +282,13 @@ fn full_duplex_transport_limits_and_incomplete_delivery() {
     bytes.push(b' ');
     fs::write(&file, &bytes).unwrap();
     assert!(!run());
+    // Reply without consuming the frame. Closing stdin before printf can
+    // let the host see EPIPE and drop stdout, killing the stub with SIGPIPE
+    // and testing signalled termination instead of incomplete delivery.
     script(
         &stub,
-        r#"exec 0<&-
-printf '%s' '{"version":1,"status":"no_text","text":null}'"#,
+        r#"printf '%s' '{"version":1,"status":"no_text","text":null}'
+exec 0<&-"#,
     );
     assert!(!run());
 }
