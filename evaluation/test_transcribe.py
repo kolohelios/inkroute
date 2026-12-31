@@ -149,8 +149,40 @@ class TranscribeTests(unittest.TestCase):
         for x in (12, 66, 134, 305):
             draw.line((x, top, x, bottom), fill=95)
         items = self.transcribe(page)["items"]
-        self.assertTrue(any(i["role"] == "row" for i in items))
-        self.assertTrue(any(i["attempts"] for i in items if i["role"] == "band"))
+        bands = [i for i in items if i["role"] == "band"]
+        windows = [i for i in items if i["role"] == "row"]
+        self.assertEqual(len(windows), rows)
+        self.assertTrue(all(b["attempts"] for b in bands))
+        self.assertLessEqual(len(bands), 24)
+        self.assertGreaterEqual(sum(bool(i["attempts"]) for i in windows), 8)
+        cursor = 0
+        for band in bands:
+            x, y, w, h = band["bounds"]
+            self.assertEqual((x, y, w), (0, cursor, page.width))
+            self.assertLessEqual(h, pitch * 2)
+            cursor += h
+        self.assertEqual(cursor, page.height)
+        for row in windows:
+            _, top, _, h = row["bounds"]
+            self.assertEqual(row["context_ids"], [
+                b["id"] for b in bands if b["bounds"][1] < top + h
+                and b["bounds"][1] + b["bounds"][3] > top])
+
+    def test_repeated_broad_frames_preserve_neutral_interiors(self):
+        page = Image.new("RGB", (640, 420), "white")
+        draw = ImageDraw.Draw(page)
+        for x, y in [(32, 40), (340, 80), (168, 260)]:
+            draw.rounded_rectangle((x, y, x + 230, y + 100), radius=22,
+                                   outline=(198, 78, 140), width=14)
+            draw.text((x + 60, y + 45), "Workshop", fill="black")
+        report = self.transcribe(page)
+        self.assertEqual(report["links"], [])
+        self.assertTrue(report["diagram"]["unresolved"])
+        items = report["items"]
+        self.assertFalse(any(i["role"] == "body" for i in items))
+        nodes = [i for i in items if i["role"] == "node"]
+        self.assertEqual(len(nodes), 3)
+        self.assertTrue(all(i["attempts"] for i in nodes))
 
     def test_refuses_to_replace_bundle_or_clobber_existing_file(self):
         page = Image.new("L", (260, 100), 255)

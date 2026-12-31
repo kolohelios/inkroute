@@ -175,7 +175,7 @@ pub fn plan<'a>(report: &'a Report, gray: &[u8], rgb: &[u8]) -> Plan<'a> {
     let mut targets = vec![];
     let mut bodies = vec![];
     for node in &diagram.nodes {
-        if node.ink == "marked" {
+        if node.ink == "marked" && report.regions[node.id - 1].style != "framed_interior" {
             if let Some(rect) = body(gray, rgb, report.width, node.bounds) {
                 bodies.push((node.id, rect));
             }

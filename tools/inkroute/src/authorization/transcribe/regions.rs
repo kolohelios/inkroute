@@ -32,19 +32,27 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
     let (width, height) = (page.width as usize, page.height as usize);
     let grid = dense_grid::detect(page);
     let mut items = Vec::new();
-    let mut report = json!({"version":1,"policy":"local-page-v1","width":width,"height":height,
+    let mut report = json!({"version":1,"policy":"local-page-v2","width":width,"height":height,
         "layout":"mixed","truncated":false,"review_required":true,"cloud_allowed":false,
         "calibrated":false,"links":[],"coordinates":"source_xywh_half_open"});
-    let bands = mixed::bands(&page.pixels, width, height);
     // A dense grid is an alternative segmentation, not hundreds of independent
     // labels. Keep both kinds of window, including rows beyond the job limit.
     if grid.rows.len() >= 10 {
-        for (i, b) in bands.into_iter().enumerate() {
+        for (i, b) in grid_bands(&grid).into_iter().enumerate() {
             add(&mut items, "band", i + 1, b);
         }
+        let band_count = items.len();
         for (i, b) in grid.writing.iter().enumerate() {
             if b[2] > 0 && b[3] > 0 {
-                add(&mut items, "row", i + 1, b.map(|v| v as usize));
+                let bounds = b.map(|v| v as usize);
+                let id = add(&mut items, "row", i + 1, bounds);
+                // Broad readings are context even when the row has no attempt.
+                // Do not attribute their text to a particular row or cell.
+                items[id - 1].context_ids = items[..band_count]
+                    .iter()
+                    .filter(|band| overlaps(band.bounds, bounds))
+                    .map(|band| band.id)
+                    .collect();
             }
         }
         report["layout"] = json!("dense_grid");
@@ -70,6 +78,7 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
         && !plan.targets.iter().any(|t| t.role == "mask");
     // Keep the transcription independent of tight crops. Split broad contexts at
     // table rows or a full-page gutter so Vision cannot interleave their text.
+    let bands = plan.bands;
     let mut ordered = vec![];
     if use_lines {
         if let Some(grid) = &print.grid {
@@ -206,6 +215,26 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
         .collect();
     report["links"] = Value::Array(links);
     Ok((items, report))
+}
+
+// Broad prose bands can exceed the reader's observation limit on tables.
+// Partition at mid-width rule positions, including the header and footer.
+// Keep at least eight of the shared 32 slots for separate writing windows.
+fn grid_bands(grid: &dense_grid::Grid) -> Vec<Box4> {
+    let height = grid.height as usize;
+    let rule =
+        |i: usize| (grid.horizontal[i] + grid.drift / 2).clamp(0, grid.height as i32) as usize;
+    let rows = grid.rows.len();
+    let top = rule(0);
+    let header = top.div_ceil(100).clamp(1, 3);
+    let mut cuts: Vec<_> = (0..=header).map(|i| i * top / header).collect();
+    let groups = rows.div_ceil(2).min(20);
+    cuts.extend((1..=groups).map(|i| rule(i * rows / groups)));
+    cuts.push(height);
+    cuts.windows(2)
+        .filter(|p| p[0] < p[1])
+        .map(|p| [0, p[0], grid.width as usize, p[1] - p[0]])
+        .collect()
 }
 
 // Hints only: a miss is never permission to export or a claim of redaction.

@@ -1,8 +1,8 @@
 //! Coarse connected components of sustained chroma and broad tonal variation.
-use super::Report;
+use super::{Box4, Report};
 
-fn components(out: &mut Report, mut mask: Vec<bool>, step: usize, kind: &'static str) {
-    let (w, h) = (out.width / step, out.height / step);
+pub(super) fn visit(mut mask: Vec<bool>, w: usize, mut component: impl FnMut(Box4, usize)) {
+    let h = mask.len().checked_div(w).unwrap_or(0);
     for seed in 0..mask.len() {
         if !mask[seed] {
             continue;
@@ -24,13 +24,21 @@ fn components(out: &mut Report, mut mask: Vec<bool>, step: usize, kind: &'static
                 }
             }
         }
-        let size = (right - left) * (bottom - top);
+        component([left, top, right - left, bottom - top], area);
+    }
+}
+
+fn components(out: &mut Report, mask: Vec<bool>, step: usize, kind: &'static str) {
+    let (w, h) = (out.width / step, out.height / step);
+    visit(mask, w, |[left, top, width, height], area| {
+        let (right, bottom) = (left + width, top + height);
+        let size = width * height;
         if area * 250 < w * h
             || area * 2 < size
-            || (kind == "shape" && (right - left + 4) * (bottom - top + 4) * 10 > w * h * 9)
-            || (right - left).min(bottom - top) * step < 24
+            || (kind == "shape" && (width + 4) * (height + 4) * 10 > w * h * 9)
+            || width.min(height) * step < 24
         {
-            continue;
+            return;
         }
         let pad = if kind == "shape" { 2 } else { 0 };
         let x = left.saturating_sub(pad) * step;
@@ -44,11 +52,10 @@ fn components(out: &mut Report, mut mask: Vec<bool>, step: usize, kind: &'static
                 ((bottom + pad) * step).min(out.height) - y,
             ],
         );
-    }
+    });
 }
 
-pub(super) fn find(out: &mut Report, rgb: &[u8], gray: &[u8]) {
-    let (w, h) = (out.width, out.height);
+pub(super) fn color_tiles(w: usize, h: usize, rgb: &[u8], threshold: u32) -> Vec<bool> {
     let (cols, rows) = (w / 4, h / 4);
     let mut color = vec![false; cols * rows];
     for (i, flag) in color.iter_mut().enumerate() {
@@ -62,8 +69,15 @@ pub(super) fn find(out: &mut Report, rgb: &[u8], gray: &[u8]) {
             }
         }
         let [r, g, b] = sums;
-        *flag = r.max(g).max(b) - r.min(g).min(b) > 16 * 17;
+        *flag = r.max(g).max(b) - r.min(g).min(b) > 16 * threshold;
     }
+    color
+}
+
+pub(super) fn find(out: &mut Report, rgb: &[u8], gray: &[u8]) {
+    let (w, h) = (out.width, out.height);
+    let (cols, rows) = (w / 4, h / 4);
+    let color = color_tiles(w, h, rgb, 17);
     // Suppress thin connecting strokes for localization only.
     let mut core = vec![false; color.len()];
     for y in 2..rows.saturating_sub(2) {
