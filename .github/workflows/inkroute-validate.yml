@@ -73,8 +73,8 @@ jobs:
           done
           test ! -e ./result/bin/inkroute-recognize
           test -x ./result-recognition/bin/inkroute-recognize
-      - name: Test the optional Rust PNG decoder
-        run: nix develop --no-update-lock-file . --command cargo test --locked --manifest-path tools/inkroute/Cargo.toml --features draft-png --lib --test png
+      - name: Test the optional Rust PNG decoder and synthetic dense grids
+        run: nix develop --no-update-lock-file . --command cargo test --locked --manifest-path tools/inkroute/Cargo.toml --features draft-png --lib --test png --example dense_grid
       - name: Check native draft arguments and deadline
         run: nix develop --no-update-lock-file . --command cargo test --locked --manifest-path tools/inkroute/Cargo.toml --features draft-cli --bin inkroute
       - name: Exercise standalone synthetic PNG drafts outside the checkout
@@ -89,7 +89,7 @@ jobs:
           nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_demo evaluation.test_cursive
           nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_jev evaluation.test_jev_fixtures evaluation.test_jev_pages
           nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_jev_multi evaluation.test_jev_multi_pages evaluation.test_jev_multi_scores evaluation.test_jev_crowd evaluation.test_jev_crowd_pages evaluation.test_alternatives evaluation.test_page_evidence
-          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_public_layout evaluation.test_popp_data evaluation.test_popp_scores evaluation.test_popp
+          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_public_layout evaluation.test_popp_data evaluation.test_popp_scores evaluation.test_popp evaluation.test_dense_grid
           bash evaluation/demo.sh --layout-only > /dev/null
           bash evaluation/pages.sh
           bash evaluation/pages.sh --pen

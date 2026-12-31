@@ -206,6 +206,13 @@ views of one entry are not eight independent examples. No new cloud calls.
 - **Post-hoc inspection:** RevCity read `27 June 2846`. Both `17` and `1846` ranked second as individual words, but `17 June 1846` was absent from the five displayed lines. On another line the beam preferred an extra hyphen over the greedy reading. Keep the original and do not compose marginal alternatives. One familiar synthetic note, not a recall or review-time estimate.
 - **Separate private layout diagnostic:** A dense ruled scan remained unsplit in all three modes. Built-in deskew abstained. An exploratory horizontal projection sweep exposed more regular rules but correcting the drift still yielded no regions. No OCR or cloud requests. Test dense row reconstruction separately; alternatives cannot help where no lines are proposed.
 
+## E24 — Is a census rule a boundary or a writing line?
+
+- **Fixed before scoring:** Worker-free local contrast, two independent drift estimates, repeated observed horizontal rules, vertical separators and between-rule proposals. Same [POPP training pages, metrics and reproduction steps](../../evaluation/POPP.md#dense-grid-pilot-e24) as the layout control. No count, template or annotations supplied to the detector. All ten page digests matched the rerun control (0/299, all blocked).
+- **Initial failure:** 207 proposals, zero ALTO matches. Separately, a private layout-only diagnostic recovered a short regular run but many implausibly close vertical peaks. No private geometry labels or OCR.
+- **Post hoc:** Strengthened local support, changed thresholds and allowed intervening distractor peaks. A public overlay showed writing on rules; added separate overlapping baseline windows. Revised between-rule envelopes matched **1/299**; baseline windows matched **299/299** with eight unmatched proposals, no inversions among 4,321 comparable pairs and one unboxed slot. Both passes proposed 307 bands. A repeat gave identical page counts. No selection rule was tested.
+- **Limits:** The private scan produced a longer train with weakening support at the bottom, not a verified record count. Blank graph paper yielded 31 bands. All five native synthetic development pages yielded no dense grid, including the small census. Do not replace ordinary segmentation or treat geometry as populated records. Test footer boundaries, cell alignment and transfer to unseen layouts before recognition.
+
 ## Exploratory notes — not reproducible benchmarks
 
 These separately authorized diagnostics used non-public material. The examples,

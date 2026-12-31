@@ -22,6 +22,10 @@ path              = "src/recognize.rs"
 required-features = ["local-recognition"]
 
 [[example]]
+name              = "dense_grid"
+required-features = ["draft-png"]
+
+[[example]]
 name              = "revcity_evidence"
 required-features = ["local-recognition"]
 
