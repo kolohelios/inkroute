@@ -1,0 +1,122 @@
+# Public experiment log
+
+IDs identify experiments, not releases. Unless noted, these are development fixtures, not held-out or historical OCR evidence. No entry measures human review time. OCR edit counts are normalized unless labeled raw; layout attribution is scored separately from flattened text.
+
+## E01 — First held-out synthetic lines
+[Protocol](../../evaluation/README.md#protocol) · [First run](../../evaluation/README.md#first-held-out-run-macos-270-arm64)
+- **Hypothesis / method:** Fixture labels or a frozen 4%-ink heuristic can route print and script. On macOS 27.0 arm64, Vision and pinned RevCity each read the same four reference crops from two held-out synthetic volumes; layout gating replays those attempts, not OCR on detected boxes.
+- **Observation:** Character/word edits: Vision 0/45 and 0/10; RevCity 22/45 and 8/10; fixture-label routing 4/45 and 3/10; automatic and layout-gated routing each 22/45 and 8/10. Exact names/dates were 2/2 each for Vision, 1/2 each with fixture labels and 0/2 each otherwise. Layout hit 3/4 slots, missing a faint date Vision read; no splits, merges or extras, and no inversion in just one comparable pair.
+- **Impact / next:** The heuristic called both print fields cursive; equal edit counts hid the layout omission. Keep routing off and reserve new groups for evaluation. Font script is not handwriting.
+
+## E02 — Faint notes and gutter order
+[Unassisted print](../../evaluation/README.md#unassisted-synthetic-print) · [Assisted register](../../evaluation/README.md#assisted-register)
+- **Hypothesis / method:** Recover faint lines and separate columns without annotations. Four rearranged print pages check crop geometry, order and transport; macOS Vision scores actual crops. A separate register checks the assisted path.
+- **Observation:** Regression checks require recovery of 2/3 faint notes within three pixels per ink edge; the gray-230 note stays uncovered (10 character and 2 word deletions). The gutter case requires 4/4 boxes in column order; the old detector merged the top pair and inverted the lower pair, but its merged crop was not OCR-scored. The assisted register needs a simulated reviewer to add the fourth box.
+- **Impact / next:** Distinguish automatic recovery from assisted rescue and geometry from text; keep the below-threshold note as a negative.
+
+## E03 — Unassisted whole-page print baseline
+[First native observation](../../evaluation/PAGES.md#first-native-observation-1)
+- **Hypothesis / method:** A pixel-only draft can preserve reviewable structure and text. Run `print-columns-v3` (`19c1035c`) with Vision on five pages, macOS 27.0 Apple Silicon, Pillow 13.0.0.
+- **Observation:** Localized 24/35; edits 169/681 characters and 28/114 words; exact attributed names and dates each 4/8, with 0/60 order inversions. The census read at 0/127 character edits but localized 1/9 regions and 0/6 individual values. Degraded print localized 3/6; 73 spurious boxes among 78 proposals tripped the 32-attempt guard, costing 168/168 characters and 27/27 words.
+- **Impact / next:** Filter noise and recover cells without relaxing the guard or dropping refusals.
+
+## E04 — Specks, ruled cells and a faint date
+[Speck filter](../../evaluation/PAGES.md#isolated-speck-filter-comparison) · [Grid](../../evaluation/PAGES.md#ruled-grid-comparison) · [Faint line](../../evaluation/PAGES.md#faint-line-recovery-beside-a-dark-mark)
+- **Hypothesis / method:** Target layout failures without changing OCR. Compare `print-columns-v3` → `v4` → `print-grid-v5` → `v6` on matching page pixels and Vision worker hashes.
+- **Observation:** v4 cut degraded proposals 78→6 and extras 73→1; localized 5/6 and cut edits to 18/168 characters and 3/27 words, but missed the date. v5 raised census localization 1/9→9/9, with 6/6 values in the right cells and exact; text stayed at 0/127 edits. v6 suppressed the blocking mark on the layout copy, giving 6/6 and 0/168 on the notice; across five pages, 35/35 localized, 8/8 names and 8/8 dates exact, and 1/681 character and 1/114 word edits (from 19/681 and 4/114).
+- **Impact / next:** Preserve the limits and test new noise and grid patterns; the paler E02 note still fails.
+
+## E05 — Field-link suggestions and verse negatives
+[Stacked](../../evaluation/PAGES.md#field-pair-development-suite) · [Across gutter](../../evaluation/PAGES.md#side-by-side-development-suite) · [Missing value](../../evaluation/PAGES.md#one-missing-value)
+- **Hypothesis / method:** Geometry can suggest directed label→value links. Portable and Apple Silicon Vision runs score one-to-one attributed endpoints at IoU ≥0.5: stacked fixtures (`synthetic-field-pairs-v1`) and eight side-by-side pages (`synthetic-side-fields-v1`/`v2`).
+- **Observation:** Stacked: 54/54 lines, 5/5 target links, 2 false of 7 proposed (both in the poem). Across the gutter: 56/56 lines, 7/10 targets in v1 and 10/10 in v2, with 3 verse false links in both (10 and 13 proposals). v2 marked the one missing value's label; a separate ninth-page gap control produced 3 false links and 1 false marker where v1 abstained. Vision read both endpoints exactly for every correct link in completed runs; a separate v1 Vision run exceeded budget.
+- **Impact / next:** Treat links and markers as suggestions, not field semantics; test more competing prose and verse layouts.
+
+## E06 — Paragraph membership and order
+[Paragraph suite](../../evaluation/PAGES.md#paragraph-development-suite)
+- **Hypothesis / method:** Group lines without changing the underlying stream. `synthetic-paragraphs-v1` compares portable and Vision drafts on three print pages against ordered groups and adjacent joins.
+- **Observation:** Both localized 28/28, with 0/117 inversions, 12/12 exact groups and 16/16 joins with no extras. Vision matched 12/12 normalized group texts and scored 0/951 character and 0/182 word edits. Removing the grouping fields reproduced the ordinary reports.
+- **Impact / next:** Check grouping on unseen layouts; do not pool these pages with the five-page baseline.
+
+## E07 — Deskew improves attribution, not flattened OCR
+[Tilt protocol](../../evaluation/PAGES.md#tilted-print-development-suite) · [First native observation](../../evaluation/PAGES.md#first-native-observation)
+- **Hypothesis / method:** Opt-in deskew separates tilted lines. `synthetic-skew-v1` compares ordinary and deskew drafts on one seven-line note at seven angles (−6° to +6°, including 0°), in portable and Apple Silicon Vision modes.
+- **Observation:** Localized 19/49→49/49 in both modes; native merges 5→0, exact attributed names and dates each 3/7→7/7, and character edits unchanged at 0/1,680. Corrections had the expected sign on 6/6 tilted pages; the control was unchanged.
+- **Impact / next:** Measure attribution as well as OCR; repeated rotations are not independent samples or a supported angle range.
+
+## E08 — Slant routing loses to default Vision
+[Slant experiment](../../evaluation/PAGES.md#slant-routing-experiment)
+- **Hypothesis / method:** Classify line appearance before routing. Compare `script-slant-v1` with the `print-grid-v5` Vision baseline on identical five-page inputs, using pinned RevCity for cursive and manual handling for unknowns.
+- **Observation:** Called 17/18 print targets print (one missed); 13/17 script targets cursive and 4/17 unknown. Vision-only vs routed vs routed without RevCity: 19/681 vs 183/681 vs 331/681 character edits; 4/114 vs 50/114 vs 58/114 word edits. Routed census readings dropped from 6/6 exact to 0/6 despite correct cells. `script-slant-v2` migration parity on 19 inputs per mode (native Vision only) is not a routing gain.
+- **Impact / next:** Keep default Vision. Style labels do not predict the better transcript, and manual omissions count against the page.
+
+## E09 — Same-crop worker comparison
+[Paired lines](../../evaluation/PAGES.md#paired-line-comparison)
+- **Hypothesis / method:** RevCity may supply useful alternatives to Vision. Run both on the same five development pages and score streams independently against a matched Vision-only control; no best-of score.
+- **Observation:** Vision vs RevCity: 19/681 vs 401/681 character edits and 4/114 vs 102/114 word edits. Disagreement on all 34/34 proposals with text; neither read the extra proposal. Of 35 targets, 33 were exact only in Vision, 2 in neither and 0 in RevCity alone or both. No RevCity attempt was blocked; 331 s paired vs 6.8 s Vision-only includes runtime checks.
+- **Impact / next:** Disagreement is not evidence of a useful alternative. Test candidate usefulness and review cost separately on appropriate material.
+
+## E10 — Pen stroke shear and joins
+[Pen suite](../../evaluation/PAGES.md#pen-stroke-development-suite) · [First paired observation](../../evaluation/PAGES.md#first-paired-observation)
+- **Hypothesis / method:** Added shear or lowercase joins change recognition. `synthetic-pen-v1` renders four treatments of one five-line pen letter; paired Apple Silicon Vision and RevCity use identical page pixels.
+- **Observation:** 20/20 line instances localized, no inversions, text from both workers for all proposals. Vision vs RevCity character edits per 71: upright separate 13 vs 20, slanted separate 11 vs 15, upright joined 13 vs 22, slanted joined 11 vs 15 (totals 48/284 and 72/284). Word edits 23/64 and 41/64; 13/20 lines exact in neither stream.
+- **Impact / next:** Slant helped both here; repeat with independent writers before inferring any engine-selection rule.
+
+## E11 — Continuous word strokes
+[Continuous strokes](../../evaluation/PAGES.md#continuous-word-strokes)
+- **Hypothesis / method:** Redrawing the same letter as continuous word paths may change readability. Compare `pen_slanted_joined` with single-path alphabetic words (separate dots and crossbar), sequentially with the same Vision worker.
+- **Observation:** Both localized 5/5 lines; character edits fell from 11/71 to 1/71 (a missing period). Shape, weight, spacing and placement changed as well as connectivity.
+- **Impact / next:** Keep separate from E10; isolate geometry changes before attributing the gain to joins or an engine improvement.
+
+## E12 — POPP historical row localization
+[Protocol and result](../../evaluation/POPP.md#protocol-and-first-result) · [Dataset attribution](../../evaluation/POPP.md#attribution)
+- **Hypothesis / method:** `print-grid-v6` might localize rows on public historical scans without OCR. `popp-generic-train-layout-v1` uses ten 1926 Paris census training pages; score pixels-only proposals one-to-one against ALTO rows at IoU ≥0.5.
+- **Observation:** `layout_limit` on 10/10 pages, zero proposals and 0/299 annotated rows matched; one slot had no ALTO box. No order pairs. More than 99.6% of every page was below gray 208; facing pages may share a writer.
+- **Impact / next:** Preserve limits and baseline; test background normalization separately. This is development row localization, not cell accuracy, OCR or US census evidence.
+
+## E13 — Local VLM structured extraction
+[Protocol](../../evaluation/VLM.md#protocol) · [Structured observations](../../evaluation/VLM.md#structured-development-observations-apple-silicon)
+- **Hypothesis / method:** Read full pages even when the line detector abstains. `synthetic-vlm-v1` uses Qwen3-VL-2B-Instruct Q4_K_M (Q8_0 projector), llama.cpp b13842 on Apple Silicon, fixed schema prompt, grammar and Rust validation. Compare a role-informed census strip arm and localized Vision control.
+- **Observation:** Two runs agreed: whole-page verbatim 6/6 census, 3/3 registration and 4/4 marriage. Detected strips scored 5/6 (added accent); prompt and visual context both changed. Vision scored 6/6, 0/3 and 0/4; the forms were blocked before OCR. Occupation stayed blank, and the unrelated letter elicited no records. Generic JSON with verbal lists failed validation on all three forms; explicit empty templates helped during prompt development.
+- **Impact / next:** Freeze prompts and test new forms; neither valid JSON nor this blocked control establishes superior recognition, and the whole-page output has no line coordinates.
+
+## E14 — Local VLM independent plain text
+[Dual-output observations](../../evaluation/VLM.md#dual-output-observations-apple-silicon)
+- **Hypothesis / method:** A separate full-page text prompt can preserve content outside the schema. `synthetic-vlm-v2` uses the same local runtime as E13, independent calls and nonempty line strings after empty-string repetition truncated a letter reply.
+- **Observation:** Two runs agreed. Raw/normalized character edits: census 7/127 and 0/127; registration 2/176 and 0/174; marriage 3/192 and 1/190; letter 4/71 and 4/71. Structured fields were 13/13 verbatim; text was verbatim on 0/4 pages. Text added a marriage-name accent and an extra word on the letter, which had no structured records.
+- **Impact / next:** Keep drafts separate and review against the image; test truncation and omissions on new inputs.
+
+## E15 — One-off cloud synthetic comparison
+[Cloud result](../../evaluation/VLM.md#one-off-synthetic-cloud-comparison)
+- **Hypothesis / method:** Larger models may improve whole-page text without improving exact fields. Separately authorized run at `0e0c800d`: four native-font pages × two independent prompts × three fixed routes; no retries or fallback. Same validator and scorers as local, but JSON mode differs from local grammar.
+- **Observation:** 24/24 replies validated. Verbatim fields, raw edits /566, normalized edits /562: local 2B (earlier) 13/13, 16, 5; Qwen3-VL 235B Instruct (`deepinfra/fp8`) 12/13, 7, 3; Qwen4 35B `20261203` (`alibaba`) 11/13, 6, 2; Qwen4 Max `20261115` (`alibaba/us-east-1`) 12/13, 5, 1. No cloud model missed a populated field or asserted an extra. Each repeated its wrong field text in its independent transcription. Reconciled total: $0.01780514 for 27,612 input and 1,608 output tokens.
+- **Impact / next:** Agreement is not verification; four prompt-development pages do not rank historical performance. Observed costs do not guarantee future billing; no paid CI or sender was added.
+
+## E16 — Jev v1 style, form and single-line boxes
+[Protocol](../../evaluation/JEV.md#protocol) · [First measurements](../../evaluation/JEV.md#first-measurements)
+- **Hypothesis / method:** Separate form recognition, handwriting localization and style from engine choice. TypeSafe Jev 1.16 (`20261216`, `typesafe/zdr`) answers six-way style probes, form scores at 0.5 and one box per page at IoU ≥0.5. Compare policies post hoc using Vision and RevCity on nine original single-style crops, including Rust `script-slant-v2`.
+- **Observation:** Unpadded requests yielded 0/2 usable (HTTP 400); padded style probes 16/16, form decisions 4/4, single boxes 4/4 (mean IoU 0.871). Twenty billed decisions cost $0.000503118. Character edits over 57: always Vision 0, always RevCity 21, Rust policy 11, Jev policy 1, post-score oracle 0. Jev routed a correctly labeled cursive line to the worse reader.
+- **Impact / next:** No routing change. Freeze prompts, vary writers and image conditions, include zero and multiple handwritten targets, and compare OCR on actual detector boxes with failures and correction effort counted.
+
+## Exploratory notes — not reproducible benchmarks
+
+These separately authorized diagnostics used non-public material. The examples,
+raw outputs and identifiers are intentionally excluded. Do not pool these
+observations with the numbered development results.
+
+- **Whole pages vs panels:** Dense tables, dark borders and dividers defeated
+  automatic layout. Splitting panels or enlarging pixels sometimes recovered
+  more words, but the direction varied by reader. Valid structured responses
+  still disagreed on names and row associations. Shared word counts ignored
+  additions. Test paired page and crop conditions with ordered references.
+- **Blind names and signatures:** Isolating the ink, increasing scale, sharpening
+  or adding blank form context did not reliably resolve spelling across local
+  and cloud Qwen variants. Context was not a substitute for pen evidence.
+  Evaluate supplied-name verification separately, with absent-answer controls.
+- **Line preparation:** A guarded RevCity comparison varied padding, trimming,
+  straightening and rule removal. Even a one-pixel shear changed a reading;
+  removing rules sometimes made it worse. Freeze transforms before scoring.
+- **Decoder:** A [CTC probe](../decisions/003-recognition-uncertainty.md)
+  recovered a reference spelling below the top choice, not on every line.
+  Measure recall at a practical list size rather than showing a reviewer an
+  entire beam. Do not grade ambiguous signatures as known identities.

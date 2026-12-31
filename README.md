@@ -5,6 +5,9 @@ is to turn an authorized page image into a structured transcription draft for
 human review, without asking the researcher to label handwriting, draw line
 boxes or choose an OCR engine.
 
+See the [research journal](docs/research/README.md) for experiments, negative
+results, design decisions and questions we have not yet answered.
+
 **Available today:** the standalone `inkroute` planner takes labeled rectangles
 and returns an explicit plan for each one. It does **not** run recognizers,
 read images, or choose a winning transcription.

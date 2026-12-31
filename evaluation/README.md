@@ -1,5 +1,8 @@
 # Document evaluation
 
+For the results across protocols, see the [experiment log](../docs/research/experiment-log.md)
+and [engine comparison](../docs/research/engine-comparison.md).
+
 For the optional [POPP historical census layout pilot](POPP.md), use the
 separate public layout mode. It runs without OCR, never downloads data
 implicitly and does not put historical pages in the checkout.
