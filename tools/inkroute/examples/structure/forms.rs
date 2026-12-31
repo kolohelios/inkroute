@@ -9,16 +9,16 @@ pub(super) struct Forms {
     height: usize,
     review_required: bool,
     truncated: bool,
-    fields: Vec<Field>,
+    pub(super) fields: Vec<Field>,
 }
 #[derive(Serialize)]
-struct Field {
+pub(super) struct Field {
     id: usize,
     panel: usize,
     row: usize,
-    status: &'static str,
-    label: Option<Box4>,
-    value: Option<Box4>,
+    pub(super) status: &'static str,
+    pub(super) label: Option<Box4>,
+    pub(super) value: Option<Box4>,
 }
 struct Page<'a> {
     width: usize,
@@ -96,20 +96,33 @@ impl Page<'_> {
     // must occupy a large interior span; a clean white page is not a mask.
     fn mask(&self, x: usize, end: usize, top: usize, bottom: usize) -> Option<Box4> {
         for dark in [true, false] {
-            let solid = |v: u8| if dark { v < 12 } else { v == 255 };
             let mut start = None;
-            let inset = if dark {
-                (bottom - top) * 2 / 5
-            } else {
-                (bottom - top) / 4
-            };
+            let inset = (bottom - top) / 4;
+            // Solid black strokes can sit well above or below mid-band.
+            // Require a common vertical span across the whole candidate.
+            let mut span = (top, bottom);
             for u in x..=end {
-                if u < end
-                    && (top + inset..bottom - inset).all(|v| solid(self.gray[v * self.width + u]))
-                {
+                let hit = if u == end {
+                    false
+                } else if dark {
+                    let black = |v: &usize| self.gray[*v * self.width + u] < 12;
+                    let first = (top..bottom).find(black).unwrap_or(bottom);
+                    let last = (first..bottom).take_while(black).count() + first;
+                    let next = (span.0.max(first), span.1.min(last));
+                    if next.1.saturating_sub(next.0) * 5 >= bottom - top {
+                        span = next;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    (top + inset..bottom - inset).all(|v| self.gray[v * self.width + u] == 255)
+                };
+                if hit {
                     start.get_or_insert(u);
                     continue;
                 }
+                span = (top, bottom);
                 if let Some(left) = start.take() {
                     if u - left < 60 || left <= x + 4 || u + 4 >= end {
                         continue;

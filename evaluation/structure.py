@@ -55,14 +55,16 @@ def _validate(report, size):
     return report
 
 
-def _detect(detector: Path, image: Image.Image, *, connections=False, fields=False) -> dict:
+def _detect(detector: Path, image: Image.Image, *, connections=False, fields=False, mixed=False) -> dict:
     """Run the trusted detector with only a clean RGB PNG on stdin."""
     clean = Image.new("RGB", image.size)
     clean.paste(image.convert("RGB"))
+    flags = [flag for flag, enabled in (("--connections", connections), ("--fields", fields),
+                                        ("--mixed", mixed)) if enabled]
     with BytesIO() as png:
         clean.save(png, format="PNG")
         result = subprocess.run(
-            [str(detector.resolve())] + (["--connections"] if connections else ["--fields"] if fields else []),
+            [str(detector.resolve()), *flags],
             input=png.getvalue(), stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, env={}, timeout=TIMEOUT, check=True,
         )

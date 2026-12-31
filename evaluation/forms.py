@@ -75,9 +75,14 @@ def review(image, report, *, local_reader=None, engine=None):
     _check((local_reader is None and engine is None) or
            (callable(local_reader) and isinstance(engine, str) and engine.strip()))
     gray = image.convert('L')
+    return _annotate(report, lambda f, key: _read(gray, f[key], local_reader), engine)
+
+
+def _annotate(report, read, engine):
+    """Apply the same withholding and context rules to validated layouts."""
     rows = []
     for f in report['fields']:
-        label = _read(gray, f['label'], local_reader)
+        label = read(f, 'label')
         key = ' '.join((label['text'] or '').casefold().split())
         identifier = re.search(r'\b(social security|ssn|passport|national id)\b', key)
         medical = re.search(r'\b(blood|illness\w*|medical|pregnan\w*|hereditary|rh|prenatal)\b', key)
@@ -89,7 +94,7 @@ def review(image, report, *, local_reader=None, engine=None):
         elif f['status'] == 'label_only':
             value = dict(state='no_entry_detected', text=None)
         else:
-            value = _read(gray, f['value'], local_reader)
+            value = read(f, 'value')
         # These are questions for review, never findings of blankness or illegibility.
         alternatives = {'no_entry_detected': ['blank', 'missed_entry', 'heading'],
                         'unread': ['illegible', 'recognition_miss', 'nontext'],

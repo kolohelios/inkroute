@@ -9,15 +9,15 @@ pub(super) struct Diagram {
     height: usize,
     review_required: bool,
     truncated: bool,
-    nodes: Vec<Node>,
+    pub(super) nodes: Vec<Node>,
     links: Vec<Link>,
     unresolved: Vec<usize>,
 }
 #[derive(Serialize)]
-struct Node {
-    id: usize,
-    bounds: Box4,
-    ink: &'static str,
+pub(super) struct Node {
+    pub(super) id: usize,
+    pub(super) bounds: Box4,
+    pub(super) ink: &'static str,
 }
 #[derive(Serialize)]
 struct Link {
