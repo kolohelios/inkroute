@@ -1,0 +1,676 @@
+//! Offline, read-only rendering. Report strings are only ever written as text.
+
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+
+const CSS: &str = include_str!("review/page.css");
+// Hash the exact bytes between <style> and </style> after editing page.css:
+// openssl dgst -sha256 -binary review/page.css | openssl base64 -A
+const CSS_HASH: &str = "whwwyVfK3m30fQ21CxXYTytho1z2YHOTVGA5q3LUYd0=";
+
+// In triage order. These static keys are safe CSS class names.
+const STATUSES: &[(&str, &str)] = &[
+    ("disagreement", "Disagreement"),
+    ("failed", "Failed"),
+    ("limit", "Limit reached"),
+    ("unread", "Unread"),
+    ("withheld", "Withheld"),
+    ("unexamined", "Unexamined"),
+    ("unknown", "Unknown status"),
+    ("candidate", "Candidate only"),
+    ("no_mark", "No mark detected"),
+];
+
+fn status_index(key: &str) -> usize {
+    STATUSES.iter().position(|&(k, _)| k == key).unwrap_or(6)
+}
+
+fn plain(value: &Value) -> &str {
+    value.as_str().unwrap_or("")
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn number(value: &Value) -> Option<u32> {
+    u32::try_from(value.as_u64()?).ok()
+}
+
+fn text(out: &mut String, input: &str) {
+    let mut start = 0;
+    for (i, ch) in input.char_indices() {
+        let replacement = match ch {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            '\'' => "&#39;",
+            '\n' => "<br>",
+            // Expose controls and invisible formatting, including bidi marks,
+            // embeddings, overrides, isolates and deprecated directional controls.
+            c if c.is_control()
+                || matches!(c,
+                    '\u{00AD}' | '\u{034F}' | '\u{0600}'..='\u{0605}' | '\u{061C}' | '\u{06DD}' |
+                    '\u{070F}' | '\u{0890}'..='\u{0891}' | '\u{08E2}' | '\u{115F}'..='\u{1160}' |
+                    '\u{17B4}'..='\u{17B5}' |
+                    '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' |
+                    '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}' |
+                    '\u{FFF9}'..='\u{FFFB}' | '\u{110BD}' | '\u{110CD}' | '\u{13430}'..='\u{1343F}' |
+                    '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E007F}'
+                ) =>
+            {
+                out.push_str(&input[start..i]);
+                let _ = write!(out, "⟦U+{:04X}⟧", u32::from(c));
+                start = i + ch.len_utf8();
+                continue;
+            }
+            _ => continue,
+        };
+        out.push_str(&input[start..i]);
+        out.push_str(replacement);
+        start = i + ch.len_utf8();
+    }
+    out.push_str(&input[start..]);
+}
+
+fn base64(out: &mut String, bytes: &[u8]) {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut chunks = bytes.chunks_exact(3);
+    for chunk in chunks.by_ref() {
+        let [a, b, c] = [chunk[0], chunk[1], chunk[2]];
+        for i in [
+            a >> 2,
+            (a & 3) << 4 | b >> 4,
+            (b & 15) << 2 | c >> 6,
+            c & 63,
+        ] {
+            out.push(char::from(ALPHABET[usize::from(i)]));
+        }
+    }
+    let tail = chunks.remainder();
+    if let [a, rest @ ..] = tail {
+        let b = rest.first().copied().unwrap_or(0);
+        out.push(char::from(ALPHABET[usize::from(*a >> 2)]));
+        out.push(char::from(ALPHABET[usize::from((*a & 3) << 4 | b >> 4)]));
+        out.push(if rest.is_empty() {
+            '='
+        } else {
+            char::from(ALPHABET[usize::from((b & 15) << 2)])
+        });
+        out.push('=');
+    }
+}
+
+struct Item<'a> {
+    id: u32,
+    bounds: Option<[u32; 4]>,
+    status: usize,
+    value: &'a Value,
+}
+
+fn bounds(value: &Value, width: u32, height: u32) -> Option<[u32; 4]> {
+    let [x, y, w, h] = list(value) else {
+        return None;
+    };
+    let (x, y, w, h) = (number(x)?, number(y)?, number(w)?, number(h)?);
+    if w == 0 || h == 0 || x.checked_add(w)? > width || y.checked_add(h)? > height {
+        return None;
+    }
+    Some([x, y, w, h])
+}
+
+struct Path<'a> {
+    upper: u32,
+    lower: u32,
+    continuation: &'a str,
+    points: Vec<(u32, u32)>,
+}
+
+fn paths<'a>(value: &'a Value, ids: &HashSet<u32>, width: u32, height: u32) -> Vec<Path<'a>> {
+    list(value)
+        .iter()
+        .filter_map(|value| {
+            let (upper, lower) = (number(&value["upper"])?, number(&value["lower"])?);
+            if !ids.contains(&upper) || !ids.contains(&lower) {
+                return None;
+            }
+            let points: Vec<_> = list(&value["path"])
+                .iter()
+                .map(|point| {
+                    let [x, y] = list(point) else { return None };
+                    let (x, y) = (number(x)?, number(y)?);
+                    (x <= width && y <= height).then_some((x, y))
+                })
+                .collect::<Option<_>>()?;
+            Some(Path {
+                upper,
+                lower,
+                continuation: plain(&value["continuation"]),
+                points,
+            })
+        })
+        .collect()
+}
+
+fn source(
+    out: &mut String,
+    png: &[u8],
+    width: u32,
+    height: u32,
+    items: &[Item<'_>],
+    paths: &[Path<'_>],
+) {
+    out.push_str("<section class=\"panel source\" id=\"source\"><h2>Source image</h2><label><input type=\"checkbox\" id=\"clean\"> Hide annotations</label> <label><input type=\"checkbox\" id=\"zoom\"> Native size</label><figure>\
+                  <div class=\"image-scroll\" role=\"region\" aria-label=\"Scrollable marked source\" tabindex=\"0\">");
+    let _ = write!(out, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" \
+        viewBox=\"0 0 {width} {height}\" aria-label=\"Source image with numbered review regions\">\
+        <image aria-hidden=\"true\" width=\"{width}\" height=\"{height}\" href=\"data:image/png;base64,");
+    base64(out, png);
+    out.push_str("\"/>");
+    for item in items {
+        if let Some([x, y, w, h]) = item.bounds {
+            let (class, _) = STATUSES[item.status];
+            let _ = write!(
+                out,
+                "<rect class=\"box {class}\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"/>"
+            );
+        }
+    }
+    for (i, path) in paths.iter().enumerate() {
+        if path.points.len() < 2 {
+            continue;
+        }
+        let _ = write!(
+            out,
+            "<polyline class=\"route\" id=\"trace-{}\" points=\"",
+            i + 1
+        );
+        for (j, (x, y)) in path.points.iter().enumerate() {
+            if j != 0 {
+                out.push(' ');
+            }
+            let _ = write!(out, "{x},{y}");
+        }
+        out.push_str("\"/>");
+    }
+
+    // Use a local grid to keep badges legible when nested boxes share a corner.
+    // Placement work per item is bounded even on a very crowded page.
+    let max_id = items.iter().map(|item| item.id).max().unwrap_or(1);
+    let digits = f64::from(max_id.ilog10() + 1);
+    let font = (f64::from(width) / 45.0).min(f64::from(height) / 1.55);
+    let (bw, bh) = ((digits * 0.66 + 0.62) * font, 1.45 * font);
+    let (dx, dy) = (bw + font * 0.12, bh + font * 0.12);
+    let last_col = ((f64::from(width) - bw) / dx).max(0.0) as u32;
+    let last_row = ((f64::from(height) - bh) / dy).max(0.0) as u32;
+    let mut occupied = HashSet::new();
+    for item in items {
+        let Some([x, y, _, _]) = item.bounds else {
+            continue;
+        };
+        let id = item.id;
+        let (class, label) = STATUSES[item.status];
+        let (col, row) = (
+            ((f64::from(x) / dx).round() as u32).min(last_col),
+            ((f64::from(y) / dy).round() as u32).min(last_row),
+        );
+        let (c, r) = [
+            (0_i64, 0_i64),
+            (1, 0),
+            (0, 1),
+            (-1, 0),
+            (0, -1),
+            (1, 1),
+            (-1, 1),
+            (1, -1),
+            (-1, -1),
+            (2, 0),
+            (0, 2),
+            (-2, 0),
+            (0, -2),
+        ]
+        .into_iter()
+        .find_map(|(dc, dr)| {
+            let c = u32::try_from(i64::from(col) + dc).ok()?;
+            let r = u32::try_from(i64::from(row) + dr).ok()?;
+            (c <= last_col && r <= last_row && occupied.insert((c, r))).then_some((c, r))
+        })
+        .unwrap_or((col, row));
+        let (bx, by) = (f64::from(c) * dx, f64::from(r) * dy);
+        let (cx, cy, radius) = (bx + bw / 2.0, by + bh / 2.0, font * 0.25);
+        let _ = write!(out, "<line class=\"leader {class}\" x1=\"{x}\" y1=\"{y}\" x2=\"{cx:.3}\" y2=\"{cy:.3}\"/>\
+            <a class=\"marker {class}\" id=\"box-{id}\" href=\"#item-{id}\" aria-label=\"Item {id}: {label}\">\
+            <title>Item {id}: {label}</title><rect class=\"pin\" x=\"{bx:.3}\" y=\"{by:.3}\" width=\"{bw:.3}\" \
+            height=\"{bh:.3}\" rx=\"{radius:.3}\"/><text x=\"{cx:.3}\" y=\"{cy:.3}\" font-size=\"{font:.3}\" \
+            text-anchor=\"middle\" dominant-baseline=\"central\">{id}</text></a>");
+    }
+    out.push_str("</svg></div><figcaption>Choose a numbered badge to open its review item. Dashed lines show reported paths.\
+                  </figcaption></figure></section>");
+}
+
+fn status(out: &mut String, index: usize) {
+    let (class, label) = STATUSES[index];
+    let _ = write!(out, "<span class=\"status {class}\">{label}</span>");
+}
+
+fn metric(out: &mut String, label: &str, value: &Value) {
+    if let Some(n) = value.as_f64() {
+        let _ = write!(out, " <span class=\"muted\">· {label} {n:.4}</span>");
+    }
+}
+
+fn token(out: &mut String, value: &Value) {
+    out.push_str("<bdi class=\"token\">");
+    if let Some(s) = value.as_str().filter(|s| !s.is_empty()) {
+        text(out, s);
+    } else {
+        out.push_str("(empty)");
+    }
+    out.push_str("</bdi>");
+}
+
+fn candidates(out: &mut String, entries: &[Value], key: &str, metric_key: &str) {
+    out.push_str("<ul class=\"options\">");
+    for candidate in entries {
+        out.push_str("<li>");
+        token(out, &candidate[key]);
+        metric(out, metric_key, &candidate[metric_key]);
+        out.push_str("</li>");
+    }
+    out.push_str("</ul>");
+}
+
+fn alternatives(out: &mut String, value: &Value) {
+    let lines = list(&value["lines"]);
+    let words = list(&value["words"]);
+    let characters = list(&value["characters"]);
+    if lines.is_empty() && words.is_empty() && characters.is_empty() {
+        return;
+    }
+    out.push_str("<details><summary>Model alternatives</summary><p class=\"muted\">Scores are uncalibrated, not \
+                  confidence estimates. Word and character alternatives are not complete readings.");
+    metric(out, "retained path mass", &value["retained_mass"]);
+    metric(
+        out,
+        "mass with a different word count",
+        &value["incompatible_word_count_mass"],
+    );
+    out.push_str("</p>");
+    if !lines.is_empty() {
+        out.push_str("<details><summary>Complete alternative readings</summary>");
+        candidates(out, lines, "text", "mass");
+        out.push_str("</details>");
+    }
+    if !words.is_empty() {
+        let _ = write!(
+            out,
+            "<details><summary>Word alternatives ({})</summary><ol class=\"options\">",
+            words.len()
+        );
+        for word in words {
+            out.push_str("<li>Greedy word: ");
+            token(out, &word["text"]);
+            metric(out, "mass", &word["greedy_mass"]);
+            if let Some(count) = word["omitted_candidate_count"].as_u64().filter(|&n| n > 0) {
+                let _ = write!(out, " <span class=\"muted\">· {count} omitted</span>");
+                metric(out, "omitted mass", &word["omitted_mass"]);
+            }
+            let entries = list(&word["candidates"]);
+            if !entries.is_empty() {
+                candidates(out, entries, "text", "mass");
+            }
+            out.push_str("</li>");
+        }
+        out.push_str("</ol></details>");
+    }
+    if !characters.is_empty() {
+        let _ = write!(
+            out,
+            "<details><summary>Character alternatives ({})</summary><ol class=\"options\">",
+            characters.len()
+        );
+        for character in characters {
+            out.push_str("<li>Greedy symbol: ");
+            token(out, &character["symbol"]);
+            if let Some(peak) = character["peak_step"].as_u64() {
+                let _ = write!(out, " <span class=\"muted\">· peak step {peak}</span>");
+            }
+            metric(out, "emission", &character["emission"]);
+            metric(out, "blank emission", &character["blank"]);
+            let entries = list(&character["competitors"]);
+            if !entries.is_empty() {
+                candidates(out, entries, "symbol", "emission");
+            }
+            out.push_str("</li>");
+        }
+        out.push_str("</ol></details>");
+    }
+    out.push_str("</details>");
+}
+
+fn excerpt(out: &mut String, input: &str) {
+    out.push_str("<div class=\"excerpt\" dir=\"auto\">");
+    if input.is_empty() {
+        out.push_str("<span class=\"muted\">(empty)</span>");
+    } else {
+        text(out, input);
+    }
+    out.push_str("</div>");
+}
+
+fn role(value: &Value) -> &str {
+    match plain(&value["role"]) {
+        "band" => "Text band",
+        "node" => "Shape",
+        "body" => "Shape body",
+        "label" => "Label",
+        "value" => "Value",
+        "row" => "Row",
+        "text" => "Text",
+        "mask" => "Mask",
+        _ => "Other region",
+    }
+}
+
+fn item_card(out: &mut String, item: &Item<'_>, roles: &HashMap<u32, &str>, paths: &[usize]) {
+    let id = item.id;
+    let value = item.value;
+    let name = role(value);
+    let _ = write!(
+        out,
+        "<li><article class=\"item\" id=\"item-{id}\" tabindex=\"-1\">\
+        <header class=\"item-head\"><h3>{id} · {name}</h3>"
+    );
+    status(out, item.status);
+    out.push_str("</header>");
+    if item.status == status_index("unknown") {
+        out.push_str("<p>Reported status: ");
+        token(out, &value["status"]);
+        out.push_str("</p>");
+    }
+    out.push_str("<p class=\"muted\">");
+    if item.bounds.is_some() {
+        let _ = write!(out, "<a href=\"#box-{id}\">Locate item {id} on source</a>");
+    } else {
+        out.push_str("No source box available");
+    }
+    if let Some(source) = value["source"].as_u64() {
+        let _ = write!(out, " · Source index {source}");
+    }
+    out.push_str("</p>");
+    for tag in list(&value["sensitivity"]) {
+        out.push_str("<p>Possible sensitive content: ");
+        token(out, tag);
+        out.push_str("</p>");
+    }
+    let context = list(&value["context_ids"]);
+    if !context.is_empty() {
+        out.push_str(
+            "<details class=\"context\"><summary>Field context</summary><ul class=\"options\">",
+        );
+        for id in context.iter().filter_map(number) {
+            if let Some(name) = roles.get(&id) {
+                let _ = write!(out, "<li><a href=\"#item-{id}\">{id} · {name}</a></li>");
+            } else {
+                let _ = write!(out, "<li>Item {id} not in this report</li>");
+            }
+        }
+        out.push_str("</ul></details>");
+    }
+    if !paths.is_empty() {
+        out.push_str("<p>Paths:");
+        for n in paths {
+            let _ = write!(out, " <a href=\"#path-{n}\">Path {n}</a>");
+        }
+        out.push_str("</p>");
+    }
+    let attempts = list(&value["attempts"]);
+    if attempts.is_empty() {
+        out.push_str("<p class=\"muted\">No OCR attempts recorded.</p>");
+    } else {
+        let title = if attempts.len() > 1 {
+            "Competing OCR attempts"
+        } else {
+            "OCR attempt"
+        };
+        let _ = write!(
+            out,
+            "<details open><summary>{title} ({})</summary><ul class=\"readings\" role=\"list\">",
+            attempts.len()
+        );
+        for attempt in attempts {
+            out.push_str("<li><h4>");
+            if plain(&attempt["engine"]).is_empty() {
+                out.push_str("Unknown engine");
+            } else {
+                token(out, &attempt["engine"]);
+            }
+            out.push_str("</h4><p>Attempt status: ");
+            let index = status_index(plain(&attempt["status"]));
+            if STATUSES[index].0 == "unknown" {
+                token(out, &attempt["status"]);
+            } else {
+                status(out, index);
+            }
+            out.push_str("</p>");
+            if !attempt["failure"].is_null() {
+                token(out, &attempt["failure"]);
+            }
+            if let Some(reading) = attempt["text"].as_str() {
+                excerpt(out, reading);
+            } else {
+                out.push_str("<p class=\"muted\">No reading reported.</p>");
+            }
+            alternatives(out, &attempt["alternatives"]);
+            out.push_str("</li>");
+        }
+        out.push_str("</ul></details>");
+    }
+    out.push_str("</article></li>");
+}
+
+pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
+    let width = number(&report["width"]).unwrap_or(1).max(1);
+    let height = number(&report["height"]).unwrap_or(1).max(1);
+    let mut ids = HashSet::new();
+    let items: Vec<_> = list(&report["items"])
+        .iter()
+        .filter_map(|value| {
+            let id = number(&value["id"])?;
+            (id > 0 && ids.insert(id)).then(|| Item {
+                id,
+                bounds: bounds(&value["bounds"], width, height),
+                status: status_index(plain(&value["status"])),
+                value,
+            })
+        })
+        .collect();
+    let paths = paths(&report["links"], &ids, width, height);
+    let roles: HashMap<_, _> = items
+        .iter()
+        .map(|item| (item.id, role(item.value)))
+        .collect();
+    let mut path_refs = HashMap::<u32, Vec<usize>>::new();
+    for (i, path) in paths.iter().enumerate() {
+        path_refs.entry(path.upper).or_default().push(i + 1);
+        if path.lower != path.upper {
+            path_refs.entry(path.lower).or_default().push(i + 1);
+        }
+    }
+    let mut groups = [const { Vec::new() }; STATUSES.len()];
+    for item in &items {
+        groups[item.status].push(item);
+    }
+
+    let mut out = String::with_capacity(
+        png.len()
+            .div_ceil(3)
+            .saturating_mul(4)
+            .saturating_add(CSS.len())
+            .saturating_add(transcript.len()),
+    );
+    let _ = write!(out, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+        <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; \
+        style-src 'sha256-{CSS_HASH}'; base-uri 'none'; form-action 'none'\">\
+        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+        <title>Inkroute · Draft review</title><style>{CSS}</style></head><body>\
+        <header class=\"mast\" id=\"top\"><div class=\"shell\"><p class=\"eyebrow\">Inkroute / Offline review</p>\
+        <h1>Review required</h1><p>Compare the draft with the source. No reading or path has been approved.</p>\
+        <nav aria-label=\"On this page\"><a href=\"#summary\">Summary</a><a href=\"#source\">Source</a>\
+        <a href=\"#items\">Review items</a><a href=\"#paths\">Paths</a><a href=\"#draft\">Draft text</a></nav></div></header>\
+        <main class=\"shell\"><section class=\"panel\" id=\"summary\"><h2>Review summary</h2>\
+        <p>{} items · {} paths · Layout: ", items.len(), paths.len());
+    if plain(&report["layout"]).is_empty() {
+        out.push_str("Not reported");
+    } else {
+        token(&mut out, &report["layout"]);
+    }
+    out.push_str("</p>");
+    if report["truncated"].as_bool() == Some(true) {
+        out.push_str("<p class=\"notice\"><strong>Truncated report.</strong> Some regions or readings may be missing; \
+                      absence is not evidence that an area is blank.</p>");
+    }
+    if !items.is_empty() {
+        out.push_str("<p class=\"muted\">Start with disagreements and coverage gaps. Counts link to the first item in each group.</p>\
+                      <ul class=\"status-list\" role=\"list\">");
+        for (i, group) in groups.iter().enumerate() {
+            if let Some(first) = group.first() {
+                let _ = write!(out, "<li><a href=\"#item-{}\">", first.id);
+                status(&mut out, i);
+                let _ = write!(out, " {}</a></li>", group.len());
+            }
+        }
+        out.push_str("</ul>");
+    }
+    out.push_str("</section><div class=\"columns\">");
+    source(&mut out, png, width, height, &items, &paths);
+    out.push_str("<section id=\"items\"><h2>Review items</h2>");
+    if items.is_empty() {
+        out.push_str("<p>No review items reported.</p>");
+    } else {
+        out.push_str("<p class=\"muted\">Grouped by status. Item numbers match the source badges, not reading order.</p>\
+                      <ul class=\"cards\" role=\"list\">");
+        for item in groups.into_iter().flatten() {
+            let refs = path_refs.get(&item.id).map_or(&[][..], Vec::as_slice);
+            item_card(&mut out, item, &roles, refs);
+        }
+        out.push_str("</ul>");
+    }
+    out.push_str("</section></div><div class=\"columns\"><section class=\"panel\" id=\"paths\"><h2>Reported paths</h2>");
+    if paths.is_empty() {
+        out.push_str("<p>No paths reported.</p>");
+    } else {
+        out.push_str("<p class=\"muted\">Visible connection proposals only. They do not establish relationships.</p><ol class=\"path-list\">");
+        for (i, path) in paths.iter().enumerate() {
+            let (n, upper, lower) = (i + 1, path.upper, path.lower);
+            let _ = write!(out, "<li id=\"path-{n}\" tabindex=\"-1\">Upper <a href=\"#item-{upper}\">item {upper}</a> \
+                → lower <a href=\"#item-{lower}\">item {lower}</a> · Continuation: ");
+            if path.continuation.is_empty() {
+                out.push_str("not reported");
+            } else {
+                out.push_str("<bdi>");
+                text(&mut out, path.continuation);
+                out.push_str("</bdi>");
+            }
+            if path.points.len() >= 2 {
+                let _ = write!(
+                    out,
+                    " · <a href=\"#trace-{n}\">Trace path {n} on source</a>"
+                );
+            }
+            out.push_str("</li>");
+        }
+        out.push_str("</ol>");
+    }
+    out.push_str("</section><section class=\"panel\" id=\"draft\"><h2>Draft text</h2>\
+                  <p class=\"muted\">Unverified. Check against the image and review items before use.</p>");
+    excerpt(&mut out, transcript);
+    out.push_str("</section></div><footer class=\"muted\">Read-only snapshot · <a href=\"#top\">Back to top</a>\
+                  </footer></main></body></html>");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn base64_handles_all_tail_lengths() {
+        for (input, encoded) in [
+            (&b""[..], ""),
+            (b"f", "Zg=="),
+            (b"hi", "aGk="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"\xff\xef\x00", "/+8A"),
+        ] {
+            let mut out = "data:,".to_owned();
+            base64(&mut out, input);
+            assert_eq!(&out[6..], encoded);
+        }
+    }
+
+    #[test]
+    fn only_trusted_markup_and_local_links() {
+        let hostile =
+            "</style><img src=https://example.invalid>\"'&\u{202e}\u{2067}\0\u{85}\t\nnext";
+        let report = json!({
+            "width": 100, "height": 100, "review_required": true, "truncated": true, "layout": hostile,
+            "items": [{"id": 1, "role": "band", "bounds": [0, 0, 20, 10], "status": "candidate",
+                       "source": 0, "context_ids": [2], "attempts": [
+                           {"engine": hostile, "status": hostile, "text": hostile, "alternatives": {
+                               "lines": [{"text": hostile, "mass": 0.2}],
+                               "words": [{"text": "greedy word", "candidates": [{"text": hostile, "mass": 0.1}]}],
+                               "characters": [{"symbol": "a", "competitors": [{"symbol": hostile, "emission": 0.1}]}]
+                           }}]},
+                      {"id": 2, "role": "label", "bounds": [2, 20, 30, 10], "status": "disagreement",
+                       "attempts": [{"engine": "Engine A", "status": "unread", "text": null},
+                                    {"engine": "Engine B", "status": "failed", "text": null}]}],
+            "links": [{"upper": 1, "lower": 2, "path": [[2, 3], [4, 20]], "continuation": hostile}]
+        });
+        let html = render(b"foo", &report, hostile);
+        assert!(html.contains("default-src 'none'; img-src data:; style-src 'sha256-"));
+        assert_eq!(html.matches("</style>").count(), 1);
+        assert!(!html.contains("<img src="));
+        assert!(!html.contains(['\u{202e}', '\u{2067}', '\0', '\u{85}', '\t']));
+        assert_eq!(
+            html.matches(
+                "&lt;/style&gt;&lt;img src=https://example.invalid&gt;&quot;&#39;&amp;\
+            ⟦U+202E⟧⟦U+2067⟧⟦U+0000⟧⟦U+0085⟧⟦U+0009⟧<br>next"
+            )
+            .count(),
+            9
+        );
+        assert!(html.contains("data:image/png;base64,Zm9v"));
+        assert!(html.contains("id=\"box-1\" href=\"#item-1\""));
+        assert!(html.contains("href=\"#box-1\""));
+        assert!(html.contains("href=\"#item-2\">2 · Label"));
+        assert!(html.contains("id=\"trace-1\" points=\"2,3 4,20\""));
+        assert!(html.contains("href=\"#path-1\""));
+        assert!(html.contains("href=\"#trace-1\""));
+        assert!(html.contains("Truncated report"));
+        assert!(html.contains("Competing OCR attempts (2)"));
+        assert!(html.contains("Word alternatives (1)"));
+        assert!(html.contains("Character alternatives (1)"));
+        assert!(html.find("id=\"item-2\"").unwrap() < html.find("id=\"item-1\"").unwrap());
+    }
+
+    #[test]
+    fn missing_or_invalid_geometry_does_not_make_dead_source_links() {
+        let report = json!({"width": 10, "height": 10, "items": [
+            {"id": 1, "bounds": [9, 9, 2, 2], "status": "limit", "context_ids": [3]},
+            {"id": 1, "bounds": [0, 0, 5, 5]},
+            {"id": "<bad>"}
+        ], "links": [{"upper": 1, "lower": 3, "path": [[0, 0], [5, 5]]}]});
+        let html = render(&[], &report, "");
+        assert!(html.contains("Limit reached"));
+        assert!(html.contains("Item 3 not in this report"));
+        assert!(html.contains("No paths reported"));
+        assert!(html.contains("No source box available"));
+        assert!(!html.contains("#box-1"));
+        assert_eq!(html.matches("id=\"item-1\"").count(), 1);
+    }
+}

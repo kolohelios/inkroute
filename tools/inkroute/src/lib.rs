@@ -4,6 +4,8 @@
 
 #[cfg(feature = "local-recognition")]
 pub mod authorization;
+#[cfg(feature = "draft-png")]
+pub mod dense_grid;
 pub mod deskew;
 pub mod draft;
 #[cfg(feature = "local-recognition")]
@@ -17,6 +19,8 @@ pub mod png;
 #[cfg(feature = "local-recognition")]
 mod report;
 pub mod script;
+#[cfg(feature = "draft-png")]
+pub mod structure;
 mod worker;
 
 use std::path::Path;

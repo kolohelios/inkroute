@@ -3,22 +3,22 @@ use super::{Box4, Report, MAX};
 use serde::Serialize;
 
 #[derive(Serialize)]
-pub(super) struct Forms {
-    version: u8,
-    width: usize,
-    height: usize,
-    review_required: bool,
-    truncated: bool,
-    pub(super) fields: Vec<Field>,
+pub struct Forms {
+    pub version: u8,
+    pub width: usize,
+    pub height: usize,
+    pub review_required: bool,
+    pub truncated: bool,
+    pub fields: Vec<Field>,
 }
 #[derive(Serialize)]
-pub(super) struct Field {
-    id: usize,
-    panel: usize,
-    row: usize,
-    pub(super) status: &'static str,
-    pub(super) label: Option<Box4>,
-    pub(super) value: Option<Box4>,
+pub struct Field {
+    pub id: usize,
+    pub panel: usize,
+    pub row: usize,
+    pub status: &'static str,
+    pub label: Option<Box4>,
+    pub value: Option<Box4>,
 }
 struct Page<'a> {
     width: usize,
@@ -194,6 +194,17 @@ impl Page<'_> {
 }
 
 impl Forms {
+    pub(super) fn empty(report: &Report) -> Self {
+        Self {
+            version: 1,
+            width: report.width,
+            height: report.height,
+            review_required: true,
+            truncated: report.truncated,
+            fields: vec![],
+        }
+    }
+
     fn push(
         &mut self,
         panel: usize,
@@ -296,15 +307,16 @@ impl Forms {
     }
 }
 
-pub(super) fn propose(report: &Report, gray: &[u8], rgb: &[u8]) -> Forms {
-    let mut out = Forms {
-        version: 1,
-        width: report.width,
-        height: report.height,
-        review_required: true,
-        truncated: report.truncated,
-        fields: vec![],
-    };
+/// Propose fields from ruled regions without reading their text.
+///
+/// Use a report from [`super::detect`] and its original row-major grayscale
+/// and RGB buffers. Invalid dimensions, buffer lengths, region count or bounds
+/// yield no proposals.
+pub fn propose(report: &Report, gray: &[u8], rgb: &[u8]) -> Forms {
+    let mut out = Forms::empty(report);
+    if !report.valid_for(gray) || rgb.len() != 3 * gray.len() {
+        return out;
+    }
     let page = Page {
         width: report.width,
         gray,
