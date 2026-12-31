@@ -382,6 +382,7 @@ fn role(value: &Value) -> &str {
         "label" => "Label",
         "value" => "Value",
         "row" => "Row",
+        "writing" => "Possible writing line",
         "text" => "Text",
         "mask" => "Mask",
         _ => "Other region",

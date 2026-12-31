@@ -52,13 +52,26 @@ rasterizer before this command; coordinates refer to the supplied PNG.
   visible path hypotheses, never relationships. Label-only does not mean blank;
   no detected mark, unread, withheld, failed and unexamined are different.
 
-The `local-page-v5` router tests dense ruling before generic forms. Ten or more candidate
+The `local-page-v6` router tests dense ruling before generic forms. Ten or more candidate
 rows use up to 24 full-width bands: up to three header slices, up to 20
 row groups split at mid-width rule positions, and a footer. This leaves at
 least eight slots in the first batch for separate writing windows. Later
 batches continue through the remaining windows in order. A row's `context_ids`
 point to overlapping bands, **not** verified readings of that row or its cells.
 Skew can still cut through text.
+
+On a mixed page, tinted paper can look like one large diagram shape. If a
+single proposed node spans at least 80% of both axes, with no detected form
+fields or truncated structure, `paper-projection-v1` looks for repeated bands
+of broken dark strokes inside it. The original node, body and broad bands
+remain. Extra `writing` items are possible lines, not a second transcription.
+Their one-based `source` indexes `paper_lines.lines`; `context_ids` links to
+the original node. Their script estimates use the same classifier as print
+layout. At most the first three eligible cursive windows add RevCity pairs
+when installed, since each worker startup consumes the shared deadline. The
+usual attempt, comparison and crop limits still apply. Short inscriptions,
+columns, skew, tall ascenders and overlapping strokes can defeat this method.
+See [historical development evaluation](../evaluation/BENTHAM.md).
 
 Otherwise the router considers mixed forms, filled and repeated outlined shapes,
 connectors, and native print lines/cells. For broad colored rims it can localize
@@ -129,7 +142,8 @@ and `INKROUTE_TROCR_PIN` (independently recorded digest) explicitly authorizes
 `cursive-conflict-v1`. Both are unset by default. Configuration and pin checks
 apply even on pages with no eligible lines. No new command or manual crop.
 
-Only a non-grid print-layout line classified as cursive, with at least four
+Only a non-grid print-layout line or supplemental paper window classified
+as cursive, with at least four
 letters in the Vision reading, can qualify. A successful pair must disagree
 on words (`reader_disagreement`); for Vision alone the localized wording must
 be absent from all overlapping readable bands (`band_mismatch`). Compare

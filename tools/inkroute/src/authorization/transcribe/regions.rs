@@ -32,11 +32,25 @@ pub(super) fn add(items: &mut Vec<Item>, role: &'static str, source: usize, boun
     id
 }
 
+fn classify(page: &Page, [x, y, w, h]: Box4) -> Result<crate::script::Classification, Abort> {
+    let width = page.width as usize;
+    let pixels: Vec<_> = (y..y + h)
+        .flat_map(|r| {
+            page.pixels[r * width + x..r * width + x + w]
+                .iter()
+                .copied()
+        })
+        .collect();
+    Ok(Crop::new(w as u32, h as u32, &pixels)
+        .map_err(|_| Abort::InvalidCrop)?
+        .classify_script())
+}
+
 pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value), Abort> {
     let (width, height) = (page.width as usize, page.height as usize);
     let grid = dense_grid::detect(page);
     let mut items = Vec::new();
-    let mut report = json!({"version":1,"policy":"local-page-v5","width":width,"height":height,
+    let mut report = json!({"version":1,"policy":"local-page-v6","width":width,"height":height,
         "layout":"mixed","truncated":false,"review_required":true,"cloud_allowed":false,
         "calibrated":false,"links":[],"coordinates":"source_xywh_half_open"});
     // A dense grid is an alternative segmentation, not hundreds of independent
@@ -123,17 +137,8 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
         let mut groups = Vec::new();
         for (i, line) in print.review.lines().iter().enumerate() {
             let bounds = line.bounds.map(|n| n as usize);
-            let [x, y, w, h] = bounds;
-            let pixels: Vec<_> = (y..y + h)
-                .flat_map(|r| {
-                    page.pixels[r * width + x..r * width + x + w]
-                        .iter()
-                        .copied()
-                })
-                .collect();
-            let class = Crop::new(w as u32, h as u32, &pixels)
-                .map_err(|_| Abort::InvalidCrop)?
-                .classify_script();
+            let [_, _, w, h] = bounds;
+            let class = classify(page, bounds)?;
             let id = add(&mut items, "text", i + 1, bounds);
             items[id - 1].compare =
                 !matches!(class.kind, crate::script::Kind::Print) && w >= h && w <= 16 * h;
@@ -221,6 +226,30 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
         })
         .collect();
     report["links"] = Value::Array(links);
+    if nodes.len() == 1 && plan.forms.fields.is_empty() && report["truncated"] == false {
+        let node = *nodes.values().next().ok_or(Abort::InvalidReport)?;
+        let bounds = items[node - 1].bounds;
+        let mut evidence = vec![];
+        let mut pairs = 0;
+        for (index, b) in super::paper::lines(page, bounds).into_iter().enumerate() {
+            let [_, _, w, h] = b;
+            let class = classify(page, b)?;
+            let id = add(&mut items, "writing", index + 1, b);
+            let item = &mut items[id - 1];
+            item.context_ids.push(node);
+            item.cursive =
+                matches!(class.kind, crate::script::Kind::CursiveLine) && w >= h && w <= 16 * h;
+            // Guarded startup per line is expensive. Sample at most three
+            // new pairs, leaving room for the other readers and the deadline.
+            item.compare = pairs < 3 && item.cursive;
+            pairs += usize::from(item.compare);
+            evidence.push(json!({"item_id":id,"classification":class}));
+        }
+        if !evidence.is_empty() {
+            report["paper_lines"] =
+                json!({"policy":"paper-projection-v1","node_item_id":node,"lines":evidence});
+        }
+    }
     Ok((items, report))
 }
 
