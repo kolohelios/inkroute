@@ -36,6 +36,13 @@ Allow a whole span to remain unresolved. Never turn scores from different
 workers or crop variants into a single uncalibrated probability. Keep identity
 resolution and human corrections outside recognition.
 
+For [signatures and marks](../../ROADMAP.md#signatures-and-marks), do not
+require a sequence of letters at all. Preserve the region and distinguish a
+possible signature role from a literal reading. A cross is not evidence for a
+particular surname. Do not seed a signature reading from the printed name or
+penalize a deliberate abstention against an identity supplied by a researcher.
+Report missed marks separately so abstaining on every region cannot pass.
+
 Before shipping, test insertions, deletions, repeated characters, ambiguous
 spaces and unknown glyphs on independent writers. Measure top-k coverage,
 wrong high-confidence readings and reviewer time separately from first-pass

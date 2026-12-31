@@ -49,6 +49,22 @@ split, merge, reorder or exclude regions and request a new reading within a
 fresh grant. Distinguish those overrides from automatic findings. Preserve
 prior candidates for comparison in the caller, not an Inkroute database.
 
+### Signatures and marks
+
+Separate **what is visible** from **what the region might be for**. A printed
+signature line can be empty. A cross may be a mark, a cancellation or a letter.
+A flourish may be intentionally unreadable. A proposed signature region should
+retain its source location and visible marks even when no name can be read.
+Offer a literal reading only where supported; otherwise flag the mark for
+review without inserting a presumed name into plain text or extracted fields.
+A blank, a visible but unreadable mark and an unexamined region are distinct.
+Never infer whether someone signed, who made a mark or why.
+
+Evaluate mark detection and false positives separately from name accuracy.
+Use independently readable name entries for spelling tests, not a presumed
+signer's identity. Include blank lines, crosses, initials, scrawls and unrelated
+strokes. Finding an ambiguous mark and declining to name it can be correct.
+
 ## Rust-first engine
 
 Put new recognition and reconstruction logic in the Rust library behind the
