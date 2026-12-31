@@ -104,6 +104,12 @@ IDs identify experiments, not releases. Unless noted, these are development fixt
 - **Observation:** Counts 8/8 despite six raw boxes on the two negative pages. Original proposals matched 10/12 lines; Vision read 6/12 exactly, or 10/12 with context. Refinement matched 12/12, but tight crops lost punctuation (5/12 exact); adding context reached 12/12. Eight calls cost $0.000442407. No new paid calls for refinement or OCR.
 - **Impact / next:** Keep localization boundaries separate from the pixels used for OCR. Freeze the adjustment before testing unfamiliar hands, crowded rows, nearby print and pages outside the count range. Post-hoc development result, not an automatic routing rule.
 
+## E18 — Does the margin help, or does Vision just need space?
+[Paired stress test and replay](../../evaluation/JEV-CROWD.md)
+- **Hypothesis / method:** Compare tight, white and real margins on 12 E17 cursive targets. Add neighboring print or rules without changing the targets. Freeze E17 boxes, then rerun local refinement from the same Jev proposals. No new inference on Jev.
+- **Observation:** White padding alone recovered all seven tight-crop misses on clean lines. With a note below, 12 pixels of source context gave 11/12 exact at fixed bounds but 4/12 after refinement, despite 12/12 localization. A post-hoc split restored 12/12 there, failed to address side labels (5/12) and clipped a genuine punctuation mark in a constructed negative.
+- **Impact / next:** Preserve the unmodified proposal and competing crops. Measure imported text and clipped marks, not just overlap. Test blind proposals on unfamiliar pages before changing the engine.
+
 ## Exploratory notes — not reproducible benchmarks
 
 These separately authorized diagnostics used non-public material. The examples,

@@ -34,7 +34,10 @@ problems: the box questions returned rectangles even on blank fields, and
 sharper geometry alone did not improve exact line readings. A separate count
 suppressed the empty-page proposals. After local adjustment, giving OCR a
 little surrounding image restored punctuation without enlarging the box used
-for attribution. Nearby print could reverse the benefit on denser pages.
+for attribution. The [crowding probe](../../evaluation/JEV-CROWD.md) found that white padding
+alone was sufficient on the clean samples. Nearby printed notes confused
+boundary refinement more than the margin itself. All boxes still passed the
+overlap threshold even when Vision copied an extra word on eight lines.
 
 ## Agreement can repeat an error
 

@@ -87,6 +87,10 @@ runtime behavior.
   HTTP time 314.5 ms, excluding billing checks and local processing. Vision
   processed 72 distinct frames. No hosted billing is required for replay.
 
+The [crowded-crop follow-up](JEV-CROWD.md) holds Jev proposals fixed and
+introduces nearby print. It separates margin effects from changes to the
+local boundary adjustment.
+
 ## What we still need to break
 
 Tighter localization alone lost punctuation. Margins helped here, but can
