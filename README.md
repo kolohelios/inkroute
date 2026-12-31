@@ -8,7 +8,26 @@ boxes or choose an OCR engine.
 See the [research journal](docs/research/README.md) for experiments, negative
 results, design decisions and questions we have not yet answered.
 
-**Available today:** the standalone `inkroute` planner takes labeled rectangles
+**Try the experimental local transcription command** on macOS with Nix and
+Xcode Command Line Tools. From this checkout, set up the trusted worker and
+run a synthetic example outside the repository:
+
+```sh
+work=$(mktemp -d)
+nix build --no-update-lock-file .#draft --out-link "$work/package"
+export PATH="$work/package/bin:$PATH" INKROUTE_VISION="$work/vision"
+bash adapters/vision/swiftc.sh -warnings-as-errors adapters/vision/{VisionWorker,main}.swift -o "$INKROUTE_VISION"
+cp evaluation/register.png "$work/document.png"
+(cd "$work" && inkroute transcribe document.png && open document.inkroute/review.html)
+```
+
+[One authorized page](consumer/TRANSCRIBE.md) produces independent text,
+structured evidence and a read-only offline review. This example runs Vision
+only. With a verified RevCity installation, eligible lines automatically get
+independent readings and alternatives. No cloud routing. The review embeds
+the entire source image; keep it as private as the input.
+
+**Stable planner:** the standalone `inkroute` planner takes labeled rectangles
 and returns an explicit plan for each one. It does **not** run recognizers,
 read images, or choose a winning transcription.
 Separate [Apple Vision](tools/inkroute/SPEC.md#apple-vision-worker) and

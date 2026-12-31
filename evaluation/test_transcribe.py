@@ -1,0 +1,187 @@
+"""Packaged transcribe acceptance for Linux/macOS; set INKROUTE_DRAFT_BIN."""
+from hashlib import sha256
+import html
+import json
+import os
+from pathlib import Path
+import shlex
+import stat
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from PIL import Image, ImageDraw
+
+from evaluation.mixed_fixtures import fixtures
+
+TEXT = '<script src="https://ocr.invalid/payload.js"></script>&'
+FILES = {"transcription.txt", "extraction.json", "review.html"}
+ROLES = set("band node body label value row text mask".split())
+STATUSES = set("candidate disagreement unread failed limit withheld unexamined no_mark".split())
+WORKER = """
+import json, struct, sys
+assert sys.argv[1:] == ['--inkroute-worker-v1']
+frame = sys.stdin.buffer.read()
+magic, width, height = struct.unpack('>4sII', frame[:12])
+pixels = frame[12:]
+assert magic == b'INK1' and width > 0 and height > 0 and len(pixels) == width * height
+if 17 in pixels:
+    sys.exit(1)
+print(json.dumps({'version': 1, 'text': TEXT}))
+"""
+
+
+class TranscribeTests(unittest.TestCase):
+    def setUp(self):
+        self.binary = os.environ.get("INKROUTE_DRAFT_BIN", "")
+        if not self.binary and not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
+            self.skipTest("set INKROUTE_DRAFT_BIN to the packaged executable")
+        self.assertTrue(os.path.isabs(self.binary) and os.path.isfile(self.binary)
+                        and os.access(self.binary, os.X_OK), "expected an absolute executable")
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.png = self.root / "document.png"
+        self.bundle = self.root / "document.inkroute"
+        stub = self.root / "vision.py"
+        stub.write_text(f"TEXT = {TEXT!r}\n{WORKER}", encoding="utf-8")
+        # Use an absolute interpreter even when its path contains spaces.
+        self.worker = self.root / "vision"
+        python, script = (shlex.quote(str(p)) for p in (Path(sys.executable).absolute(), stub))
+        self.worker.write_text(f'#!/bin/sh\nexec {python} -IB {script} "$@"\n', encoding="utf-8")
+        self.worker.chmod(0o700)
+
+    def invoke(self, **config):
+        return subprocess.run(
+            [self.binary, "transcribe", self.png.name], cwd=self.root,
+            env={"INKROUTE_VISION": str(self.worker), **config}, stdin=subprocess.DEVNULL,
+            capture_output=True, timeout=30, umask=0,
+        )
+
+    def transcribe(self, image):
+        image.save(self.png)
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({p.name for p in self.bundle.iterdir()}, FILES)
+        self.assertEqual(stat.S_IMODE(self.bundle.stat().st_mode), 0o700)
+        for name in FILES:
+            self.assertEqual(stat.S_IMODE((self.bundle / name).stat().st_mode), 0o600)
+        report = json.loads(self.read("extraction.json"))
+        self.assertEqual((report["width"], report["height"]), image.size)
+        self.assertIs(report["review_required"], True)
+        self.assertIs(report["cloud_allowed"], False)
+        self.assertEqual(report["source_png_sha256"], sha256(self.png.read_bytes()).hexdigest())
+        self.assertLessEqual(sum(len(i["attempts"]) for i in report["items"]), 32)
+        self.assertIs(type(report["truncated"]), bool)
+        self.assertIsInstance(report["layout"], str)
+        items = report["items"]
+        ids = set(range(1, len(items) + 1))
+        self.assertEqual([item["id"] for item in items], sorted(ids))
+        for item in items:
+            self.assertIs(type(item["id"]), int)
+            self.assertIn(item["role"], ROLES)
+            self.assertIn(item["status"], STATUSES)
+            self.assertIs(type(item["source"]), int)
+            x, y, w, h = item["bounds"]
+            self.assertTrue(all(type(n) is int for n in item["bounds"]))
+            self.assertTrue(0 <= x < x + w <= image.width and 0 <= y < y + h <= image.height)
+            self.assertIsInstance(item["context_ids"], list)
+            self.assertTrue(ids.issuperset(item["context_ids"]))
+            self.assertIsInstance(item["attempts"], list)
+            for attempt in item["attempts"]:
+                self.assertIsInstance(attempt["engine"], str)
+                self.assertIsInstance(attempt["status"], str)
+                self.assertIsInstance(attempt["text"], (str, type(None)))
+                self.assertIsInstance(attempt["alternatives"], (dict, type(None)))
+        self.assertIsInstance(report["links"], list)
+        return report
+
+    def read(self, name):
+        return (self.bundle / name).read_text(encoding="utf-8")
+
+    def test_workshop_layout_and_offline_review(self):
+        name, image = next(fixtures())
+        self.assertEqual(name, "workshop_mixed")
+        report = self.transcribe(image)
+        roles = {item["id"]: item["role"] for item in report["items"]}
+        self.assertTrue({"band", "label", "node"}.issubset(roles.values()))
+        self.assertEqual(len(report["links"]), 4)
+        mask, = [i for i in report["items"] if i["role"] == "mask"]
+        self.assertEqual((mask["status"], mask["attempts"]), ("withheld", []))
+        self.assertIn("suspected obscuration", self.read("transcription.txt"))
+        self.assertTrue(all(i["context_ids"] for i in report["items"] if i["role"] == "value"))
+        for link in report["links"]:
+            self.assertEqual((roles[link["upper"]], roles[link["lower"]]), ("node", "node"))
+            self.assertIsInstance(link["continuation"], str)
+            self.assertGreaterEqual(len(link["path"]), 2)
+            for x, y in link["path"]:
+                self.assertTrue(0 <= x <= image.width and 0 <= y <= image.height)
+        self.assertIn(TEXT, self.read("transcription.txt"))
+        review = self.read("review.html")
+        self.assertIn(html.escape(TEXT), review)
+        self.assertNotIn("<script", review.lower())
+        self.assertIn("default-src 'none'", review)
+        self.assertIn("data:image/png;base64,", review)
+
+    def test_failed_band_does_not_discard_successful_siblings(self):
+        page = Image.new("L", (260, 340), 255)
+        draw = ImageDraw.Draw(page)
+        for y, shade in ((40, 45), (154, 17), (270, 45)):
+            for x in range(35, 200, 15):
+                draw.rectangle((x, y, x + 5, y + 9), fill=shade)
+        bands = [i for i in self.transcribe(page)["items"] if i["role"] == "band"]
+        self.assertEqual([i["status"] for i in bands], ["candidate", "failed", "candidate"])
+        for band in (bands[0], bands[2]):
+            self.assertIn(TEXT, [a["text"] for a in band["attempts"]])
+        self.assertTrue(bands[1]["attempts"])
+        transcript = self.read("transcription.txt")
+        self.assertRegex(transcript, r"\[omitted: [^\]\n]+\]")
+        self.assertGreaterEqual(transcript.count(TEXT), 2)
+
+    def test_large_grid_preserves_row_proposals_and_band_attempts(self):
+        rows = 38
+        top, pitch = 110, 30
+        bottom = top + rows * pitch
+        page = Image.new("L", (320, bottom + 35), 255)
+        draw = ImageDraw.Draw(page)
+        draw.text((35, 30), "Synthetic register", fill=45)
+        for y in range(top, bottom + 1, pitch):
+            draw.line((12, y, 305, y), fill=95)
+        for x in (12, 66, 134, 305):
+            draw.line((x, top, x, bottom), fill=95)
+        items = self.transcribe(page)["items"]
+        self.assertTrue(any(i["role"] == "row" for i in items))
+        self.assertTrue(any(i["attempts"] for i in items if i["role"] == "band"))
+
+    def test_refuses_to_replace_bundle_or_clobber_existing_file(self):
+        page = Image.new("L", (260, 100), 255)
+        ImageDraw.Draw(page).text((35, 30), "Synthetic document", fill=45)
+        self.transcribe(page)
+        original = {p.name: p.read_bytes() for p in self.bundle.iterdir()}
+        entries = set(self.root.iterdir())
+        self.assertNotEqual(self.invoke().returncode, 0)
+        self.assertEqual({p.name: p.read_bytes() for p in self.bundle.iterdir()}, original)
+        for p in self.bundle.iterdir():
+            p.unlink()
+        self.bundle.rmdir()
+        self.bundle.write_bytes(b"keep existing file")
+        self.assertNotEqual(self.invoke().returncode, 0)
+        self.assertEqual(self.bundle.read_bytes(), b"keep existing file")
+        self.assertEqual(set(self.root.iterdir()), entries)
+
+    def test_unverified_optional_reader_withholds_even_earlier_bands(self):
+        _, page = next(fixtures())
+        page.save(self.png)
+        for config in ({"INKROUTE_REVCITY": str(self.worker)},
+                       {"INKROUTE_REVCITY": str(self.worker), "INKROUTE_REVCITY_PIN": "a" * 64}):
+            with self.subTest(config=config):
+                self.assertNotEqual(self.invoke(**config).returncode, 0)
+                self.assertFalse(self.bundle.exists())
+
+    def test_invalid_input_publishes_nothing(self):
+        for data in (None, b"not a PNG"):
+            with self.subTest(data=data):
+                if data is not None:
+                    self.png.write_bytes(data)
+                entries = set(self.root.iterdir())
+                self.assertNotEqual(self.invoke().returncode, 0)
+                self.assertEqual(set(self.root.iterdir()), entries)

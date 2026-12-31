@@ -67,7 +67,7 @@ pub struct PreparedDraft {
     pub classifications: Vec<Classification>,
 }
 
-fn planner_bounds(page: [u32; 2], rect: Rect) -> Result<[u16; 4], Invalid> {
+pub(crate) fn planner_bounds(page: [u32; 2], rect: Rect) -> Result<[u16; 4], Invalid> {
     fn axis(start: u32, length: u32, size: u32) -> Option<(u16, u16)> {
         let end = start.checked_add(length)?;
         if length == 0 || end > size {

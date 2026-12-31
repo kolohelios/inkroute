@@ -1,6 +1,9 @@
 //! Single-use native launcher for the separately packaged synthetic draft.
 mod args;
+mod bundle;
 mod pipes;
+mod review;
+pub(super) mod transcribe;
 
 use inkroute::authorization::DraftGrant;
 use inkroute::png::decode_png;
@@ -22,6 +25,8 @@ const INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, PartialEq, Eq)]
 enum Error {
+    Configuration,
+    Exists,
     Usage,
     InvalidImage,
     Cancelled,
@@ -47,7 +52,16 @@ impl Watch {
     }
 
     fn execute(&self, grant: DraftGrant<'_>) -> Result<Vec<u8>, Error> {
-        let revoker = grant.revoker();
+        self.supervise(grant.revoker(), || {
+            grant.execute_local().map_err(|_| Error::Failed)
+        })
+    }
+
+    fn supervise<T>(
+        &self,
+        revoker: inkroute::authorization::Revoker,
+        execute: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
         thread::scope(|scope| {
             let (stop, stopped) = mpsc::channel::<()>();
             // The signal handlers only set an atomic flag. This thread can
@@ -64,13 +78,13 @@ impl Watch {
                 })
                 .map_err(|_| Error::Failed)?;
             self.check()?;
-            let result = grant.execute_local();
+            let result = execute();
             drop(stop);
             monitor.join().map_err(|_| Error::Failed)?;
             self.check()?;
             // Stale also covers installation drift: only an observed signal,
             // parent change or expired budget is a CLI cancellation.
-            result.map_err(|_| Error::Failed)
+            result
         })
     }
 
@@ -109,6 +123,13 @@ fn launch(args: &[OsString], parent: Option<Pid>) -> Result<(), Error> {
         &root.join("lib/inkroute/adapters/revcity/runtime_pin.py"),
     )
     .ok_or(Error::Usage)?;
+    let watch = monitor(parent)?;
+    let result = watch.process(parsed);
+    watch.check()?;
+    result
+}
+
+fn monitor(parent: Option<Pid>) -> Result<Watch, Error> {
     let watch = Watch {
         parent,
         deadline: Instant::now() + PAGE_BUDGET,
@@ -117,9 +138,7 @@ fn launch(args: &[OsString], parent: Option<Pid>) -> Result<(), Error> {
     for sig in [SIGINT, SIGTERM] {
         signal_hook::flag::register(sig, watch.interrupted.clone()).map_err(|_| Error::Failed)?;
     }
-    let result = watch.process(parsed);
-    watch.check()?;
-    result
+    Ok(watch)
 }
 
 pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
@@ -131,7 +150,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
         Err(Error::Usage) => ("usage", 2),
         Err(Error::InvalidImage) => ("invalid_image", 2),
         Err(Error::Cancelled) => ("cancelled", 1),
-        Err(Error::Failed) => ("failed", 1),
+        Err(Error::Failed | Error::Configuration | Error::Exists) => ("failed", 1),
     };
     let _ = writeln!(io::stderr().lock(), "inkroute draft: {message}");
     ExitCode::from(code)

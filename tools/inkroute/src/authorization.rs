@@ -1,10 +1,12 @@
-//! Host-local, synthetic-only grant for a prepared page. Not proof of consent.
+//! Host-local grant for a prepared page. Not proof of consent.
 //! Use `PageGrant::execute_local` for supervised recognition and verification.
 
 mod digest;
 mod draft;
 mod revoke;
 mod supervision;
+#[cfg(feature = "draft-cli")]
+pub mod transcribe;
 
 pub use draft::{DraftGrant, DraftOptions, RevCity};
 pub use supervision::EvidenceGrant;

@@ -15,7 +15,24 @@ use std::fmt::Write;
 
 const REPORT_LIMIT: usize = 16 * 1024 * 1024;
 
-fn hex(bytes: &[u8; 32]) -> String {
+#[cfg(feature = "draft-cli")]
+pub(crate) fn print_context(
+    lines: &[crate::paragraphs::DraftLine],
+    gutter: Option<[u32; 2]>,
+) -> Value {
+    let rects: Vec<_> = lines.iter().map(|line| line.pixel_bounds).collect();
+    let links = gutter
+        .and_then(|g| side::link(&rects, g, true))
+        .unwrap_or_default();
+    json!({
+        "paragraphs":group_lines(lines, None).ok(),
+        "stacked_candidates":fields::pairs(lines),
+        "side_candidates":links.pairs,
+        "unpaired_label_line_id":links.unpaired_label_line_id,
+    })
+}
+
+pub(crate) fn hex(bytes: &[u8; 32]) -> String {
     let mut digest = String::with_capacity(64);
     for b in bytes {
         write!(digest, "{b:02x}").expect("writing to a String cannot fail");

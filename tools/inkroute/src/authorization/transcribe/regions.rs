@@ -1,0 +1,248 @@
+use super::{Abort, Box4, Crop, Item, Page};
+use crate::{
+    dense_grid,
+    layout::Status,
+    structure::{self, mixed},
+};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+pub(super) fn overlaps([x, y, w, h]: Box4, [u, v, a, b]: Box4) -> bool {
+    x < u + a && u < x + w && y < v + b && v < y + h
+}
+
+fn add(items: &mut Vec<Item>, role: &'static str, source: usize, bounds: Box4) -> usize {
+    let id = items.len() + 1;
+    items.push(Item {
+        id,
+        role,
+        source,
+        bounds,
+        context_ids: vec![],
+        status: "unexamined",
+        route: "vision",
+        compare: false,
+        attempts: vec![],
+        sensitivity: vec![],
+    });
+    id
+}
+
+pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value), Abort> {
+    let (width, height) = (page.width as usize, page.height as usize);
+    let grid = dense_grid::detect(page);
+    let mut items = Vec::new();
+    let mut report = json!({"version":1,"policy":"local-page-v1","width":width,"height":height,
+        "layout":"mixed","truncated":false,"review_required":true,"cloud_allowed":false,
+        "calibrated":false,"links":[],"coordinates":"source_xywh_half_open"});
+    let bands = mixed::bands(&page.pixels, width, height);
+    // A dense grid is an alternative segmentation, not hundreds of independent
+    // labels. Keep both kinds of window, including rows beyond the job limit.
+    if grid.rows.len() >= 10 {
+        for (i, b) in bands.into_iter().enumerate() {
+            add(&mut items, "band", i + 1, b);
+        }
+        for (i, b) in grid.writing.iter().enumerate() {
+            if b[2] > 0 && b[3] > 0 {
+                add(&mut items, "row", i + 1, b.map(|v| v as usize));
+            }
+        }
+        report["layout"] = json!("dense_grid");
+        report["grid"] = json!(grid);
+        return Ok((items, report));
+    }
+    let regions = structure::with_outlines(page, rgb);
+    let plan = mixed::plan(&regions, &page.pixels, rgb);
+    report["truncated"] = json!(regions.truncated || plan.forms.truncated);
+    report["regions"] = json!(regions.regions);
+    report["diagram"] = json!(plan.diagram);
+    report["forms"] = json!(plan.forms);
+    let crop = Crop::new(page.width, page.height, &page.pixels).map_err(|_| Abort::InvalidCrop)?;
+    let print = crop.segment_print_page().map_err(|_| Abort::InvalidCrop)?;
+    let clean = print.review.status == Status::Scanned
+        && !print.review.lines().is_empty()
+        && print.review.lines().len() <= 32;
+    report["print"] = json!({"status":print.review.status,"gutter":print.gutter,"grid":print.grid,
+        "cells":print.review.cells,"faint":print.faint,"manual":print.review.manual()});
+    let use_lines = clean
+        && plan.diagram.nodes.is_empty()
+        && (plan.forms.fields.is_empty() || print.grid.is_some())
+        && !plan.targets.iter().any(|t| t.role == "mask");
+    // Keep the transcription independent of tight crops. Split broad contexts at
+    // table rows or a full-page gutter so Vision cannot interleave their text.
+    let mut ordered = vec![];
+    if use_lines {
+        if let Some(grid) = &print.grid {
+            let mut top = 0;
+            for bottom in grid
+                .horizontal
+                .iter()
+                .map(|r| r[0] as usize)
+                .chain([height])
+            {
+                if bottom > top {
+                    ordered.push([0, top, width, bottom - top]);
+                }
+                top = bottom;
+            }
+        } else if let Some([a, b]) = print.gutter {
+            let mid = ((a + b) / 2) as usize;
+            for (x, w) in [(0, mid), (mid, width - mid)] {
+                for &[_, y, _, h] in &bands {
+                    ordered.push([x, y, w, h]);
+                }
+            }
+        }
+    }
+    if ordered.is_empty() || ordered.len() > 25 {
+        ordered = bands;
+    }
+    for (i, b) in ordered.into_iter().enumerate() {
+        add(&mut items, "band", i + 1, b);
+    }
+    if use_lines {
+        report["layout"] = json!(if print.grid.is_some() {
+            "cells"
+        } else {
+            "lines"
+        });
+        let mut lines = Vec::new();
+        let mut groups = Vec::new();
+        for (i, line) in print.review.lines().iter().enumerate() {
+            let bounds = line.bounds.map(|n| n as usize);
+            let [x, y, w, h] = bounds;
+            let pixels: Vec<_> = (y..y + h)
+                .flat_map(|r| {
+                    page.pixels[r * width + x..r * width + x + w]
+                        .iter()
+                        .copied()
+                })
+                .collect();
+            let class = Crop::new(w as u32, h as u32, &pixels)
+                .map_err(|_| Abort::InvalidCrop)?
+                .classify_script();
+            let id = add(&mut items, "text", i + 1, bounds);
+            items[id - 1].compare =
+                !matches!(class.kind, crate::script::Kind::Print) && w >= h && w <= 16 * h;
+            groups.push(crate::paragraphs::DraftLine {
+                pixel_bounds: line.bounds,
+                column: if print
+                    .gutter
+                    .is_some_and(|[_, right]| line.bounds[0] >= right)
+                {
+                    2
+                } else {
+                    1
+                },
+                cell: None,
+                text: None,
+            });
+            lines.push(json!({"id":format!("line-{}",i+1),"item_id":id,"cell_index":line.cell,"classification":class}));
+        }
+        if print.grid.is_none() {
+            report["print"]["context"] = crate::report::print_context(&groups, print.gutter);
+        }
+        report["print"]["lines"] = json!(lines);
+        return Ok((items, report));
+    }
+    let mut nodes = BTreeMap::new();
+    let mut labels = BTreeMap::new();
+    let mut headings = BTreeMap::new();
+    for t in &plan.targets {
+        if t.role == "text" && t.route == "skip" {
+            continue;
+        }
+        let id = add(&mut items, t.role, t.source, t.bounds);
+        let item = &mut items[id - 1];
+        item.route = t.route;
+        item.compare = t.route == "compare_line";
+        match t.role {
+            "node" => {
+                nodes.insert(t.source, id);
+                if t.route == "skip" {
+                    item.status = "no_mark";
+                }
+            }
+            "label" | "value" | "mask" => {
+                let field = &plan.forms.fields[t.source - 1];
+                if let Some(&heading) = headings.get(&field.panel) {
+                    item.context_ids.push(heading);
+                }
+                if t.role == "label" {
+                    labels.insert(t.source, id);
+                    if field.status == "label_only" {
+                        headings.insert(field.panel, id);
+                    }
+                } else if let Some(&label) = labels.get(&t.source) {
+                    item.context_ids.push(label);
+                }
+                if t.role == "mask" {
+                    item.status = "withheld";
+                    // Whiten on the shared working raster, including overlapping
+                    // bands. The offline source view retains the authorized PNG.
+                    let [x, y, w, h] = t.bounds;
+                    for r in y..y + h {
+                        page.pixels[r * width + x..r * width + x + w].fill(255);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for &(source, bounds) in &plan.bodies {
+        let id = add(&mut items, "body", source, bounds);
+        items[id - 1].context_ids.push(nodes[&source]);
+    }
+    let links: Vec<_> = plan
+        .diagram
+        .links
+        .iter()
+        .map(|link| {
+            json!({
+                "upper":nodes[&link.upper], "lower":nodes[&link.lower],
+                "path":link.path,"continuation":link.continuation
+            })
+        })
+        .collect();
+    report["links"] = Value::Array(links);
+    Ok((items, report))
+}
+
+// Hints only: a miss is never permission to export or a claim of redaction.
+pub(super) fn annotate(items: &mut [Item]) {
+    for i in 0..items.len() {
+        let mut hints = vec![];
+        for &id in items[i]
+            .context_ids
+            .iter()
+            .chain(std::iter::once(&items[i].id))
+        {
+            let text = items[id - 1]
+                .text()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            for (tag, keywords) in [
+                (
+                    "identifier",
+                    &["social security", "ssn", "identity number"][..],
+                ),
+                (
+                    "health",
+                    &[
+                        "health",
+                        "blood",
+                        "allerg",
+                        "pregnan",
+                        "medical",
+                        "physician",
+                    ][..],
+                ),
+            ] {
+                if keywords.iter().any(|k| text.contains(k)) && !hints.contains(&tag) {
+                    hints.push(tag);
+                }
+            }
+        }
+        items[i].sensitivity = hints;
+    }
+}

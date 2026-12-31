@@ -39,6 +39,9 @@ fn main() -> ExitCode {
     #[cfg(feature = "draft-cli")]
     let args = {
         let mut args = args.peekable();
+        if args.peek().is_some_and(|arg| arg == "transcribe") {
+            return draft_cli::transcribe::run(args.skip(1));
+        }
         if args.peek().is_some_and(|arg| arg == "draft") {
             return draft_cli::run(args.skip(1));
         }

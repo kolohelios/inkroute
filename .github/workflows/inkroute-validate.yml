@@ -88,7 +88,7 @@ jobs:
       - name: Exercise standalone synthetic PNG drafts outside the checkout
         env:
           INKROUTE_DRAFT_BIN: ${{ github.workspace }}/result-draft/bin/inkroute
-        run: nix develop --no-update-lock-file .#document --command python3 -B -m unittest consumer.test_draft_png evaluation.test_png_reference evaluation.test_png_cli consumer.test_deskew evaluation.test_deskew_reference evaluation.test_draft_cli evaluation.test_native_draft_cli evaluation.test_deskew_cli evaluation.test_paragraph_cli evaluation.test_field_cli evaluation.test_side_cli evaluation.test_script_cli
+        run: nix develop --no-update-lock-file .#document --command python3 -B -m unittest consumer.test_draft_png evaluation.test_png_reference evaluation.test_png_cli consumer.test_deskew evaluation.test_deskew_reference evaluation.test_draft_cli evaluation.test_native_draft_cli evaluation.test_deskew_cli evaluation.test_paragraph_cli evaluation.test_field_cli evaluation.test_side_cli evaluation.test_script_cli evaluation.test_transcribe
       - name: Score complete synthetic pages with the packaged draft (layout only)
         env:
           INKROUTE_DRAFT_BIN: ${{ github.workspace }}/result-draft/bin/inkroute

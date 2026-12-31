@@ -3,28 +3,43 @@ use super::{Box4, Report, MAX};
 use serde::Serialize;
 
 #[derive(Serialize)]
-pub(super) struct Diagram {
-    version: u8,
-    width: usize,
-    height: usize,
-    review_required: bool,
-    truncated: bool,
-    pub(super) nodes: Vec<Node>,
-    links: Vec<Link>,
-    unresolved: Vec<usize>,
+pub struct Diagram {
+    pub version: u8,
+    pub width: usize,
+    pub height: usize,
+    pub review_required: bool,
+    pub truncated: bool,
+    pub nodes: Vec<Node>,
+    pub links: Vec<Link>,
+    pub unresolved: Vec<usize>,
 }
 #[derive(Serialize)]
-pub(super) struct Node {
-    pub(super) id: usize,
-    pub(super) bounds: Box4,
-    pub(super) ink: &'static str,
+pub struct Node {
+    pub id: usize,
+    pub bounds: Box4,
+    pub ink: &'static str,
 }
 #[derive(Serialize)]
-struct Link {
-    upper: usize,
-    lower: usize,
-    path: Vec<[usize; 2]>,
-    continuation: &'static str,
+pub struct Link {
+    pub upper: usize,
+    pub lower: usize,
+    pub path: Vec<[usize; 2]>,
+    pub continuation: &'static str,
+}
+
+impl Diagram {
+    pub(super) fn empty(report: &Report) -> Self {
+        Self {
+            version: 1,
+            width: report.width,
+            height: report.height,
+            review_required: true,
+            truncated: report.truncated,
+            nodes: vec![],
+            links: vec![],
+            unresolved: vec![],
+        }
+    }
 }
 
 // Inspect the interior only. Printed labels and decorations can also be dark;
@@ -270,7 +285,16 @@ fn intersect(a: &Link, b: &Link) -> bool {
     false
 }
 
-pub(super) fn propose(report: &Report, pixels: &[u8]) -> Diagram {
+/// Propose nodes and possible connections from the report's grayscale page.
+///
+/// Use a report from [`super::detect`] and its original row-major grayscale
+/// pixels. Invalid dimensions, buffer length, region count or bounds yield no
+/// proposals.
+pub fn propose(report: &Report, pixels: &[u8]) -> Diagram {
+    let mut graph = Diagram::empty(report);
+    if !report.valid_for(pixels) {
+        return graph;
+    }
     let nodes: Vec<_> = report
         .regions
         .iter()
@@ -282,16 +306,6 @@ pub(super) fn propose(report: &Report, pixels: &[u8]) -> Diagram {
             ink: ink(pixels, report.width, r.bounds),
         })
         .collect();
-    let mut graph = Diagram {
-        version: 1,
-        width: report.width,
-        height: report.height,
-        review_required: true,
-        truncated: report.truncated,
-        nodes: vec![],
-        links: vec![],
-        unresolved: vec![],
-    };
     let rows = levels(&nodes);
     for pair in rows.windows(2) {
         if report.truncated {

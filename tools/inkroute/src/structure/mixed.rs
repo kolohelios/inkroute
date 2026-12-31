@@ -1,30 +1,36 @@
 //! One pixel source, independent plain bands and nested recognition targets.
-use super::{diagram, forms, Box4, Report};
+use super::{diagram, forms, pixel_count, Box4, Report};
 use serde::Serialize;
 
 #[derive(Serialize)]
-pub(super) struct Plan<'a> {
-    version: u8,
-    structure: &'a Report,
-    diagram: diagram::Diagram,
-    forms: forms::Forms,
-    bands: Vec<Box4>,
-    bodies: Vec<(usize, Box4)>,
-    targets: Vec<Target>,
+pub struct Plan<'a> {
+    pub version: u8,
+    pub structure: &'a Report,
+    pub diagram: diagram::Diagram,
+    pub forms: forms::Forms,
+    pub bands: Vec<Box4>,
+    pub bodies: Vec<(usize, Box4)>,
+    pub targets: Vec<Target>,
 }
 
 #[derive(Serialize)]
-struct Target {
-    role: &'static str,
-    // One-based structure ID for text/nodes, field ID for labels/values.
-    source: usize,
-    bounds: Box4,
-    route: &'static str,
+pub struct Target {
+    pub role: &'static str,
+    /// One-based structure ID for text/nodes, field ID for labels/values.
+    pub source: usize,
+    pub bounds: Box4,
+    pub route: &'static str,
 }
 
-// Full-width bands, not a serialization of the detected fields. Choose a cut
-// near a quiet row without losing or duplicating any source scanlines.
-fn bands(gray: &[u8], width: usize, height: usize) -> Vec<Box4> {
+/// Partition the page into full-width bands independent of detected fields.
+/// Cuts favor quiet rows without losing or duplicating source scanlines.
+///
+/// Supply tightly packed, row-major grayscale with nonzero dimensions and at
+/// most 4,194,304 pixels. Invalid dimensions or buffer length yield no bands.
+pub fn bands(gray: &[u8], width: usize, height: usize) -> Vec<Box4> {
+    if pixel_count(width, height) != Some(gray.len()) {
+        return Vec::new();
+    }
     let mut result = vec![];
     let mut y = 0;
     while height - y > 640 {
@@ -147,7 +153,23 @@ fn line_route([_, _, w, h]: Box4) -> &'static str {
     }
 }
 
-pub(super) fn plan<'a>(report: &'a Report, gray: &[u8], rgb: &[u8]) -> Plan<'a> {
+/// Propose bands and recognition targets without executing workers.
+///
+/// Use a report from [`super::detect`] and its original row-major grayscale
+/// and RGB buffers. Invalid dimensions, buffer lengths, region count or bounds
+/// leave the source report intact and yield no derived proposals.
+pub fn plan<'a>(report: &'a Report, gray: &[u8], rgb: &[u8]) -> Plan<'a> {
+    if !report.valid_for(gray) || rgb.len() != 3 * gray.len() {
+        return Plan {
+            version: 1,
+            structure: report,
+            diagram: diagram::Diagram::empty(report),
+            forms: forms::Forms::empty(report),
+            bands: vec![],
+            bodies: vec![],
+            targets: vec![],
+        };
+    }
     let diagram = diagram::propose(report, gray);
     let forms = forms::propose(report, gray, rgb);
     let mut targets = vec![];
