@@ -55,17 +55,19 @@ def _validate(report, size):
     return report
 
 
-def _detect(detector: Path, image: Image.Image, *, connections=False) -> dict:
+def _detect(detector: Path, image: Image.Image, *, connections=False, fields=False) -> dict:
     """Run the trusted detector with only a clean RGB PNG on stdin."""
     clean = Image.new("RGB", image.size)
     clean.paste(image.convert("RGB"))
     with BytesIO() as png:
         clean.save(png, format="PNG")
         result = subprocess.run(
-            [str(detector.resolve())] + (["--connections"] if connections else []),
+            [str(detector.resolve())] + (["--connections"] if connections else ["--fields"] if fields else []),
             input=png.getvalue(), stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, env={}, timeout=TIMEOUT, check=True,
         )
+    if len(result.stdout) > 256 * 1024:
+        raise ValueError("oversize structure reply")
     return json.loads(result.stdout.decode("utf-8"), object_pairs_hook=_unique_object)
 
 

@@ -4,6 +4,8 @@
 mod blocks;
 #[path = "structure/diagram.rs"]
 mod diagram;
+#[path = "structure/forms.rs"]
+mod forms;
 #[path = "structure/rules.rs"]
 mod rules;
 use inkroute::{
@@ -142,9 +144,10 @@ fn detect(page: &Page, rgb: &[u8]) -> Report {
 }
 fn run() -> Option<()> {
     let mut args = std::env::args_os().skip(1);
-    let trace = match args.next() {
-        None => false,
-        Some(flag) if flag == "--connections" && args.next().is_none() => true,
+    let mode = match args.next() {
+        None => "structure",
+        Some(flag) if flag == "--connections" && args.next().is_none() => "connections",
+        Some(flag) if flag == "--fields" && args.next().is_none() => "fields",
         _ => return None,
     };
     let mut bytes = Vec::new();
@@ -154,10 +157,10 @@ fn run() -> Option<()> {
         .ok()?;
     let (page, rgb) = decode_color_png(&bytes).ok()?;
     let report = detect(&page, &rgb);
-    let json = if trace {
-        serde_json::to_string(&diagram::propose(&report, &page.pixels))
-    } else {
-        serde_json::to_string(&report)
+    let json = match mode {
+        "connections" => serde_json::to_string(&diagram::propose(&report, &page.pixels)),
+        "fields" => serde_json::to_string(&forms::propose(&report, &page.pixels, &rgb)),
+        _ => serde_json::to_string(&report),
     };
     println!("{}", json.ok()?);
     Some(())

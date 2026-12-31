@@ -80,7 +80,7 @@ jobs:
           nix develop --no-update-lock-file . --command cargo test --locked --manifest-path tools/inkroute/Cargo.toml --features draft-png --example structure
           nix develop --no-update-lock-file . --command cargo build --locked --manifest-path tools/inkroute/Cargo.toml --features draft-png --example structure
           export INKROUTE_STRUCTURE="$PWD/tools/inkroute/target/debug/examples/structure"
-          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_structure evaluation.test_diagram evaluation.test_diagram_view
+          nix develop --no-update-lock-file .#document --command python3 -B -m unittest evaluation.test_structure evaluation.test_diagram evaluation.test_diagram_view evaluation.test_forms evaluation.test_form_view
           nix develop --no-update-lock-file .#document --command python3 -B -m evaluation.diagram --detector "$INKROUTE_STRUCTURE" --output "$RUNNER_TEMP/diagram"
           nix develop --no-update-lock-file .#document --command python3 -B -m evaluation.structure --detector tools/inkroute/target/debug/examples/structure --output "$RUNNER_TEMP/structure"
       - name: Check native draft arguments and deadline

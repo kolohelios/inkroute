@@ -99,3 +99,57 @@ nodes without a proposed outgoing link. Never infer a relationship or join
 pages by proximity. Only one downward proposal per source is supported;
 sideways layouts, forks, crossing strokes, decoration, scales and clipped
 pages are limitations. See [E27](../docs/research/experiment-log.md#e27--tracing-without-reading-labels).
+
+## Ruled form fields
+
+Use the same `structure` example build. The [walkthrough](forms.py) accepts
+only the three generated [fixtures](form_fixtures.py), not document paths.
+It writes geometry overlays and separate review JSON into a new directory:
+
+```sh
+out=$(mktemp -d)
+export INKROUTE_STRUCTURE="$PWD/tools/inkroute/target/debug/examples/structure"
+nix develop --offline --no-update-lock-file .#document --command \
+  python3 -B -m evaluation.forms --detector "$INKROUTE_STRUCTURE" --output "$out/forms"
+# Optional on macOS: explicitly request sequential local OCR on those fixtures.
+bash adapters/vision/swiftc.sh -warnings-as-errors \
+  adapters/vision/{VisionWorker,main}.swift -o "$out/vision"
+nix develop --offline --no-update-lock-file .#document --command \
+  python3 -B -m evaluation.forms --detector "$INKROUTE_STRUCTURE" \
+  --vision "$out/vision" --output "$out/readings"
+```
+
+`structure --fields` takes the same PNG stdin. The separate v1 report includes
+page dimensions, `review_required`, `truncated` and at most 128 fields.
+[The Rust example](../tools/inkroute/examples/structure/forms.rs) revisits
+ruled panels with at least four horizontal peaks, filters close peaks, and
+classifies column neighborhoods by neutral/warm versus cool dark pixels.
+A role is a color hypothesis, **not** classification of print or handwriting.
+It also probes above the first rule for a title or an entry, and to the right
+for writing past the rule. Regions may overlap, clip ink or import neighboring
+material. Do not use them for redaction. A truncated input suppresses extraction.
+
+`id` indexes proposals, `panel` references the original one-based ruled region,
+and `row` numbers local bands (1 reserved for possible title). `label` and
+`value` are nullable source `[x,y,width,height]`. `inline` links a nearby
+following entry; `below` links a lone label and a lone entry in consecutive
+bands. `label_only` and `value_only` retain unpaired material. `obscured`
+means a suspected solid block; `value` then locates the block, not its contents.
+Only the first qualifying block per band is used. Bright paper, colored
+ornaments and same-color writing are important failure modes.
+
+The Python adapter checks geometry and IDs, then optionally tries each
+eligible crop once, grayscale with 12 white pixels of padding. The trusted
+local Vision executable uses the ordinary worker protocol; this synthetic
+harness is not the packaged draft supervisor. It preserves literal text and
+separates `candidate`, `unread` (empty response), `failed`, `crop_limit`,
+`unexamined`, `withheld`, `obscured` and `no_entry_detected`. Blank and
+illegible are review possibilities, not conclusions. `context_ids` reference
+proposed panel titles and immediately preceding all-capital or temporal labels;
+they never rewrite values. No dates or identities are inferred.
+
+Simple English label cues suggest health or identifier sensitivity. Recognized
+identifier labels suppress their value attempt; suspected masks are not read
+as values. A missed label, mixed crop or failed detector can defeat these cues.
+**All fields, including unknowns, stay local** (`cloud_allowed:false`). There
+is no remote sender or route. See [E28](../docs/research/experiment-log.md#e28--ruled-form-fields).
