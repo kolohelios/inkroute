@@ -169,6 +169,30 @@ prior inspection. It is not general layout discovery.
   and panel hypotheses, including tables and crossing text, before adopting
   the split. No change to the packaged engine.
 
+## E21 — Can an automatic crop retain useful word alternatives?
+
+**Exploratory only.** Reused E19/E20 proposals for one ordinary name entry,
+not a signature. Compared generic and role-informed boxes from the whole page
+and the isolated panel, each before and after E17 refinement. Eight correlated
+views of one entry are not eight independent examples. No new cloud calls.
+
+- **Method:** A disposable guarded RevCity probe exported frame scores. A
+  [bounded CTC search](../decisions/003-recognition-uncertainty.md) retained
+  blank plus 16 nonblank labels per step and at most 512 prefixes. Checked the
+  recurrence by exhaustive enumeration on short synthetic sequences. All eight
+  greedy readings matched the earlier run. No supplied word list or reference
+  during decoding. A synthetic transport check passed but misread its text.
+- **Observation:** No greedy reading was exact. The tight generic whole-page
+  proposal retained the exact full line well below the first few alternatives.
+  Grouping paths by final whitespace-delimited token and summing retained
+  scores brought the expected spelling into the first three word alternatives.
+  Only one other crop retained that token; no panel variant did. Comparing
+  against a reference after the fact is not an automatic selection policy.
+- **Limit:** Final tokens are not general surname boundaries. Pruning discards
+  substantial mass, and scores are not calibrated. Test split and joined words,
+  unseen writers and missing-answer controls before recommending a list size.
+  Measure correction time and keep alternatives separate from first-pass text.
+
 ## Exploratory notes — not reproducible benchmarks
 
 These separately authorized diagnostics used non-public material. The examples,
