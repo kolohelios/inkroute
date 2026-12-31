@@ -26,6 +26,10 @@ name              = "dense_grid"
 required-features = ["draft-png"]
 
 [[example]]
+name              = "structure"
+required-features = ["draft-png"]
+
+[[example]]
 name              = "revcity_evidence"
 required-features = ["local-recognition"]
 

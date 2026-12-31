@@ -22,6 +22,19 @@ pub struct InvalidPng;
 
 /// Decode a non-interlaced, 8-bit grayscale or RGB draft PNG.
 pub fn decode_png(data: &[u8]) -> Result<Page, InvalidPng> {
+    decode(data, None)
+}
+
+/// Decode the same PNG profile as [`decode_png`], retaining tightly packed,
+/// row-major RGB bytes alongside the grayscale page. Grayscale samples are
+/// repeated in all three RGB channels.
+pub fn decode_color_png(data: &[u8]) -> Result<(Page, Vec<u8>), InvalidPng> {
+    let mut rgb = Vec::new();
+    let page = decode(data, Some(&mut rgb))?;
+    Ok((page, rgb))
+}
+
+fn decode(data: &[u8], rgb: Option<&mut Vec<u8>>) -> Result<Page, InvalidPng> {
     if data.len() > MAX_BYTES {
         return Err(InvalidPng);
     }
@@ -77,7 +90,7 @@ pub fn decode_png(data: &[u8]) -> Result<Page, InvalidPng> {
         return Err(InvalidPng);
     }
     filtered.truncate(expected);
-    let pixels = scanlines::grayscale(&mut filtered, columns, channels)?;
+    let pixels = scanlines::decode(&mut filtered, columns, channels, rgb)?;
     Ok(Page {
         width,
         height,

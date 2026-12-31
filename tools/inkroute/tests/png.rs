@@ -1,6 +1,6 @@
 #![cfg(feature = "draft-png")]
 
-use inkroute::png::decode_png;
+use inkroute::png::{decode_color_png, decode_png};
 use zlib_rs::{compress_bound, compress_slice, crc32::crc32, DeflateConfig, ReturnCode};
 
 const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
@@ -66,6 +66,10 @@ fn assert_page(data: &[u8], width: u32, height: u32, pixels: &[u8]) {
 
 fn reject(label: &str, data: &[u8]) {
     assert!(decode_png(data).is_err(), "accepted {label}");
+    assert!(
+        decode_color_png(data).is_err(),
+        "color decoder accepted {label}"
+    );
 }
 
 #[test]
@@ -84,27 +88,34 @@ fn grayscale_filters_across_split_idats() {
         chunks.push(chunk(b"IDAT", byte));
         chunks.push(chunk(b"IDAT", &[]));
     }
-    assert_page(
-        &png(&chunks),
-        3,
-        5,
-        &[10, 20, 30, 250, 4, 20, 5, 9, 21, 20, 40, 60, 21, 44, 66],
-    );
+    let data = png(&chunks);
+    let expected = [10, 20, 30, 250, 4, 20, 5, 9, 21, 20, 40, 60, 21, 44, 66];
+    assert_page(&data, 3, 5, &expected);
+    let (page, rgb) = decode_color_png(&data).unwrap();
+    assert_eq!(page, decode_png(&data).unwrap());
+    let expected_rgb: Vec<_> = expected.into_iter().flat_map(|g| [g; 3]).collect();
+    assert_eq!(rgb, expected_rgb);
 }
 
 #[test]
-fn rgb_unfilters_before_grayscale_conversion() {
+fn rgb_unfilters_before_retention_and_grayscale_conversion() {
     let profile = [8, 2, 0, 0, 0];
     let raw = [
-        0, 255, 0, 0, 0, 255, 0, 0, 0, 255, // RGB primaries
-        1, 255, 0, 0, 1, 255, 0, 0, 1, 255, // Same pixels, Sub filter
+        0, 255, 0, 0, 0, 255, 0, 0, 0, 255, // None
+        1, 255, 0, 0, 1, 255, 0, 0, 1, 255, // Sub
+        2, 0, 0, 0, 0, 0, 0, 0, 0, 0, // Up
+        3, 128, 0, 0, 129, 128, 0, 0, 129, 128, // Average
+        4, 0, 0, 255, 0, 0, 1, 0, 0, 0, // Paeth: add blue to the first pixel
     ];
-    assert_page(
-        &image(3, 2, profile, &raw),
-        3,
-        2,
-        &[76, 150, 29, 76, 150, 29],
-    );
+    let data = image(3, 5, profile, &raw);
+    let mut expected_gray = [76, 150, 29].repeat(4);
+    expected_gray.extend_from_slice(&[105, 150, 29]);
+    assert_page(&data, 3, 5, &expected_gray);
+    let (page, rgb) = decode_color_png(&data).unwrap();
+    assert_eq!(page, decode_png(&data).unwrap());
+    let mut expected_rgb = [255, 0, 0, 0, 255, 0, 0, 0, 255].repeat(4);
+    expected_rgb.extend_from_slice(&[255, 0, 255, 0, 255, 0, 0, 0, 255]);
+    assert_eq!(rgb, expected_rgb);
 }
 
 #[test]
@@ -141,10 +152,7 @@ fn requires_signature_chunk_crcs_and_exact_eof() {
         reject(label, &bad);
     }
     for end in 0..data.len() {
-        assert!(
-            decode_png(&data[..end]).is_err(),
-            "accepted {end}-byte prefix"
-        );
+        reject(&format!("{end}-byte prefix"), &data[..end]);
     }
     let mut bad_length = data.clone();
     bad_length[33..37].copy_from_slice(&u32::MAX.to_be_bytes());
