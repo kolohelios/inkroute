@@ -1,5 +1,9 @@
 # Open questions
 
+The [first multi-line test](../../evaluation/JEV-MULTI.md) covers zero through
+three lines on synthetic pages. Repeat the first two tests with new hands,
+adjacent printed text and more lines than the current count schema permits.
+
 Ordered by what would most change the next routing decision. These are
 proposed tests, not commitments to a worker or permission to use a dataset.
 

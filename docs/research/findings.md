@@ -29,6 +29,13 @@ stroke scale. Do not erase a rule crossing handwriting on the only copy.
 Preserve original pixels, transformations and all attempts. Variants of one
 crop are correlated, not independent votes.
 
+[Multi-line localization](../../evaluation/JEV-MULTI.md) exposed two distinct
+problems: the box questions returned rectangles even on blank fields, and
+sharper geometry alone did not improve exact line readings. A separate count
+suppressed the empty-page proposals. After local adjustment, giving OCR a
+little surrounding image restored punctuation without enlarging the box used
+for attribution. Nearby print could reverse the benefit on denser pages.
+
 ## Agreement can repeat an error
 
 In the [cloud comparison](../../evaluation/VLM.md#one-off-synthetic-cloud-comparison),
