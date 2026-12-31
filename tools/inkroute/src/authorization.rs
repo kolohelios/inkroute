@@ -7,6 +7,7 @@ mod revoke;
 mod supervision;
 
 pub use draft::{DraftGrant, DraftOptions, RevCity};
+pub use supervision::EvidenceGrant;
 
 use crate::execution::{Abort, Execution, Frame, PreparedPage};
 use crate::plan::Engine;

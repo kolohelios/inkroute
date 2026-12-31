@@ -156,6 +156,45 @@ are cooperative budgets, not hard deadlines. The caller must monitor its
 own parent, signals and page deadline, revoke as needed, and check again
 before publication.
 
+### Single-line RevCity evidence (`local-recognition`)
+
+`authorization::EvidenceGrant::new(crop, revcity)` binds a separately authorized
+synthetic grayscale line (at most 16:1, **no** implicit padding) to host-trusted
+`RevCity` configuration. Obtain `revoker()` before consuming `execute_local()`.
+This grant is not a page grant or proof of consent. The host remains responsible
+for parent monitoring, overall deadlines, exclusive reaping and checking
+revocation immediately before use. Do not issue grants from document content.
+
+One attempt holds the shared nonblocking RevCity slot. It uses the same
+independent verifier, pre/post launcher sampling and physical path rules as
+page execution. It supervises the launcher directly, with private pipes,
+cleared environment, process group, macOS scratch and host PID. The separate
+worker flag is `--inkroute-revcity-evidence-v1` with the same `INK1` input.
+No fallback to the JSON worker. Verification allows 30 seconds per check,
+the worker 90 seconds, and Rust decoding a cooperative 10 seconds. Failure,
+revocation or invalid evidence withholds the report. As before, sampled
+integrity does not protect against swaps between checks or untrusted setup.
+Keep the trusted installation, verifier, interpreter and their ancestors
+unchanged throughout execution. Synthetic scope is a host obligation; only
+the demonstration executable additionally enforces a fixed fixture digest.
+
+The private binary reply is at most 65,536 bytes, exact EOF, big endian:
+`CTC1`, `u16` UTF-8 byte length, exact greedy bytes, `u16` step count and `u8`
+labels per step. Zero steps and zero labels mean greedy only. Otherwise each
+of 1–384 steps has 2–17 `(u32 scalar, f32 emission)` pairs: blank (zero),
+then up to 16 distinct nonblank scalars by descending emission, ties in class
+ID order. Non-finite, out-of-range, duplicate, unsorted or inconsistent data
+is rejected. The Rust side reconstructs the greedy sequence before decoding.
+Only single-label, single-scalar codecs are supported for alternatives. Empty
+readings, incompatible codecs, overlong sequences or complete beam underflow
+can yield no alternatives. The raw worker limit is not a JSON report size.
+
+`evidence::Evidence` records the runtime pin, raw pixel SHA-256, dimensions,
+original text and optional bounded [review evidence](../../evaluation/ALTERNATIVES.md).
+The line itself has no page coordinate system; callers must bind its source
+region and transform. No automatic winner selection, identity inference or
+changes to the packaged page report or stable planner.
+
 ### Automatic source-to-report grant (`local-recognition`)
 
 Use `DraftGrant::new(&page, options)` for a synthetic page already

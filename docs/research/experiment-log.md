@@ -193,6 +193,12 @@ views of one entry are not eight independent examples. No new cloud calls.
   unseen writers and missing-answer controls before recommending a list size.
   Measure correction time and keep alternatives separate from first-pass text.
 
+## E22 — Bounded RevCity word alternatives in Rust
+[Walkthrough, protocol and commands](../../evaluation/ALTERNATIVES.md)
+- **Hypothesis / method:** Can an unassisted decoder retain a useful word candidate without changing the greedy line? Reuse E16’s known-error synthetic `cursive_river` pixels, RevCity July 2025 and an independently verified disposable installation. Compare ordinary v1 and opt-in evidence. Keep 16 nonblank symbols plus blank, 512 prefixes and five displayed readings; exclude mismatched word counts from token aggregation.
+- **Observation:** Both paths read `The niver`. The expected `river` ranked second at the word and complete-line levels, despite the wrong `n` having a 0.897 peak versus 0.081 for `r`. Two evidence runs agreed. Wrong installation pin withheld all output. One selected development line, no evidence of general recall or faster review.
+- **Impact / next:** Preserve the original. Test absent alternatives and ambiguous token boundaries on independent lines. Do not equate peak emissions, retained mass or agreement with correctness.
+
 ## Exploratory notes — not reproducible benchmarks
 
 These separately authorized diagnostics used non-public material. The examples,

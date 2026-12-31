@@ -241,14 +241,14 @@ pub(crate) fn preflight(executable: &Path) -> io::Result<bool> {
 }
 
 #[cfg(target_os = "macos")]
-struct Scratch {
-    path: PathBuf,
+pub(crate) struct Scratch {
+    pub(crate) path: PathBuf,
     removed: bool,
 }
 
 #[cfg(target_os = "macos")]
 impl Scratch {
-    fn new() -> io::Result<Self> {
+    pub(crate) fn new() -> io::Result<Self> {
         let parent = fs::canonicalize(std::env::temp_dir())?;
         let meta = parent.metadata()?;
         // Do not create scratch where other users could replace its entry.
@@ -282,7 +282,7 @@ impl Scratch {
         Err(io::Error::from(io::ErrorKind::AlreadyExists))
     }
 
-    fn cleanup(&mut self) -> io::Result<()> {
+    pub(crate) fn cleanup(&mut self) -> io::Result<()> {
         while !self.removed {
             match fs::remove_dir_all(&self.path) {
                 Ok(()) => self.removed = true,
