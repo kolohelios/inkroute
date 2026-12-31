@@ -1,4 +1,5 @@
 """Packaged transcribe acceptance for Linux/macOS; set INKROUTE_DRAFT_BIN."""
+from base64 import b64encode
 from hashlib import sha256
 import html
 import json
@@ -120,6 +121,10 @@ class TranscribeTests(unittest.TestCase):
         self.assertIn(html.escape(TEXT), review)
         self.assertNotIn("<script", review.lower())
         self.assertIn("default-src 'none'", review)
+        style = review.split("<style>", 1)[1].split("</style>", 1)[0]
+        digest = b64encode(sha256(style.encode()).digest()).decode("ascii")
+        self.assertIn(f"style-src 'sha256-{digest}';", review)
+        self.assertRegex(review, r'<rect class="box [^"]+" fill="none"')
         self.assertIn("data:image/png;base64,", review)
 
     def test_failed_band_does_not_discard_successful_siblings(self):

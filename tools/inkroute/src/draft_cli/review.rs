@@ -1,13 +1,11 @@
 //! Offline, read-only rendering. Report strings are only ever written as text.
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 const CSS: &str = include_str!("review/page.css");
-// Hash the exact bytes between <style> and </style> after editing page.css:
-// openssl dgst -sha256 -binary review/page.css | openssl base64 -A
-const CSS_HASH: &str = "whwwyVfK3m30fQ21CxXYTytho1z2YHOTVGA5q3LUYd0=";
 
 // In triage order. These static keys are safe CSS class names.
 const STATUSES: &[(&str, &str)] = &[
@@ -174,7 +172,7 @@ fn source(
             let (class, _) = STATUSES[item.status];
             let _ = write!(
                 out,
-                "<rect class=\"box {class}\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"/>"
+                "<rect class=\"box {class}\" fill=\"none\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"/>"
             );
         }
     }
@@ -511,9 +509,12 @@ pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
             .saturating_add(CSS.len())
             .saturating_add(transcript.len()),
     );
+    // Bind the CSP to the exact embedded stylesheet, not a separately maintained pin.
+    let mut css_hash = String::new();
+    base64(&mut css_hash, &Sha256::digest(CSS.as_bytes()));
     let _ = write!(out, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; \
-        style-src 'sha256-{CSS_HASH}'; base-uri 'none'; form-action 'none'\">\
+        style-src 'sha256-{css_hash}'; base-uri 'none'; form-action 'none'\">\
         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
         <title>Inkroute · Draft review</title><style>{CSS}</style></head><body>\
         <header class=\"mast\" id=\"top\"><div class=\"shell\"><p class=\"eyebrow\">Inkroute / Offline review</p>\
