@@ -110,6 +110,34 @@ IDs identify experiments, not releases. Unless noted, these are development fixt
 - **Observation:** White padding alone recovered all seven tight-crop misses on clean lines. With a note below, 12 pixels of source context gave 11/12 exact at fixed bounds but 4/12 after refinement, despite 12/12 localization. A post-hoc split restored 12/12 there, failed to address side labels (5/12) and clipped a genuine punctuation mark in a constructed negative.
 - **Impact / next:** Preserve the unmodified proposal and competing crops. Measure imported text and clipped marks, not just overlap. Test blind proposals on unfamiliar pages before changing the engine.
 
+## E19 — Blind versus role-informed localization on a historical form
+
+**Exploratory only.** One separately authorized non-public scan. No published
+input or replay, exhaustive annotation, independent writer sample or measured
+review time. The comparison regions were previously selected for OCR, not
+traced ink boundaries. Do not combine these results with synthetic scores.
+
+- **Question:** Can a decision model locate handwriting without prior field
+  identities? Send the same metadata-free grayscale page to Jev 1.16 in three
+  fixed-route Decisions calls: generic page attributes and boxes, six ordinal
+  answers on the first panel, then named field roles. No expected strings,
+  reference boxes, template, identifiers or previous answers in the requests.
+  The third pass is assisted by field roles, not blind layout discovery.
+- **Observation:** The form, print, cursive and two panels were identified.
+  Generic and ordinal probes both found the first entry. A generic signature
+  box crossed the panel boundary; specifying the signer role isolated the
+  appropriate panel but missed the 0.5 overlap threshold against the earlier
+  crop. A requested printed label was placed on the other panel. Ordered boxes
+  were not evidence of six correct or complete field assignments.
+- **Downstream check:** Apple Vision on independently enlarged and white-padded
+  proposals did not recover the complete first entry. Reapplying E17 ink
+  refinement increased coverage of the earlier comparison crops but often
+  expanded into surrounding content, reducing intersection over union. Three
+  individually reconciled calls cost $0.000114807 in total. No fallback.
+- **Next:** Compare whole-page and panel-local proposals with automatic panel
+  detection, reversible coordinates and explicit handling of crossing boxes.
+  Do not silently clip them or infer that an empty reading means a blank field.
+
 ## Exploratory notes — not reproducible benchmarks
 
 These separately authorized diagnostics used non-public material. The examples,
