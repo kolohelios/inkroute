@@ -71,7 +71,11 @@ class TranscribeTests(unittest.TestCase):
         self.assertIs(report["review_required"], True)
         self.assertIs(report["cloud_allowed"], False)
         self.assertEqual(report["source_png_sha256"], sha256(self.png.read_bytes()).hexdigest())
-        self.assertLessEqual(sum(len(i["attempts"]) for i in report["items"]), 32)
+        self.assertEqual(report["policy"], "local-page-v3")
+        batches = report["budget"]["batch_attempts"]
+        self.assertTrue(1 <= len(batches) <= 3)
+        self.assertTrue(all(0 < n <= 32 for n in batches))
+        self.assertEqual(sum(len(i["attempts"]) for i in report["items"]), sum(batches))
         self.assertIs(type(report["truncated"]), bool)
         self.assertIsInstance(report["layout"], str)
         items = report["items"]
@@ -159,7 +163,8 @@ class TranscribeTests(unittest.TestCase):
         self.assertEqual(len(windows), rows)
         self.assertTrue(all(b["attempts"] for b in bands))
         self.assertLessEqual(len(bands), 24)
-        self.assertGreaterEqual(sum(bool(i["attempts"]) for i in windows), 8)
+        self.assertTrue(all(len(i["attempts"]) == 1 for i in windows))
+        self.assertTrue(all(i["status"] != "limit" for i in items))
         cursor = 0
         for band in bands:
             x, y, w, h = band["bounds"]
@@ -172,6 +177,25 @@ class TranscribeTests(unittest.TestCase):
             self.assertEqual(row["context_ids"], [
                 b["id"] for b in bands if b["bounds"][1] < top + h
                 and b["bounds"][1] + b["bounds"][3] > top])
+
+    def test_three_batches_keep_excess_windows_visible(self):
+        page = Image.new("L", (320, 2770), 255)
+        draw = ImageDraw.Draw(page)
+        for y in range(35, 2736, 30):
+            draw.line((12, y, 305, y), fill=95)
+        for x in (12, 66, 134, 305):
+            draw.line((x, 35, x, 2735), fill=95)
+        report = self.transcribe(page)
+        self.assertEqual(report["budget"]["batch_attempts"], [32, 32, 32])
+        self.assertTrue(report["truncated"])
+        items = report["items"]
+        self.assertTrue(all(i["attempts"] for i in items[:96]))
+        self.assertGreater(len(items), 96)
+        for item in items[96:]:
+            self.assertEqual(item["status"], "limit")
+            self.assertEqual(item["limit_reason"], "attempts")
+            self.assertEqual(item["attempts"], [])
+        self.assertIn("no remaining batch space", self.read("review.html"))
 
     def test_repeated_broad_frames_preserve_neutral_interiors(self):
         page = Image.new("RGB", (640, 420), "white")

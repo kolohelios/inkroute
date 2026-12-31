@@ -383,6 +383,13 @@ fn item_card(out: &mut String, item: &Item<'_>, roles: &HashMap<u32, &str>, path
     );
     status(out, item.status);
     out.push_str("</header>");
+    if item.status == status_index("limit") {
+        out.push_str(match plain(&value["limit_reason"]) {
+            "crop_pixels" => "<p>Not read: the padded crop exceeds the pixel limit.</p>",
+            "comparisons" => "<p>Not read: the page reached its paired-reading limit.</p>",
+            _ => "<p>Not read: the page had no remaining batch space for this region.</p>",
+        });
+    }
     if item.status == status_index("unknown") {
         out.push_str("<p>Reported status: ");
         token(out, &value["status"]);

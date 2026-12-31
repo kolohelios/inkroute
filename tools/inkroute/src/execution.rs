@@ -6,6 +6,8 @@ use crate::plan::{validated, Engine, Plan};
 use crate::{pixel_bounds, Crop, MAX_PIXELS};
 
 pub(crate) const ATTEMPT_LIMIT: usize = 32;
+#[cfg(feature = "draft-cli")]
+pub(crate) const TRANSCRIPTION_BATCHES: usize = 3;
 pub const PADDING: u32 = 12;
 const REVCITY_ASPECT: u32 = 16;
 
@@ -103,6 +105,39 @@ impl Crop<'_> {
             plan,
             jobs,
         })
+    }
+
+    // Only the whole-page transcription policy may combine batches. Validate
+    // each against the ordinary cap, then bind them to ONE supervised grant.
+    // This keeps the original launcher baselines and revocation state across
+    // batch boundaries; even a late failure withholds every earlier reading.
+    #[cfg(feature = "draft-cli")]
+    pub(crate) fn preflight_transcription(
+        &self,
+        batches: &[Vec<u8>],
+    ) -> Result<PreparedPage<'_>, Abort> {
+        if batches.len() > TRANSCRIPTION_BATCHES {
+            return Err(Abort::AttemptLimit);
+        }
+        let (first, rest) = batches.split_first().ok_or(Abort::InvalidPlan)?;
+        let mut page = self.preflight_page(first)?;
+        for request in rest {
+            let next = self.preflight_page(request)?;
+            if next.plan.page != page.plan.page
+                || next.plan.available != page.plan.available
+                || next.plan.steps.iter().any(|step| {
+                    page.plan
+                        .steps
+                        .iter()
+                        .any(|s| s.region.id == step.region.id)
+                })
+            {
+                return Err(Abort::InvalidPlan);
+            }
+            page.plan.steps.extend(next.plan.steps);
+            page.jobs.extend(next.jobs);
+        }
+        Ok(page)
     }
 
     // Jobs are constructed only for nonempty rectangles inside this page.

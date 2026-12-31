@@ -3,7 +3,9 @@
 mod regions;
 use super::{Attempt, PageGrant, Reading, RevCity, Revocation, Revoker};
 use crate::draft::planner_bounds;
-use crate::execution::{padded_size, Abort, Outcome, ATTEMPT_LIMIT, PADDING};
+use crate::execution::{
+    padded_size, Abort, Outcome, ATTEMPT_LIMIT, PADDING, TRANSCRIPTION_BATCHES,
+};
 use crate::plan::{Engine, Kind, Region};
 use crate::png::{decode_color_png, Page};
 use crate::structure::Box4;
@@ -30,6 +32,8 @@ struct Item {
     bounds: Box4,
     context_ids: Vec<usize>,
     status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit_reason: Option<&'static str>,
     #[serde(skip)]
     compare: bool,
     route: &'static str,
@@ -124,12 +128,23 @@ impl<'a> LocalGrant<'a> {
         if let Some(r) = &self.revcity {
             workers.insert(Engine::Revcity, r.worker.clone());
         }
-        let jobs = schedule(&page, &mut items, self.revcity.is_some())?;
-        let request = json!({"version":1,"page":1,"available":workers.keys().collect::<Vec<_>>(),
-            "regions":jobs.iter().map(|(_,r)|r).collect::<Vec<_>>()});
+        let batches = schedule(&page, &mut items, self.revcity.is_some())?;
+        let requests: Vec<_> = batches
+            .iter()
+            .map(|batch| {
+                json!({
+                    "version":1,"page":1,"available":workers.keys().collect::<Vec<_>>(),
+                    "regions":batch.jobs.iter().map(|(_,r)|r).collect::<Vec<_>>()
+                })
+                .to_string()
+                .into_bytes()
+            })
+            .collect();
+        report["budget"] = json!({"attempts_per_batch":ATTEMPT_LIMIT,"max_batches":TRANSCRIPTION_BATCHES,
+            "max_comparisons":COMPARISONS,"batch_attempts":batches.iter().map(|b|b.attempts).collect::<Vec<_>>()});
         let source =
             Crop::new(page.width, page.height, &page.pixels).map_err(|_| Abort::InvalidCrop)?;
-        let prepared = source.preflight_page(request.to_string().as_bytes())?;
+        let prepared = source.preflight_transcription(&requests)?;
         let grant = PageGrant::with_state(
             prepared,
             workers,
@@ -145,7 +160,7 @@ impl<'a> LocalGrant<'a> {
         )?;
         check()?;
         let run = result.execution;
-        for (i, (index, _)) in jobs.iter().enumerate() {
+        for (i, (index, _)) in batches.iter().flat_map(|b| &b.jobs).enumerate() {
             let frame = hex(run.metadata()[i].as_ref().ok_or(Abort::InvalidReport)?);
             for (&engine, outcome) in run.plan().steps[i].engines.iter().zip(&run.outcomes()[i]) {
                 items[*index].record(engine, outcome, &frame);
@@ -188,9 +203,18 @@ impl<'a> LocalGrant<'a> {
     }
 }
 
-fn schedule(page: &Page, items: &mut [Item], compare: bool) -> Result<Vec<(usize, Region)>, Abort> {
-    let mut jobs = Vec::new();
-    let mut remaining = ATTEMPT_LIMIT;
+// Preserve the original maximum number of costly paired reads per page.
+const COMPARISONS: usize = ATTEMPT_LIMIT / 2;
+
+#[derive(Default)]
+struct Batch {
+    attempts: usize,
+    jobs: Vec<(usize, Region)>,
+}
+
+fn schedule(page: &Page, items: &mut [Item], compare: bool) -> Result<Vec<Batch>, Abort> {
+    let mut batches = vec![Batch::default()];
+    let mut comparisons = 0;
     // Independent bands always go first. Eligible comparisons consume two slots;
     // no worker outcome can schedule another job or change the route.
     for (i, item) in items.iter_mut().enumerate() {
@@ -198,26 +222,40 @@ fn schedule(page: &Page, items: &mut [Item], compare: bool) -> Result<Vec<(usize
             continue;
         }
         let rect = item.bounds.map(|v| v as u32);
-        if remaining == 0 || padded_size(rect).is_none() {
+        let paired = compare && item.compare;
+        item.route = if paired { "compare_line" } else { "vision" };
+        let slots = if paired { 2 } else { 1 };
+        let full = batches
+            .last()
+            .is_some_and(|b| b.attempts + slots > ATTEMPT_LIMIT);
+        item.limit_reason = if padded_size(rect).is_none() {
+            Some("crop_pixels")
+        } else if paired && comparisons == COMPARISONS {
+            Some("comparisons")
+        } else if full && batches.len() == TRANSCRIPTION_BATCHES {
+            Some("attempts")
+        } else {
+            None
+        };
+        if item.limit_reason.is_some() {
             item.status = "limit";
             continue;
         }
+        // Never split a comparison or silently downgrade it to a single reader.
+        if full {
+            batches.push(Batch::default());
+        }
+        let batch = batches.last_mut().ok_or(Abort::InvalidPlan)?;
         let bbox =
             planner_bounds([page.width, page.height], rect).map_err(|_| Abort::InvalidCrop)?;
-        let paired = compare && item.compare;
-        if paired && remaining < 2 {
-            item.status = "limit";
-            item.route = "compare_line";
-            continue;
-        }
         let kind = if paired {
             Kind::UnknownLine
         } else {
             Kind::Print
         };
-        item.route = if paired { "compare_line" } else { "vision" };
-        remaining -= if paired { 2 } else { 1 };
-        jobs.push((
+        comparisons += usize::from(paired);
+        batch.attempts += slots;
+        batch.jobs.push((
             i,
             Region {
                 id: format!("r{}", item.id),
@@ -226,5 +264,72 @@ fn schedule(page: &Page, items: &mut [Item], compare: bool) -> Result<Vec<(usize
             },
         ));
     }
-    Ok(jobs)
+    Ok(batches)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comparisons_stay_together_and_keep_their_own_ceiling() {
+        let page = Page {
+            width: 20,
+            height: 10,
+            pixels: vec![255; 200],
+        };
+        let mut items = Vec::new();
+        for i in 0..49 {
+            regions::add(&mut items, "text", i + 1, [0, 0, 20, 10]);
+            items[i].compare = (31..48).contains(&i);
+        }
+        let batches = schedule(&page, &mut items, true).unwrap();
+        assert_eq!(
+            batches.iter().map(|b| b.attempts).collect::<Vec<_>>(),
+            [31, 32, 1]
+        );
+        assert_eq!(batches[1].jobs.len(), 16);
+        assert_eq!(batches[1].jobs[0].0, 31);
+        assert_eq!(items[47].limit_reason, Some("comparisons"));
+        assert_eq!(batches[2].jobs[0].0, 48);
+    }
+
+    #[test]
+    fn batches_share_one_preflight_and_cancellation_boundary() {
+        let crop = Crop::new(1, 1, &[0]).unwrap();
+        let request = |prefix: &str, n: usize| {
+            json!({"version":1,"page":1,"available":["apple_vision"],
+            "regions":(0..n).map(|i|json!({"id":format!("{prefix}{i}"),"kind":"print","bbox":[0,0,10000,10000]})).collect::<Vec<_>>()
+        }).to_string().into_bytes()
+        };
+        let first = request("a", 32);
+        assert_eq!(
+            crop.preflight_transcription(&[first.clone(), request("a", 1)])
+                .err(),
+            Some(Abort::InvalidPlan)
+        );
+        assert_eq!(
+            crop.preflight_transcription(&[first.clone(), request("b", 33)])
+                .err(),
+            Some(Abort::AttemptLimit)
+        );
+        assert_eq!(
+            crop.preflight_transcription(&vec![first.clone(); 4]).err(),
+            Some(Abort::AttemptLimit)
+        );
+        let prepared = crop
+            .preflight_transcription(&[first, request("b", 1)])
+            .unwrap();
+        let calls = std::cell::Cell::new(0);
+        let result = prepared.execute(
+            || calls.get() < 32,
+            |_| (),
+            |_, _, _| {
+                calls.set(calls.get() + 1);
+                Ok(())
+            },
+        );
+        assert_eq!(calls.get(), 32);
+        assert_eq!(result.unwrap_err(), Abort::Stale);
+    }
 }
