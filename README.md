@@ -28,7 +28,9 @@ independent readings and alternatives. When readers return no text, Inkroute
 can use spare slots to enlarge and enhance the crop for Vision. Check these
 proposals under **Automatic recovery triage**; they never replace the original
 readings or fill gaps in the plain text. An optional [local handwriting reader](adapters/trocr/README.md)
-can compare disputed cursive lines. The review highlights differing words and
+can compare disputed cursive lines. A separate [historical English reader](adapters/trocr/APS.md)
+can compare already readable manuscript lines even without disagreement.
+Both can invent words. The review highlights differing words and
 characters without picking a winner. No cloud routing. The review embeds
 the entire source image; keep it as private as the input.
 

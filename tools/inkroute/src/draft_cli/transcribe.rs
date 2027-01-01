@@ -17,7 +17,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE:&str="inkroute transcribe document.png\nAuthorize one local read of the entire PNG and creation of document.inkroute/ beside it. The review includes the source image. No network or automatic acceptance. Configure an absolute INKROUTE_VISION worker path first. INKROUTE_TROCR and INKROUTE_TROCR_PIN authorize offline handwriting comparisons.";
+const USAGE:&str="inkroute transcribe document.png\nAuthorize one local read of the entire PNG and creation of document.inkroute/ beside it. The review includes the source image. No network or automatic acceptance. Configure an absolute INKROUTE_VISION worker path first. INKROUTE_TROCR or INKROUTE_APS and their respective _PIN settings authorize offline handwriting comparisons.";
 
 fn launch(path: &Path) -> Result<(), Error> {
     let watch = monitor(getppid())?;
@@ -79,7 +79,21 @@ fn launch(path: &Path) -> Result<(), Error> {
                 option_env!("INKROUTE_DRAFT_PYTHON")
                     .ok_or(Error::Failed)?
                     .into(),
-                root.join("libexec/trocr.py"),
+                root.join("libexec/trocr/worker.py"),
+            )
+            .map_err(|_| Error::Configuration)?,
+        _ => return Err(Error::Configuration),
+    };
+    let grant = match (env::var_os("INKROUTE_APS"), env::var_os("INKROUTE_APS_PIN")) {
+        (None, None) => grant,
+        (Some(runtime), Some(pin)) => grant
+            .with_aps(
+                runtime.into(),
+                pin.into_string().map_err(|_| Error::Configuration)?,
+                option_env!("INKROUTE_DRAFT_PYTHON")
+                    .ok_or(Error::Failed)?
+                    .into(),
+                root.join("libexec/trocr/aps.py"),
             )
             .map_err(|_| Error::Configuration)?,
         _ => return Err(Error::Configuration),
@@ -118,7 +132,7 @@ pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         Err(Error::Usage) => USAGE,
         Err(Error::Exists) => "output exists; move it before running again",
         Err(Error::Configuration) => {
-            "check INKROUTE_VISION and optional INKROUTE_REVCITY / INKROUTE_REVCITY_PIN and INKROUTE_TROCR / INKROUTE_TROCR_PIN"
+            "check INKROUTE_VISION and optional INKROUTE_REVCITY / INKROUTE_REVCITY_PIN, INKROUTE_TROCR / INKROUTE_TROCR_PIN and INKROUTE_APS / INKROUTE_APS_PIN"
         }
         Err(Error::InvalidImage) => {
             "expected a regular, bounded, metadata-free grayscale or RGB PNG"

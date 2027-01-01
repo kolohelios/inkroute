@@ -79,7 +79,8 @@ class TranscribeTests(unittest.TestCase):
         self.assertIs(report["review_required"], True)
         self.assertIs(report["cloud_allowed"], False)
         self.assertEqual(report["source_png_sha256"], sha256(self.png.read_bytes()).hexdigest())
-        self.assertEqual(report["policy"], "local-page-v6")
+        self.assertEqual(report["policy"], "local-page-v7")
+        self.assertIsNone(report["recovery"]["historical"])
         self.assertIsNone(report["recovery"]["handwriting"])
         recovery = report["recovery"]
         self.assertLessEqual(recovery["attempts"], recovery["attempt_limit"])
@@ -358,7 +359,10 @@ class TranscribeTests(unittest.TestCase):
 
     def test_handwriting_requires_a_verified_installation_before_dispatch(self):
         Image.new("L", (200, 120), 255).save(self.png)
-        for config in ({"INKROUTE_TROCR": str(self.root)},
+        for config in ({"INKROUTE_APS": str(self.root)},
+                       {"INKROUTE_APS_PIN": "a" * 64},
+                       {"INKROUTE_APS": str(self.root), "INKROUTE_APS_PIN": "a" * 64},
+                       {"INKROUTE_TROCR": str(self.root)},
                        {"INKROUTE_TROCR_PIN": "a" * 64},
                        {"INKROUTE_TROCR": str(self.root), "INKROUTE_TROCR_PIN": "a" * 64}):
             with self.subTest(keys=list(config)):

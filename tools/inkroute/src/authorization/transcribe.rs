@@ -1,6 +1,7 @@
 //! One local page grant for independent transcription and structured evidence.
 //! The host authorizes the entire page, including sensitive material, before use.
 mod handwriting;
+mod historical;
 mod paper;
 mod recovery;
 mod regions;
@@ -26,6 +27,7 @@ pub struct LocalGrant<'a> {
     vision: PathBuf,
     revcity: Option<RevCity>,
     handwriting: Option<handwriting::Installation>,
+    historical: Option<handwriting::Installation>,
     state: Revocation,
 }
 
@@ -43,6 +45,8 @@ struct Item {
     compare: bool,
     #[serde(skip)]
     cursive: bool,
+    #[serde(skip)]
+    mixed_line: bool,
     route: &'static str,
     attempts: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +130,7 @@ impl<'a> LocalGrant<'a> {
             vision,
             revcity,
             handwriting: None,
+            historical: None,
             state: Revocation::new(),
         }
     }
@@ -142,7 +147,7 @@ impl<'a> LocalGrant<'a> {
         let (mut page, rgb) = decode_color_png(self.png).map_err(|_| Abort::InvalidCrop)?;
         let (mut items, mut report) = regions::analyze(&mut page, &rgb)?;
         check()?;
-        if let Some(runtime) = &self.handwriting {
+        for runtime in self.handwriting.iter().chain(&self.historical) {
             runtime.verify(&super::Dispatch(&self.state))?;
         }
         let mut workers = BTreeMap::from([(Engine::AppleVision, self.vision.clone())]);

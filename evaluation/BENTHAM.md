@@ -122,3 +122,42 @@ Score each raw reading against its own line text with the same normalization,
 counting empty readings as full deletions. These manually specified boundaries
 are a diagnostic advantage. The production command does not receive them and
 never dispatches TrOCR merely because a region is empty.
+
+## Historical English reader (E36)
+
+Use the [APS installation and decoding recipe](../adapters/trocr/APS.md).
+Keep the three comparisons separate:
+
+1. **Reader only, familiar pages.** Reconstruct the E35 frames: on rows 1–3
+   use every `writing` item, on 4–6 every `text` item. Crop Pillow `L` at
+   `[x,y,x+w,y+h]`, pad 12 pixels white and require the SHA-256 of the raw
+   bytes to match the primary `frame_sha256`. The four assisted crops per
+   development page above remain a separate diagnostic. The original local
+   probe used the pinned PyTorch model directly (not page routing), in groups
+   of four, starting with four negatives, then each page's assisted crops if
+   applicable followed by automatic crops in item order. For the controls
+   use white 400×88 grayscale images: unchanged, a gray 80 horizontal rule
+   `(12,44)–(388,44)` width 2, a gray 30 X across `(188,22)–(212,66)` width
+   4, and an empty gray 80 rectangle `(30,20)–(360,66)` width 2. These have
+   no expected words. Match automatic frames to reference polygons as above.
+   Keep unmatched proposals, abstentions, failures and outputs on marks.
+2. **Packaged routing, familiar pages.** Run the six complete images with
+   Vision and APS only. Compare source hashes, primary Vision attempts and
+   independent drafts with E35, not the optional RevCity attempts. Count all
+   proposals and all actual APS attempts. Match `text` and `writing` items
+   before filtering to those with `recovery.attempts[].engine` equal to
+   `aps_trocr_18c_obb`. Score that subset against Vision on exactly those
+   frames, not against Vision on the entire page. An empty reading costs
+   all reference edits. Report literal line equality separately from equality
+   after normalization. Batching and floating-point differences can change
+   decoding; compare actual outputs, not a lookup from step 1.
+3. **Packaged routing, next three pages.** Extend the preview export through
+   row 9 in file order and run the identical package without retuning. Keep
+   pages with no route or no matched reading in localization denominators.
+   This is a further sample of the same collection, not independent writers
+   or evidence of general accuracy. For all runs keep text and polygons out
+   of the recognition process; load them separately for evaluation only.
+
+The model card reports Revolutionary City fine-tuning, not Bentham. This
+is not an audit of pretraining or proof of disjointness. Do not treat APS
+and RevCity as independent votes. No benchmark files belong in the checkout.

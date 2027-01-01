@@ -425,6 +425,7 @@ fn recovery_summary(out: &mut String, items: &[Item<'_>]) {
 }
 
 const HANDWRITING_SECOND_OPINION: &str = "trocr_small_handwritten";
+const HISTORICAL_HANDWRITING_COMPARISON: &str = "aps_trocr_18c_obb";
 
 fn word_differences(out: &mut String, value: &Value, reader: &str) {
     let changes = list(value);
@@ -485,10 +486,11 @@ fn recovery_card(
     let attempts = list(&recovery["attempts"]);
     if let Some(first) = attempts.first() {
         if let Some([x, y, w, h]) = bounds(&first["bounds"], width, height) {
-            let caption = if plain(&first["engine"]) == HANDWRITING_SECOND_OPINION {
-                "Original crop before padding"
-            } else {
-                "Original crop before enhancement"
+            let caption = match plain(&first["engine"]) {
+                HANDWRITING_SECOND_OPINION | HISTORICAL_HANDWRITING_COMPARISON => {
+                    "Original crop before padding"
+                }
+                _ => "Original crop before enhancement",
             };
             let _=write!(out,"<figure><svg class=\"crop\" viewBox=\"{x} {y} {w} {h}\" role=\"img\" aria-label=\"Original pixels for item {id}\"><use href=\"#source-pixels\"/></svg><figcaption>{caption}</figcaption></figure>");
         }
@@ -506,6 +508,9 @@ fn recovery_card(
             }
             "attempt_budget" => out.push_str("No recovery slots remained."),
             "comparison_budget" => out.push_str("No handwriting comparison slots remained."),
+            "batch_pixels" => {
+                out.push_str("The remaining batch pixel budget was too small for another crop.")
+            }
             "time_budget" => out.push_str("Too little time remained for another reading."),
             _ => token(out, &recovery["reason"]),
         }
@@ -540,6 +545,7 @@ fn recovery_card(
             let engine = match engine_key {
                 "apple_vision" => "Apple Vision",
                 HANDWRITING_SECOND_OPINION => "TrOCR small handwritten",
+                HISTORICAL_HANDWRITING_COMPARISON => "APS historical TrOCR",
                 _ => "Unknown engine",
             };
             let outcome = match plain(&attempt["status"]) {
@@ -560,6 +566,16 @@ fn recovery_card(
                 });
                 out.push_str("</p><p class=\"notice\"><strong>Unverified:</strong> TrOCR may invent fluent text \
                               even from blank areas. Check the source and compare with any original OCR attempts below.</p>");
+            } else if engine_key == HISTORICAL_HANDWRITING_COMPARISON {
+                out.push_str("<p>Optional historical handwriting comparison. ");
+                out.push_str(match plain(&attempt["trigger"]) {
+                    "historical_line" => {
+                        "A nonempty writing or script line was localized; reader disagreement is not required."
+                    }
+                    _ => "No recognized trigger was reported.",
+                });
+                out.push_str("</p><p class=\"notice\"><strong>Unverified:</strong> This model may invent or repeat text. \
+                              Check the original image and compare with any original OCR attempts below.</p>");
             }
             out.push_str("<p class=\"muted\">Preparation: ");
             token(out, &attempt["preparation"]);
@@ -1013,6 +1029,45 @@ mod tests {
         assert!(html.contains("The line’s words did not match the overlapping broader reading."));
         assert!(html.contains("&lt;failed&gt;"));
         assert!(html.contains("No reading reported."));
+    }
+
+    #[test]
+    fn historical_handwriting_comparison_does_not_require_disagreement() {
+        let report = json!({"width": 20, "height": 20, "items": [
+            {"id": 1, "role": "writing", "status": "candidate", "bounds": [2, 3, 4, 5],
+             "attempts": [{"engine": "apple_vision", "status": "candidate", "text": "old ink"}],
+             "recovery": {"status": "candidate", "attempts": [
+                {"engine": "aps_trocr_18c_obb", "status": "candidate", "text": "old inn",
+                 "preparation": "primary-padded-v1", "scale": 1, "bounds": [2, 3, 4, 5],
+                 "trigger": "historical_line", "word_differences": [
+                    {"position": 2, "vision": "ink", "other": "inn",
+                     "common_prefix_bytes": 2, "common_suffix_bytes": 0}
+                 ]}
+             ]}},
+            {"id": 2, "role": "writing", "status": "candidate",
+             "recovery": {"status": "skipped", "reason": "batch_pixels", "attempts": []}}
+        ]});
+        let html = render(&[], &report, "old ink");
+        let (recovery, originals) = html
+            .split_once("<summary>OCR attempt (1)</summary>")
+            .unwrap();
+        assert!(recovery.contains("aria-label=\"Item 1: Candidate only\""));
+        assert!(recovery.contains("APS historical TrOCR</strong> · Candidate only"));
+        assert!(recovery.contains("reader disagreement is not required"));
+        assert!(recovery.contains("may invent or repeat text. Check the original image"));
+        assert!(recovery.contains("No reading is selected or approved."));
+        assert!(recovery.contains("Original crop before padding"));
+        assert!(recovery.contains("primary-padded-v1</bdi>"));
+        assert!(recovery.contains("[2, 3, 4, 5] · Scale: 1×"));
+        assert!(recovery.contains("Different words · Vision / APS historical TrOCR"));
+        assert!(recovery.contains("in<mark>k</mark></bdi> / <bdi>in<mark>n</mark>"));
+        assert!(recovery.contains("old inn"));
+        assert!(originals.contains("<h4><bdi class=\"token\">apple_vision</bdi></h4>"));
+        assert!(originals.contains("old ink"));
+        assert!(!originals.contains("old inn"));
+        assert!(html.contains("Skipped (1)"));
+        assert!(html
+            .contains("Reason: The remaining batch pixel budget was too small for another crop."));
     }
 
     #[test]
