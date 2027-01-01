@@ -52,7 +52,7 @@ rasterizer before this command; coordinates refer to the supplied PNG.
   visible path hypotheses, never relationships. Label-only does not mean blank;
   no detected mark, unread, withheld, failed and unexamined are different.
 
-The `local-page-v9` router tests dense ruling before generic forms. Ten or more candidate
+The `local-page-v10` router tests dense ruling before generic forms. Ten or more candidate
 rows use up to 24 full-width bands: up to three header slices, up to 20
 row groups split at mid-width rule positions, and a footer. This leaves at
 least eight slots in the first batch for separate writing windows. Later
@@ -92,6 +92,21 @@ supplementary windows must stay between the innermost hits; the column and
 spacing checks still apply. `paper_lines.interior.bounds` records that search
 area in source pixels when used. This does not classify or remove a border,
 split marginal notes from prose, or change the independent transcription.
+
+If the ordinary manuscript scan finds fewer than six peaks, it can look
+once more for lighter strokes. `paper_lines.contrast: "faint-strokes-v1"`
+identifies windows from this pass. It counts pixels more than 35 gray levels
+below the inset sheet's median instead of 55, without going lighter than
+the rule detector. It requires at least twelve broad windows. It rejects
+repetitive widths (at least three quarters within 1% of page width of any
+one broad window's length). To catch printed prompts with varying endings,
+it also rejects a column if half or more of its broad windows start with an
+identical ink profile: the minimum grayscale value in each pixel column
+across a fifth of the page width. These tests can miss justified prose
+and cannot exclude every printed form. It never overrides a rule veto or
+replaces an existing column. Only detection uses the lighter threshold;
+readers still receive the original padded grayscale crops. Extra windows
+can leave fewer slots for visual retries and handwriting comparisons.
 
 These `writing` items also index `paper_lines.lines`, but `node_item_id` is
 null. Their `context_ids` link to overlapping labels, values and bands, not

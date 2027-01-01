@@ -371,3 +371,48 @@ counts words unique to each version, split by reference membership. This
 ignores location and multiplicity; a repeated word can still be lost at a
 particular position. A word absent from the annotations is not necessarily
 invented. Report changes in both directions and any unpaired runs.
+
+## Faint stroke fallback (E41)
+
+Use E39's sequential paired method with #94 and `local-page-v10`, Vision and
+one pinned APS installation. Rows 28–30 are development; only row 28 was
+used for the contrast sweep. Rows 31–33 are the next unfiltered follow-up.
+Read `image` with `iter_batches(33, columns=['image'])` and zero-based
+indices `27..32` inclusive. Keep the original PNG preparation; no contrast
+adjustment to reader frames. Use separate `lines` reads for scoring. Check
+original primary items, drafts and form hypotheses as in E39. Report changes
+in augmented evidence separately: added primary attempts consume the same
+page budget as recovery.
+
+For the preliminary geometry diagnostic on row 28 only, use Pillow `L` on
+the preview. Compare cutoffs 55, 45, 35, 30 and 25 below median in the
+ordinary manuscript projection (change the ink threshold, not the rule
+threshold; disable the fallback for each point). Keep all other tests fixed.
+Never use the best reference score as an automatic per-page selector.
+The packaged fallback uses 35, the existing rule contrast, and additionally
+checks the number and variation of broad widths. A post-hoc control added
+a further check for identical starting profiles. For that control, use
+Pillow 11.3.0 default font at size 22 on 700×1540 RGB paper (gray 226).
+For `i, y in enumerate(range(70, 1510, 40))`, draw three 6×6 gray 65 marks
+starting at x = 80, 95 and 110 at y. At `(130, y - 10)`, draw the first
+`24 + (i % 5) * 5` characters of `Date of registration at the nearest local
+office` in gray 181. Compare packaged proposals with a stub, not real OCR.
+
+For each report, match **all** `writing` and `text` rectangles before
+subsetting, as in E37. Count added windows by item IDs after the original
+prefix. Sum normalized word edits and raw exact lines on matched additions,
+including empty readings as deletions. Distinguish matched from nonempty.
+Use `_visual` and `_dispatch(report, 'historical-lines-v3')` from
+`evaluation.bentham_priority` to compare attempt ID sets separately. Count
+lost candidates, not just lost attempts. Compare retained attempt objects.
+Use E40's distinct page vocabulary measure including every candidate,
+not `compare_recovery` itself (which requires identical primary geometry).
+A new word can duplicate an earlier reading at a different position.
+
+A separate, post-hoc reader diagnostic can test whether scheduling matters:
+take the first twelve supplemental writing windows in report order that
+would qualify for APS but have `attempt_budget` skips. Reconstruct the
+original padded grayscale frames as in E36, require each primary digest,
+and run a single offline APS batch on those frames only. Score against the
+same full-page assignment. Never count those readings as part of the
+packaged run, an unchanged budget, or an improvement to the plain draft.

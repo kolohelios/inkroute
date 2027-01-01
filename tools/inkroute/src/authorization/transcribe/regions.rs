@@ -51,7 +51,7 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
     let (width, height) = (page.width as usize, page.height as usize);
     let grid = dense_grid::detect(page);
     let mut items = Vec::new();
-    let mut report = json!({"version":1,"policy":"local-page-v9","width":width,"height":height,
+    let mut report = json!({"version":1,"policy":"local-page-v10","width":width,"height":height,
         "layout":"mixed","truncated":false,"review_required":true,"cloud_allowed":false,
         "calibrated":false,"links":[],"coordinates":"source_xywh_half_open"});
     // A dense grid is an alternative segmentation, not hundreds of independent
@@ -236,18 +236,20 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
                 f.status == "label_only"
                     || (f.status == "inline" && f.value.is_some_and(|v| v[2] * 20 <= width))
             });
-        let (node, windows, policy, interior) = if nodes.len() == 1 && fields.is_empty() {
+        let (node, windows, policy, interior, faint) = if nodes.len() == 1 && fields.is_empty() {
             let id = *nodes.values().next().ok_or(Abort::InvalidReport)?;
             (
                 Some(id),
                 super::paper::lines(page, items[id - 1].bounds),
                 "paper-projection-v1",
                 None,
+                false,
             )
         } else if nodes.len() <= 1 && print.grid.is_none() && (fragments || possible_labels) {
             let super::paper::Projection {
                 mut windows,
                 interior,
+                faint,
             } = super::paper::manuscript(page);
             windows.retain(|&b| {
                 !items
@@ -259,7 +261,7 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
             } else {
                 "manuscript-column-v1"
             };
-            (None, windows, policy, interior)
+            (None, windows, policy, interior, faint)
         } else {
             return Ok((items, report));
         };
@@ -293,6 +295,9 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
         }
         if !evidence.is_empty() {
             report["paper_lines"] = json!({"policy":policy,"node_item_id":node,"lines":evidence});
+            if faint {
+                report["paper_lines"]["contrast"] = json!("faint-strokes-v1");
+            }
             if let Some(bounds) = interior {
                 report["paper_lines"]["interior"] =
                     json!({"policy":"opposing-margins-v1","bounds":bounds});

@@ -7,6 +7,7 @@ use super::{Box4, Page};
 pub(super) struct Projection {
     pub windows: Vec<Box4>,
     pub interior: Option<Box4>,
+    pub faint: bool,
 }
 
 pub(super) fn lines(page: &Page, bounds: Box4) -> Vec<Box4> {
@@ -24,6 +25,23 @@ pub(super) fn manuscript(page: &Page) -> Projection {
     if broad.len() < 8 || broad.len() * 2 < windows.len() {
         return Projection::default();
     }
+    // The lighter pass is more likely to pick up repeated form labels.
+    // Require a longer run and reject near-uniform line lengths, even
+    // when the same printed string is shifted horizontally.
+    if result.faint
+        && (broad.len() < 12
+            || broad.iter().any(|b| {
+                broad
+                    .iter()
+                    .filter(|r| r[2].abs_diff(b[2]) <= w / 100)
+                    .count()
+                    * 4
+                    >= broad.len() * 3
+            })
+            || repeated_prefix(page, &broad))
+    {
+        return Projection::default();
+    }
     // At least three quarters of broad windows must cross a common column.
     if !broad.iter().any(|b| {
         broad
@@ -36,6 +54,29 @@ pub(super) fn manuscript(page: &Page) -> Projection {
         return Projection::default();
     }
     result
+}
+
+// Printed prompts can repeat even when their endings vary. Compare the
+// darkest pixel per column over the first fifth of a page width, aligned
+// to each broad window. This tolerates vertical shifts without OCR.
+fn repeated_prefix(page: &Page, broad: &[&Box4]) -> bool {
+    let stride = page.width as usize;
+    let mut profiles = Vec::new();
+    for &&[x, y, _, h] in broad {
+        let mut profile = vec![u8::MAX; stride / 5];
+        for row in y..y + h {
+            let start = row * stride + x;
+            for (darkest, &pixel) in profile.iter_mut().zip(&page.pixels[start..]) {
+                *darkest = (*darkest).min(pixel);
+            }
+        }
+        profiles.push(profile);
+    }
+    profiles.sort_unstable();
+    let half = profiles.len().div_ceil(2);
+    profiles
+        .windows(half)
+        .any(|group| group[0] == group[half - 1])
 }
 
 // A scan edge or a header/footer rule can bracket an otherwise unruled
@@ -136,57 +177,69 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> P
     if paper < 128 {
         return Projection::default();
     }
-    let dark = |v: u8| v < paper - 55;
-    let mut sums = vec![0usize];
     let mut rules = vec![];
-    for r in 0..h {
-        let mut runs = 0;
-        let mut ink = 0;
-        let mut last = false;
+    if manuscript {
         let margin = (w / 200).max(3);
-        if manuscript
-            && rule(
+        for r in 0..h {
+            if rule(
                 row(r),
                 row(r.saturating_sub(margin)),
                 row((r + margin).min(h - 1)),
                 paper - 35,
-            )
-        {
-            rules.push(r);
+            ) {
+                rules.push(r);
+            }
         }
-        for &v in row(r) {
-            let on = dark(v);
-            runs += usize::from(on && !last);
-            ink += usize::from(on);
-            last = on;
-        }
-        let score = if runs >= 5 && ink * 2 < w { ink } else { 0 };
-        sums.push(sums[r] + score);
     }
     let Some(body) = interior(&rules, h) else {
         return Projection::default();
     };
-    // Smooth at stroke scale. Keep a local maximum only when at least
-    // 5% of its strip is ink (1/32 for a manuscript column with the
-    // additional checks above) and it beats the surrounding mean by 50%.
-    let density = if manuscript { 32 } else { 20 };
     let radius = (w / 220).max(1);
     let span = (w / 32).max(8);
-    let score = |r: usize| sums[r + radius + 1] - sums[r - radius];
-    let mut peaks = vec![];
-    for r in body.start + span..body.end.saturating_sub(span) {
-        let local = score(r);
-        let total = sums[r + span + 1] - sums[r - span];
-        if local * density < w * (2 * radius + 1)
-            || local * (2 * span + 1) * 2 < total * (2 * radius + 1) * 3
-        {
-            continue;
+    let ridges = |threshold: u8| {
+        let mut sums = vec![0usize];
+        for r in 0..h {
+            let mut runs = 0;
+            let mut ink = 0;
+            let mut last = false;
+            for &v in row(r) {
+                let on = v < threshold;
+                runs += usize::from(on && !last);
+                ink += usize::from(on);
+                last = on;
+            }
+            let score = if runs >= 5 && ink * 2 < w { ink } else { 0 };
+            sums.push(sums[r] + score);
         }
-        if (r - span + radius..r + span - radius)
-            .all(|k| score(k) < local || (score(k) == local && k >= r))
-        {
-            peaks.push(r);
+        // Smooth at stroke scale. Keep a local maximum only when at least
+        // 5% of its strip is ink (1/32 for a manuscript column with the
+        // additional checks above) and it beats the surrounding mean by 50%.
+        let density = if manuscript { 32 } else { 20 };
+        let score = |r: usize| sums[r + radius + 1] - sums[r - radius];
+        let mut peaks = vec![];
+        for r in body.start + span..body.end.saturating_sub(span) {
+            let local = score(r);
+            let total = sums[r + span + 1] - sums[r - span];
+            if local * density < w * (2 * radius + 1)
+                || local * (2 * span + 1) * 2 < total * (2 * radius + 1) * 3
+            {
+                continue;
+            }
+            if (r - span + radius..r + span - radius)
+                .all(|k| score(k) < local || (score(k) == local && k >= r))
+            {
+                peaks.push(r);
+            }
         }
+        (sums, peaks)
+    };
+    let (mut sums, mut peaks) = ridges(paper - 55);
+    // Only retry too few peaks, never a rejected layout or a rule veto.
+    // Stay within the rule detector's contrast range on the second pass.
+    let faint = manuscript && peaks.len() < 6;
+    let threshold = if faint { paper - 35 } else { paper - 55 };
+    if faint {
+        (sums, peaks) = ridges(threshold);
     }
     if !(6..=64).contains(&peaks.len()) {
         return Projection::default();
@@ -213,7 +266,8 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> P
         let mut best = 0..0;
         for c in 0..w {
             // A solid rule rejected in the projection must not bridge gaps.
-            if !(r - radius * 2..=r + radius * 2).any(|k| sums[k + 1] != sums[k] && dark(row(k)[c]))
+            if !(r - radius * 2..=r + radius * 2)
+                .any(|k| sums[k + 1] != sums[k] && row(k)[c] < threshold)
             {
                 continue;
             }
@@ -247,6 +301,7 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> P
     }
     Projection {
         windows,
+        faint,
         interior: (body != (0..h)).then_some([x, y + body.start, w, body.len()]),
     }
 }
@@ -307,6 +362,62 @@ mod tests {
         }
         assert_eq!(manuscript(&page).windows.len(), 17);
         page.pixels[120 * 500 + 30..120 * 500 + 460].fill(165);
+        assert!(manuscript(&page).windows.is_empty());
+    }
+
+    fn faded(strokes: usize, repeat: bool, contrast: u8) -> Page {
+        let mut page = sheet();
+        for i in 0..strokes {
+            let y = 60 + i * 40;
+            let right = if repeat { 390 } else { 390 - 24 * (i % 5) };
+            for row in y..y + 6 {
+                for x in (40..right).step_by(14 + i % 4) {
+                    page.pixels[row * 500 + x..row * 500 + x + 4].fill(205 - contrast);
+                }
+            }
+        }
+        page
+    }
+
+    #[test]
+    fn faint_pass_requires_a_long_varied_column_and_respects_rule_veto() {
+        let page = faded(12, false, 36);
+        let result = manuscript(&page);
+        assert!(result.faint);
+        assert_eq!(result.windows.len(), 12);
+        assert!(lines(&page, [0, 0, 500, 800]).is_empty());
+        assert!(manuscript(&faded(11, false, 45)).windows.is_empty());
+        assert!(manuscript(&faded(14, true, 45)).windows.is_empty());
+        let mut repeated = faded(14, false, 45);
+        for i in 1..14 {
+            for row in 60..66 {
+                let start = row * 500;
+                repeated
+                    .pixels
+                    .copy_within(start..start + 180, start + i * 40 * 500);
+            }
+        }
+        assert!(manuscript(&repeated).windows.is_empty());
+        assert!(manuscript(&faded(14, false, 35)).windows.is_empty());
+        for dashed in [false, true] {
+            let mut ruled = faded(12, false, 36);
+            for y in (75..540).step_by(40) {
+                for x in 40..400 {
+                    if !dashed || x % 16 < 10 {
+                        ruled.pixels[y * 500 + x] = 165;
+                    }
+                }
+            }
+            assert!(manuscript(&ruled).windows.is_empty());
+        }
+    }
+
+    #[test]
+    fn faint_pass_cannot_replace_a_sparse_but_detected_dark_layout() {
+        let mut page = faded(15, false, 45);
+        let dark = faded(6, false, 56);
+        page.pixels[..300 * 500].copy_from_slice(&dark.pixels[..300 * 500]);
+        assert_eq!(project(&page, [0, 0, 500, 800], true).windows.len(), 6);
         assert!(manuscript(&page).windows.is_empty());
     }
 
