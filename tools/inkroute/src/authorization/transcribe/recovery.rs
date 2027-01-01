@@ -20,6 +20,8 @@ const START_BEFORE: Duration = Duration::from_secs(110);
 pub(super) struct Evidence {
     status: &'static str,
     reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deferred_for_item_id: Option<usize>,
     context_ids: Vec<usize>,
     attempts: Vec<Value>,
 }
@@ -37,11 +39,15 @@ fn primary_frame(page: &Page, item: &Item) -> Result<Frame, Abort> {
 }
 
 impl Evidence {
+    fn protected(item: &Item, items: &[Item]) -> bool {
+        !item.sensitivity.is_empty()
+            || items
+                .iter()
+                .any(|m| m.role == "mask" && regions::overlaps(item.bounds, m.bounds))
+    }
+
     fn new(item: &Item, items: &[Item], remaining: usize, started: Instant) -> Self {
-        let masked = items
-            .iter()
-            .any(|m| m.role == "mask" && regions::overlaps(item.bounds, m.bounds));
-        let reason = if masked || !item.sensitivity.is_empty() {
+        let reason = if Self::protected(item, items) {
             Some("protected_context")
         } else if remaining == 0 {
             Some("attempt_budget")
@@ -53,6 +59,7 @@ impl Evidence {
         Self {
             status: "skipped",
             reason,
+            deferred_for_item_id: None,
             context_ids: context(item, items),
             attempts: vec![],
         }
@@ -128,6 +135,109 @@ fn context(item: &Item, items: &[Item]) -> Vec<usize> {
         }
     }
     ids
+}
+
+struct HistoricalBatch {
+    pending: Vec<(usize, Evidence)>,
+    frames: Vec<Frame>,
+    pixels: usize,
+}
+
+// A mixed-layout text fragment can precede a whole writing line covering
+// the same ink. Give that line the fragment's turn, but only defer the
+// fragment if its covering frame actually fits. Never reorder the report.
+fn historical_batch(
+    page: &Page,
+    items: &mut [Item],
+    cap: usize,
+    remaining: usize,
+    started: Instant,
+) -> Result<HistoricalBatch, Abort> {
+    let queue: Vec<_> = (0..items.len())
+        .filter(|&i| {
+            historical::eligible(&items[i])
+                && items[i]
+                    .recovery
+                    .as_ref()
+                    .is_none_or(|r| r.attempts.is_empty())
+        })
+        .collect();
+    let windows: Vec<_> = queue
+        .iter()
+        .copied()
+        .filter(|&i| items[i].role == "writing" && !Evidence::protected(&items[i], items))
+        .collect();
+    let order: Vec<_> = queue
+        .into_iter()
+        .map(|i| {
+            let item = &items[i];
+            let cover = if item.role == "text" && !Evidence::protected(item, items) {
+                let [x, y, w, h] = item.bounds;
+                windows.iter().copied().find(|&j| {
+                    let [u, v, a, b] = items[j].bounds;
+                    u <= x
+                        && v <= y
+                        && x + w <= u + a
+                        && y + h <= v + b
+                        && item.bounds != items[j].bounds
+                })
+            } else {
+                None
+            };
+            (i, cover)
+        })
+        .collect();
+    let mut pending = vec![];
+    let mut frames = vec![];
+    let mut pixels = 0;
+    // Multiple fragments can share one window. Store both admission and
+    // rejection so neither its regular turn nor a second fragment retries it.
+    let mut admitted = vec![None; items.len()];
+    let mut admit = |i: usize, covering: Option<usize>| -> Result<bool, Abort> {
+        if let Some(result) = admitted[i] {
+            return Ok(result);
+        }
+        let item = &items[i];
+        let mut evidence = Evidence::new(item, items, remaining - frames.len(), started);
+        evidence.deferred_for_item_id = covering.map(|j| items[j].id);
+        if evidence.reason.is_none() {
+            if frames.len() == cap {
+                evidence.reason = Some("comparison_budget");
+            } else {
+                let frame = primary_frame(page, item)?;
+                if pixels + frame.pixels.len() > crate::MAX_PIXELS {
+                    evidence.reason = Some("batch_pixels");
+                } else {
+                    pixels += frame.pixels.len();
+                    frames.push(frame);
+                    pending.push((i, evidence));
+                    admitted[i] = Some(true);
+                    return Ok(true);
+                }
+            }
+        }
+        items[i].recovery = Some(evidence);
+        admitted[i] = Some(false);
+        Ok(false)
+    };
+    let mut deferred = vec![];
+    for (i, cover) in order {
+        if let Some(j) = cover {
+            if admit(j, None)? {
+                deferred.push((i, j));
+                continue;
+            }
+        }
+        admit(i, None)?;
+    }
+    for (i, j) in deferred {
+        admit(i, Some(j))?;
+    }
+    Ok(HistoricalBatch {
+        pending,
+        frames,
+        pixels,
+    })
 }
 
 impl LocalGrant<'_> {
@@ -215,38 +325,13 @@ impl LocalGrant<'_> {
         if let Some(runtime) = &self.historical {
             let cap =
                 historical::MAX_LINES.min(COMPARISONS.saturating_sub(primary_pairs + comparisons));
-            let mut pixels = 0;
-            let mut frames = Vec::new();
-            let mut pending = Vec::new();
-            for i in 0..items.len() {
-                let item = &items[i];
-                if !historical::eligible(item)
-                    || item
-                        .recovery
-                        .as_ref()
-                        .is_some_and(|r| !r.attempts.is_empty())
-                {
-                    continue;
-                }
-                let mut evidence = Evidence::new(item, items, limit - used, started);
-                if evidence.reason.is_none() {
-                    if frames.len() == cap {
-                        evidence.reason = Some("comparison_budget");
-                    } else {
-                        let frame = primary_frame(page, item)?;
-                        if pixels + frame.pixels.len() > crate::MAX_PIXELS {
-                            evidence.reason = Some("batch_pixels");
-                        } else {
-                            pixels += frame.pixels.len();
-                            frames.push(frame);
-                            pending.push((i, evidence));
-                            used += 1;
-                            continue;
-                        }
-                    }
-                }
-                items[i].recovery = Some(evidence);
-            }
+            let HistoricalBatch {
+                pending,
+                frames,
+                pixels,
+            } = historical_batch(page, items, cap, limit - used, started)?;
+            let item_ids: Vec<_> = pending.iter().map(|(i, _)| items[*i].id).collect();
+            used += frames.len();
             if !frames.is_empty() {
                 let data = historical::encode(&frames)?;
                 check()?;
@@ -269,7 +354,9 @@ impl LocalGrant<'_> {
                     items[i].recovery = Some(evidence);
                 }
             }
-            aps = json!({"engine":historical::ENGINE,"policy":"historical-lines-v1","runtime_sha256":runtime.pin,"comparison_limit":cap,"attempts":frames.len(),"pixels":pixels});
+            aps = json!({"engine":historical::ENGINE,"policy":"historical-lines-v3",
+                "runtime_sha256":runtime.pin,"comparison_limit":cap,"attempts":frames.len(),
+                "pixels":pixels,"item_ids":item_ids});
         }
         for i in 0..items.len() {
             let Some(mut evidence) = items[i].recovery.take() else {
@@ -309,7 +396,155 @@ impl LocalGrant<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::repeated;
+    use super::*;
+
+    fn position(page: &Page, item: &mut Item, bounds: [usize; 4]) {
+        item.bounds = bounds;
+        item.attempts.clear();
+        let frame = primary_frame(page, item).unwrap();
+        let digest = hex(&Sha256::digest(&frame.pixels).into());
+        item.attempts
+            .push(json!({"text":"Ink Lane","frame_sha256":digest}));
+    }
+
+    fn sample(roles: &[&'static str]) -> (Page, Vec<Item>) {
+        let page = Page {
+            width: 240,
+            height: 600,
+            pixels: vec![211; 240 * 600],
+        };
+        let mut items = vec![];
+        for (n, role) in roles.iter().enumerate() {
+            let bounds = [10, n * 30, 210, 25];
+            regions::add(&mut items, role, n + 1, bounds);
+            let item = &mut items[n];
+            item.mixed_line = *role == "text";
+            item.status = "candidate";
+            position(&page, item, bounds);
+        }
+        (page, items)
+    }
+
+    #[test]
+    fn manuscript_lines_get_first_access_without_reordering_items() {
+        let mut roles = vec!["text"; 4];
+        roles.extend(["writing"; 10]);
+        let (page, mut items) = sample(&roles);
+        // Two pieces inside #6, one inside #5, one independent text line.
+        position(&page, &mut items[0], [10, 155, 80, 10]);
+        position(&page, &mut items[1], [120, 155, 80, 10]);
+        position(&page, &mut items[2], [10, 125, 80, 10]);
+        let batch = historical_batch(
+            &page,
+            &mut items,
+            historical::MAX_LINES,
+            MAX_EXTRA,
+            Instant::now(),
+        )
+        .unwrap();
+        let ids: Vec<_> = batch.pending.iter().map(|(i, _)| items[*i].id).collect();
+        assert_eq!(ids, [6, 5, 4, 7, 8, 9, 10, 11, 12, 13, 14, 1]);
+        assert_eq!(batch.frames.len(), ids.len());
+        assert_eq!(batch.pending[11].1.deferred_for_item_id, Some(6));
+        assert_eq!(
+            items[1].recovery.as_ref().unwrap().deferred_for_item_id,
+            Some(6)
+        );
+        assert_eq!(
+            items[2].recovery.as_ref().unwrap().deferred_for_item_id,
+            Some(5)
+        );
+        for (id, frame) in ids.iter().zip(batch.frames) {
+            assert_eq!(frame.bounds, items[id - 1].bounds.map(|n| n as u32));
+        }
+        for (i, item) in items.iter().enumerate() {
+            assert_eq!(item.id, i + 1);
+            assert_eq!(item.role, roles[i]);
+            assert_eq!(
+                item.recovery.as_ref().and_then(|e| e.reason),
+                matches!(item.id, 2 | 3).then_some("comparison_budget")
+            );
+        }
+    }
+
+    #[test]
+    fn partial_overlap_equal_bounds_and_protected_covers_keep_the_original_turn() {
+        for (bounds, protected) in [
+            ([9, 35, 80, 10], false),
+            ([10, 30, 210, 25], false),
+            ([15, 35, 80, 10], true),
+        ] {
+            let (page, mut items) = sample(&["text", "writing"]);
+            position(&page, &mut items[0], bounds);
+            if protected {
+                items[1].sensitivity.push("health");
+            }
+            let batch = historical_batch(&page, &mut items, 1, 1, Instant::now()).unwrap();
+            assert_eq!(batch.pending[0].0, 0);
+        }
+    }
+
+    #[test]
+    fn protected_ineligible_and_already_compared_windows_never_take_a_slot() {
+        let (page, mut items) = sample(&[
+            "text", "text", "writing", "writing", "writing", "writing", "mask",
+        ]);
+        items[2].sensitivity.push("identifier");
+        items[3].status = "unread";
+        let mut prior = Evidence::new(&items[4], &items, 1, Instant::now());
+        prior
+            .attempts
+            .push(json!({"engine":"trocr_small_handwritten"}));
+        items[4].recovery = Some(prior);
+        items[6].bounds = items[5].bounds;
+        let batch =
+            historical_batch(&page, &mut items, historical::MAX_LINES, 1, Instant::now()).unwrap();
+        assert_eq!(batch.pending.len(), 1);
+        assert_eq!(batch.pending[0].0, 0);
+        let reason = |i: usize| items[i].recovery.as_ref().and_then(|e| e.reason);
+        assert_eq!(reason(1), Some("attempt_budget"));
+        assert_eq!(reason(2), Some("protected_context"));
+        assert!(items[3].recovery.is_none());
+        assert_eq!(items[4].recovery.as_ref().unwrap().attempts.len(), 1);
+        assert_eq!(reason(5), Some("protected_context"));
+    }
+
+    #[test]
+    fn oversized_second_window_leaves_room_for_a_smaller_fragment() {
+        let (_, mut items) = sample(&["writing", "text", "writing"]);
+        let page = Page {
+            width: 2048,
+            height: 2048,
+            pixels: vec![211; 2048 * 2048],
+        };
+        position(&page, &mut items[0], [0, 0, 2048, 1024]);
+        position(&page, &mut items[1], [10, 1100, 210, 25]);
+        position(&page, &mut items[2], [0, 1024, 2048, 1024]);
+        let batch = historical_batch(&page, &mut items, 2, 2, Instant::now()).unwrap();
+        assert_eq!(
+            batch.pending.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [0, 1]
+        );
+        assert_eq!(
+            items[2].recovery.as_ref().unwrap().reason,
+            Some("batch_pixels")
+        );
+        assert!(batch.pixels <= crate::MAX_PIXELS);
+    }
+
+    #[test]
+    fn priority_does_not_bypass_frame_integrity_or_exhausted_limits() {
+        let (page, mut items) = sample(&["text", "writing"]);
+        position(&page, &mut items[0], [15, 35, 100, 12]);
+        items[1].attempts[0]["frame_sha256"] = json!("changed");
+        let empty = historical_batch(&page, &mut items, 0, 12, Instant::now()).unwrap();
+        assert!(empty.frames.is_empty());
+        assert!(matches!(
+            historical_batch(&page, &mut items, 1, 1, Instant::now()),
+            Err(Abort::InvalidReport)
+        ));
+    }
+
     #[test]
     fn no_substrings_fragment_votes_or_fuzzy_corrections() {
         assert!(repeated("Ink Lane", "At Ink\nLane today"));

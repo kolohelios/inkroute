@@ -483,6 +483,16 @@ fn recovery_card(
     let _ = write!(out, "<section class=\"recovery\" id=\"recovery-{id}\" tabindex=\"-1\">\
         <h4>Automatic recovery · Item {id}</h4><p><strong>{label}</strong> · Original status unchanged.\
         <br><a href=\"#recovery-index\">Back to recovery triage</a></p>");
+    if let Some(other) =
+        number(&recovery["deferred_for_item_id"]).filter(|n| *n != id && roles.contains_key(n))
+    {
+        let _ = write!(
+            out,
+            "<p>This region was deferred for a larger crop. \
+            <a href=\"#item-{other}\">Compare item {other}</a>. \
+            Its reading may include other words.</p>"
+        );
+    }
     let attempts = list(&recovery["attempts"]);
     if let Some(first) = attempts.first() {
         if let Some([x, y, w, h]) = bounds(&first["bounds"], width, height) {
@@ -1068,6 +1078,23 @@ mod tests {
         assert!(html.contains("Skipped (1)"));
         assert!(html
             .contains("Reason: The remaining batch pixel budget was too small for another crop."));
+    }
+
+    #[test]
+    fn deferred_comparison_links_to_the_covering_item_not_a_replacement_reading() {
+        let report = json!({"width":200,"height":40,"items":[
+            {"id":1,"role":"text","status":"candidate","bounds":[10,10,70,15],
+             "recovery":{"status":"skipped","reason":"comparison_budget","deferred_for_item_id":2}},
+            {"id":2,"role":"writing","status":"candidate","bounds":[0,0,190,35],
+             "recovery":{"status":"failed","attempts":[{"engine":"aps_trocr_18c_obb","status":"failed"}]} },
+            {"id":3,"role":"text","status":"candidate","bounds":[90,10,60,15],
+             "recovery":{"status":"skipped","reason":"comparison_budget","deferred_for_item_id":99}}
+        ]});
+        let html = render(&[], &report, "");
+        assert!(html.contains("href=\"#item-2\">Compare item 2</a>"));
+        assert!(html.contains("id=\"item-2\""));
+        assert!(!html.contains("href=\"#item-99\""));
+        assert!(html.contains("No handwriting comparison slots remained."));
     }
 
     #[test]
