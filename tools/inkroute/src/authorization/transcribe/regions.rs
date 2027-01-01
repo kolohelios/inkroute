@@ -51,7 +51,7 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
     let (width, height) = (page.width as usize, page.height as usize);
     let grid = dense_grid::detect(page);
     let mut items = Vec::new();
-    let mut report = json!({"version":1,"policy":"local-page-v7","width":width,"height":height,
+    let mut report = json!({"version":1,"policy":"local-page-v8","width":width,"height":height,
         "layout":"mixed","truncated":false,"review_required":true,"cloud_allowed":false,
         "calibrated":false,"links":[],"coordinates":"source_xywh_half_open"});
     // A dense grid is an alternative segmentation, not hundreds of independent
@@ -228,31 +228,91 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
         })
         .collect();
     report["links"] = Value::Array(links);
-    if nodes.len() == 1 && plan.forms.fields.is_empty() && report["truncated"] == false {
-        let node = *nodes.values().next().ok_or(Abort::InvalidReport)?;
-        let bounds = items[node - 1].bounds;
+    if report["truncated"] == false {
+        let fields = &plan.forms.fields;
+        let fragments = fields.is_empty() && print.gutter.is_none() && fragmented(&items, width);
+        let possible_labels = fields.iter().filter(|f| f.status == "label_only").count() >= 4
+            && fields.iter().all(|f| {
+                f.status == "label_only"
+                    || (f.status == "inline" && f.value.is_some_and(|v| v[2] * 20 <= width))
+            });
+        let (node, windows, policy) = if nodes.len() == 1 && fields.is_empty() {
+            let id = *nodes.values().next().ok_or(Abort::InvalidReport)?;
+            (
+                Some(id),
+                super::paper::lines(page, items[id - 1].bounds),
+                "paper-projection-v1",
+            )
+        } else if nodes.len() <= 1 && print.grid.is_none() && (fragments || possible_labels) {
+            let mut windows = super::paper::manuscript(page);
+            windows.retain(|&b| {
+                !items
+                    .iter()
+                    .any(|i| i.role == "text" && redundant(i.bounds, b))
+            });
+            let policy = if fragments {
+                "manuscript-fragments-v1"
+            } else {
+                "manuscript-column-v1"
+            };
+            (None, windows, policy)
+        } else {
+            return Ok((items, report));
+        };
         let mut evidence = vec![];
         let mut pairs = 0;
-        for (index, b) in super::paper::lines(page, bounds).into_iter().enumerate() {
+        let original_count = items.len();
+        for (index, b) in windows.into_iter().enumerate() {
             let [_, _, w, h] = b;
             let class = classify(page, b)?;
             let id = add(&mut items, "writing", index + 1, b);
+            let context = match node {
+                Some(id) => vec![id],
+                None => items[..original_count]
+                    .iter()
+                    .filter(|i| {
+                        matches!(i.role, "label" | "value" | "band") && overlaps(i.bounds, b)
+                    })
+                    .map(|i| i.id)
+                    .collect(),
+            };
             let item = &mut items[id - 1];
-            item.context_ids.push(node);
+            item.context_ids = context;
             item.cursive =
                 matches!(class.kind, crate::script::Kind::CursiveLine) && w >= h && w <= 16 * h;
             // Guarded startup per line is expensive. Sample at most three
             // new pairs, leaving room for the other readers and the deadline.
-            item.compare = pairs < 3 && item.cursive;
+            // Do not add per-line RevCity startups on an already mixed form.
+            item.compare = node.is_some() && pairs < 3 && item.cursive;
             pairs += usize::from(item.compare);
             evidence.push(json!({"item_id":id,"classification":class}));
         }
         if !evidence.is_empty() {
-            report["paper_lines"] =
-                json!({"policy":"paper-projection-v1","node_item_id":node,"lines":evidence});
+            report["paper_lines"] = json!({"policy":policy,"node_item_id":node,"lines":evidence});
         }
     }
     Ok((items, report))
+}
+
+// When neither the print nor mixed route found a broad line, the short
+// pieces alone may substantially understate what is visible on the sheet.
+fn fragmented(items: &[Item], width: usize) -> bool {
+    let mut fragments = 0;
+    for item in items {
+        match item.role {
+            "band" => (),
+            "text" if item.bounds[2] * 3 < width => fragments += 1,
+            _ => return false,
+        }
+    }
+    fragments >= 4
+}
+
+// Do not spend a second slot on almost the same primary text frame.
+fn redundant([x, y, w, h]: Box4, [u, v, a, b]: Box4) -> bool {
+    let intersection =
+        (x + w).min(u + a).saturating_sub(x.max(u)) * (y + h).min(v + b).saturating_sub(y.max(v));
+    intersection * 10 >= (w * h + a * b - intersection) * 7
 }
 
 // Broad prose bands can exceed the reader's observation limit on tables.
