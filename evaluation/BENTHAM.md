@@ -221,3 +221,90 @@ mixed-form runs used the field route, unchanged by the extension. Report
 the revised row 11 separately. Use rows 13–15 in order (indices 12–14) as
 the second follow-up, comparing #90 with the final package. Neither set of
 three should be selected or filtered by which layouts triggered.
+
+## Historical comparison priority (E38)
+
+The initial `historical-lines-v2` pilot (not shipped) used two tiers:
+retain visual and small-reader recovery first; give eligible `writing`
+windows priority over `text` in the APS queue and retain item order inside
+each tier. The initial follow-up failed to show a localization gain.
+**Post-hoc**, use `historical-lines-v3`: process the same eligible queue in
+item order, advancing the first larger eligible `writing` window that fully
+contains a `text` crop to that crop's turn. Defer the crop until the end
+only when the covering window was admitted, including when several crops
+share it. No partial-overlap promotion. For both versions: no new eligibility,
+comparison slots, spelling checks or retries. The independent draft and all
+original primary attempts must match. Test whether more dispatched frames
+match whole lines, not whether the reader returns more strings.
+
+- Development: rows 4–12, the nine E37 pages where earlier `text` dispatches
+  competed with skipped `writing` windows. Reuse E37 final baseline bundles
+  (including the fragment extension on row 11), not a mix of first and
+  revised results. Rows 13–15 did not have this competition.
+- Follow-up: next three previews, rows 16–18 in file order, including pages
+  with no dispatch or no benefit. No tuning after inspection. This remains
+  one collection, not independent writers. Run both packages with the same
+  installation on these pages.
+- Second follow-up after the containment revision: next three previews,
+  rows 19–21, again in file order, no filtering. Do not count a rerun of
+  rows 16–18 after the revision as fresh evidence.
+- **Post-hoc extension:** The second follow-up did not change any APS
+  assignment. Use one last fixed group (rows 22–24, same file order) and
+  report it separately, including pages with no comparisons or changes.
+- Use #91 and the revised `.#draft` with Vision and APS only. Use the preview
+  export above, `iter_batches(24, columns=['image'])` and the corresponding
+  zero-based indices. Keep `BEFORE` and `AFTER` separate. Run each whole
+  page sequentially; preserve failures. Never feed reference geometry or
+  text to either package. Only after execution, from the checkout:
+
+```sh
+python3 -B - <<'PY'
+from collections import Counter, defaultdict
+import json, os
+from pathlib import Path
+import pyarrow.parquet as pq
+from evaluation.bentham_priority import compare
+
+rows = next(pq.ParquetFile(os.environ['DATA']).iter_batches(24, columns=['lines']))
+for indices in (range(3, 12), range(15, 18), range(18, 21), range(21, 24)):
+    totals = defaultdict(Counter)
+    incomplete = []
+    for i in indices:
+        roots = [Path(os.environ[k]) / f'{i}.inkroute' for k in ('BEFORE', 'AFTER')]
+        if any(not (r / 'extraction.json').is_file() for r in roots):
+            incomplete.append(i)
+            continue
+        drafts = [(r / 'transcription.txt').read_bytes() for r in roots]
+        if drafts[0] != drafts[1]:
+            raise ValueError('independent draft changed')
+        reports = [json.loads((r / 'extraction.json').read_bytes()) for r in roots]
+        scores = compare(*reports, rows.column('lines')[i].as_py(), reprovisioned=i < 12)
+        for key, result in scores.items():
+            totals[key].update(result)
+    print('unpaired indices (totals incomplete if nonempty):', incomplete)
+    for key, result in totals.items():
+        print(indices, key, dict(result))
+PY
+```
+
+For archived v2 reports only, pass `pilot=True` and omit the second
+follow-up and extension. Keep failed runs and report missing pairs separately. The development
+comparison permits different installation digests only because the same
+locked model and wheels were separately provisioned for the old runs;
+check the pins and provenance before using `reprovisioned=True`. The
+follow-up requires one unchanged runtime. Neither permits changed primary
+evidence or a different comparison cap.
+
+[The scorer](bentham_priority.py) matches all `text` and `writing` proposals
+once before selecting APS attempts. Count matched and unmatched dispatches,
+retained readings that changed, and the newly dispatched and displaced sets
+separately. On matched attempts, report literal equality, normalized word
+edits for both readers on the same pixels, and per-line word multiset counts:
+`additional` is reference occurrences beyond Vision supplied by APS;
+`missing` is reference occurrences seen in Vision but absent from APS;
+`extra` is occurrences beyond both reference and Vision multiplicities.
+These counts ignore order and do not prove hallucinations or corrections.
+A failed reading contributes deletions. No credit or edit score for unmatched
+crops; a fragment can still be valuable. Comparing different subsets' raw
+edit counts alone is misleading. Do not select a winning reader, splice a
+transcript or infer time saved.

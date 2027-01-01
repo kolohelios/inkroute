@@ -193,21 +193,38 @@ this view. Always check the complete original attempts and the image.
 ## Historical English comparisons
 
 A separately [installed APS TrOCR model](../adapters/trocr/APS.md) enables
-`historical-lines-v1`. Set both `INKROUTE_APS` and `INKROUTE_APS_PIN` for an
+`historical-lines-v3`. Set both `INKROUTE_APS` and `INKROUTE_APS_PIN` for an
 authorized run, neither otherwise. This is independent of the small model.
 The model can invent fluent text on blank paper. It never fills empty regions.
 
-After visual and small-model recovery, take up to 12 remaining lines in item
-order: supplemental `writing` windows, positive cursive non-grid `text`
-lines or mixed-layout `text` targets suitable for a line comparison. The
-latter gate is geometric, not proof of handwriting. Require four alphabetic
+After visual and small-model recovery, compare up to 12 remaining lines.
+Eligible targets are supplemental `writing` windows, positive cursive
+non-grid `text` lines and mixed-layout `text` targets suitable for line
+comparison. The latter gate is geometric, not proof of handwriting.
+
+Start in item order. If a `text` crop lies entirely inside a larger eligible
+`writing` window, try the first such window in its place. Only if the window
+gets a slot, defer the smaller crop to the end of the queue. Multiple pieces
+may share one window; it is attempted once. Partial overlaps and equal
+rectangles do not count. A protected or oversized window cannot take a slot
+from a fragment. No item or primary reading is removed or reordered. A
+fragment can still be valuable when the broader reading is wrong.
+
+For a deferred crop, `recovery.deferred_for_item_id` links to the larger
+item. The review also links there, even if no slot remained for the smaller
+crop. The link records scheduling, not agreement: the larger attempt may
+have failed, and its words are never assigned to the fragment.
+
+Require four alphabetic
 characters from Vision, successful primary attempts, no previous recovery
 attempt, no sensitivity hint or mask overlap and a horizontal frame no wider
 than 16 times its padded height. Disagreement is not required. Neither form
 values nor labels, diagram nodes, grid rows, bands or standalone marks qualify.
 
 `recovery.historical` records the engine, pin, comparison cap, dispatch count
-and padded pixel total, or is null if disabled. The batch shares the same
+and padded pixel total, or is null if disabled. Its `item_ids` array lists
+the one-based item IDs in actual batch order, including failed readings but
+not skips. It is empty if configured but unused. The batch shares the same
 16-comparison, 24-recovery and 96-attempt ceilings. A crop that would exceed
 4,194,304 cumulative pixels gets `batch_pixels`. Each `historical_line`
 attempt uses the original hash-checked padded pixels. Inspect the raw reading,
