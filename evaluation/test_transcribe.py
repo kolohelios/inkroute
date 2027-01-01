@@ -79,7 +79,7 @@ class TranscribeTests(unittest.TestCase):
         self.assertIs(report["review_required"], True)
         self.assertIs(report["cloud_allowed"], False)
         self.assertEqual(report["source_png_sha256"], sha256(self.png.read_bytes()).hexdigest())
-        self.assertEqual(report["policy"], "local-page-v9")
+        self.assertEqual(report["policy"], "local-page-v10")
         self.assertIsNone(report["recovery"]["historical"])
         self.assertIsNone(report["recovery"]["handwriting"])
         recovery = report["recovery"]
@@ -404,6 +404,36 @@ class TranscribeTests(unittest.TestCase):
         self.assertGreaterEqual(len(report["forms"]["fields"]), 4)
         self.assertNotIn("paper_lines", report)
 
+    def faint_fragments(self, *, uniform_width=False, repeated_prefix=False):
+        page = Image.new("RGB", (700, 1540), (226,) * 3)
+        draw = ImageDraw.Draw(page)
+        for n, y in enumerate(range(70, 1510, 40)):
+            end = 600 if uniform_width else 600 - 30 * (n % 5)
+            for x in range(90, end, 15):
+                shade = 65 if x < 135 else 181 + (0 if repeated_prefix and x < 300 else n % 5)
+                draw.rectangle((x, y, x + 5, y + 5), fill=(shade,) * 3)
+        report = self.transcribe(page)
+        fragments = [i for i in report["items"] if i["role"] == "text"]
+        self.assertEqual(len(fragments), 36)
+        return report
+
+    def test_faint_columns_need_varied_line_lengths(self):
+        self.assertNotIn("paper_lines", self.faint_fragments(uniform_width=True))
+
+    def test_repeated_faint_prompt_with_different_endings_is_not_a_column(self):
+        self.assertNotIn("paper_lines", self.faint_fragments(repeated_prefix=True))
+
+    def test_faint_strokes_extend_short_fragments(self):
+        report = self.faint_fragments()
+        paper = report["paper_lines"]
+        self.assertEqual(paper["contrast"], "faint-strokes-v1")
+        self.assertEqual(paper["policy"], "manuscript-fragments-v1")
+        self.assertEqual(len(paper["lines"]), 36)
+        for line in paper["lines"]:
+            item = report["items"][line["item_id"] - 1]
+            self.assertGreater(item["bounds"][2], 365)
+            self.assertEqual(item["attempts"][0]["text"], TEXT)
+
     def test_mixed_short_fragments_recover_the_faint_extent(self):
         page = Image.new("RGB", (700, 1540), (226,) * 3)
         draw = ImageDraw.Draw(page)
@@ -412,6 +442,7 @@ class TranscribeTests(unittest.TestCase):
                 draw.rectangle((x, y, x + 5, y + 5), fill=(65 if x < 180 else 152,) * 3)
         report = self.transcribe(page)
         self.assertEqual(report["paper_lines"]["policy"], "manuscript-fragments-v1")
+        self.assertNotIn("contrast", report["paper_lines"])
         self.assertFalse(report["forms"]["fields"])
         fragments = [i for i in report["items"] if i["role"] == "text"]
         windows = [i for i in report["items"] if i["role"] == "writing"]
