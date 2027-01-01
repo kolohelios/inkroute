@@ -308,3 +308,29 @@ A failed reading contributes deletions. No credit or edit score for unmatched
 crops; a fragment can still be valuable. Comparing different subsets' raw
 edit counts alone is misleading. Do not select a winning reader, splice a
 transcript or infer time saved.
+
+## Opposing page margins (E39)
+
+The three E38 pages with no APS comparisons (rows 19, 20 and 22, one-based)
+are development cases, not a random sample. Inspect the form gates, dark
+horizontal runs and paper estimates separately from recognition. Compare
+#92 and the revised `.#draft` on these three, then rows 25–27 in file order
+without filtering the follow-up by layout or changing thresholds. Use the
+same pinned APS installation and Vision executable in both runs. No other
+readers. As above, use `iter_batches(27, columns=['image'])` and zero-based
+indices `18, 19, 21, 24, 25, 26`. Use fresh output locations, run one page
+at a time, and do not pass annotations to recognition.
+
+After execution, apply the E37 scorer separately to both runs, keeping the
+full `text` + `writing` assignment before filtering to new windows. Report
+`score_rows` inversions against stored line order too: a wide crop can cross
+a vertical divider or include a marginal note. Check the source digest,
+`forms`, independent draft and original item prefix excluding `recovery` for
+changes. Count changed recovery records on that prefix separately. For each
+new `writing` item verify its source rectangle lies inside
+`paper_lines.interior.bounds`, and distinguish Vision-only, paired, skipped
+and failed readings. Use the actual APS and Vision attempts on the same
+frame for comparison. Count unpaired windows and unmatched dispatches, not
+just readable outputs. Record elapsed time and any missing bundles. The E38
+priority scorer requires identical primary geometry and therefore does not
+apply to added windows.
