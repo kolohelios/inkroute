@@ -416,3 +416,100 @@ original padded grayscale frames as in E36, require each primary digest,
 and run a single offline APS batch on those frames only. Score against the
 same full-page assignment. Never count those readings as part of the
 packaged run, an unchanged budget, or an improvement to the plain draft.
+
+## Paired handwriting preparation (E42)
+
+Does changing the pixels improve **the same APS reader**? This is an
+external public-preview experiment, not another `transcribe` route. Do not
+use private inputs. Use the E35 preview source and versions, the E36 pinned
+[APS installation](../adapters/trocr/APS.md) and the #95 draft package.
+Keep line locations, readers and decoding fixed. Use the page's original
+metadata-free RGB pixels converted to Pillow `L`. Verify the page digest
+and load the matching extraction. Do not use reference crops, transcripts
+or identification hints for selection or inference.
+
+1. Development: E41 reports for rows 28–30 with Vision and APS configured.
+   Take the first 12, 6 and 6 qualifying automatic `writing` windows,
+   respectively. Do not select by match, confidence or prior APS assignment.
+   Compare `original`, `stretch`, `local`, `straight` in that order on each
+   crop, even if two preparations happen to produce identical pixels.
+2. Controls: four blank/mark-only inputs in the E36 order, each run four
+   ways. Use a 376×64 white canvas before padding. Draw the horizontal
+   rule from (0,32) to (375,32), X at (176,10)–(200,54) and box at
+   (18,8)–(348,54), with the widths and gray levels from E36. No text
+   is expected. Do not use these direct dispatches as automatic eligibility.
+3. Follow-up: take rows 34–36 in file order, the next three unexamined
+   previews. Run `transcribe` with Vision only to generate geometry and
+   primary readings. Use up to 12 qualifying windows per page. Compare
+   original to the development treatment with fewest pooled word edits.
+   Include pages yielding zero windows. Do not adjust thresholds.
+4. Post-hoc check: after seeing the concentration of gains on the faint
+   development page, compare original and stretch on **all remaining**
+   qualifying windows of row 28. Not a fresh sample or a second reader.
+
+[Preparation](line_preparation.py) accepts small preview lines (at most
+2,048×256). `stretch` subtracts grayscale from the crop's 90th percentile,
+clipped at zero. `local` uses a 15×15 grayscale closing as the estimated
+paper instead. Both map zero depth to white, the greater of 64 or the 98th
+percentile depth to black, and intermediate values linearly using integer
+division. `straight` starts with `local` and searches integer endpoint drifts
+up to one third of the height and 5% of the width. Maximize the sum of
+squared row sums of `max(0, 223 − gray)`, requiring 10% improvement; prefer
+smaller magnitude then negative drift. Translate whole columns on an expanded
+white canvas. No clipping, thresholding to binary ink or interpolation.
+Padding is always 12 pixels on each side, applied **after** preparation.
+
+```python
+from itertools import islice
+from evaluation.line_preparation import METHODS, prepare, windows
+
+# Per page: report = parsed extraction.json, image = original RGB preview.
+# start = 0 except 12 for the post-hoc check; stop = None for that check.
+selected = list(islice(windows(image.convert('L'), report), start, stop))
+methods = METHODS if development else ('original', 'stretch')
+for item_id, crop in selected:
+    for name in methods:
+        frame, drift = prepare(crop, name)
+        # Retain (page, item_id, name, drift, SHA256(frame.tobytes()))
+        # outside the worker. Send only width, height and grayscale bytes.
+```
+
+`windows` requires a single successful Vision attempt with ≥4 letters,
+APS-compatible aspect, no protected context or overlapping mask and the
+original padded frame digest. It deliberately does not require a free
+recovery slot. Across pages in each group, pack consecutive frames in
+source-major order into batches of 12 (last may be shorter). Use the APS1
+protocol, ≤4,194,304 pixels per batch, original scratch isolation, offline
+sandbox, pinned worker and 55-second timeout. No retries. Require the exact
+response count. Keep null failures, blank strings and unmatched frames.
+Do not infer correspondence from OCR words. The worker's positional protocol
+cannot detect a same-length permutation. Keep study groups separate.
+
+Only after the readings are fixed, load `lines` for the corresponding row.
+Use the [paired scorer](preparation_scores.py) per page and treatment:
+
+```python
+from evaluation.preparation_scores import paired
+
+# readings[method] is a list of (item_id, text_or_None) in input order.
+counts = paired(report, lines, [k for k, _ in selected],
+                readings['original'], readings[name])
+```
+
+Match all line proposals before subsetting as in E37. Sum counters across
+pages per treatment. Use E35 word normalization. Minimize word edits, then
+maximize exact token matches; resolve remaining ties from the beginning by
+diagonal, deletion, insertion. Count reference positions matched only after
+as gains and only before as losses. This distinguishes repeated words but
+is still one possible alignment, not independent confirmation of location.
+A gain can coincide with an insertion elsewhere. As a post-hoc check, align
+Vision independently on the same item and take the **union of reference
+positions** matched by Vision or APS. `newly_available` and
+`no_longer_available` count changes in this union. They describe which
+words could be found with perfect hindsight, not a selectable combined
+reading. Do not join these words, rank candidates or feed them to a reader.
+Check literal whole lines,
+failures, changed readings and unmatched counts separately. The selection
+caps are study limits, not proposed automatic budgets. Run model-free checks
+with `python3 -B -m unittest evaluation.test_line_preparation evaluation.test_preparation_scores`
+in the document environment.
