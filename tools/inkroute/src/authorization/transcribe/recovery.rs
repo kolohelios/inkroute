@@ -1,5 +1,5 @@
 //! Conditional observations, never replacements for a primary reading.
-//! Visual omissions take priority over optional handwriting comparisons.
+//! Prefer omissions unless an apparent label straddles two readable lines.
 use super::{handwriting, historical, regions, visual, Item, LocalGrant, Page, COMPARISONS};
 use crate::authorization::{digest, supervision::recognize, Dispatch, Launchers};
 use crate::execution::{Abort, Frame, PADDING};
@@ -22,6 +22,8 @@ pub(super) struct Evidence {
     reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     deferred_for_item_id: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    straddled_line_ids: Option<[usize; 2]>,
     context_ids: Vec<usize>,
     attempts: Vec<Value>,
 }
@@ -60,6 +62,7 @@ impl Evidence {
             status: "skipped",
             reason,
             deferred_for_item_id: None,
+            straddled_line_ids: None,
             context_ids: context(item, items),
             attempts: vec![],
         }
@@ -135,6 +138,67 @@ fn context(item: &Item, items: &[Item]) -> Vec<usize> {
         }
     }
     ids
+}
+
+// A false form label can cut across the bottom of one line and the top
+// of the next. Require two distinct readable windows, not a marginal note,
+// one intersecting ascender, or two overlapping hypotheses for one line.
+fn straddled(label: &Item, items: &[Item]) -> Option<[usize; 2]> {
+    if label.role != "label" || Evidence::protected(label, items) {
+        return None;
+    }
+    let [x, y, w, h] = label.bounds;
+    let middle = y + h / 2;
+    let mut upper = None;
+    let mut lower = None;
+    for line in items
+        .iter()
+        .filter(|i| i.role == "writing" && historical::eligible(i))
+    {
+        let [u, v, a, b] = line.bounds;
+        let width = (x + w).min(u + a).saturating_sub(x.max(u));
+        let height = (y + h).min(v + b).saturating_sub(y.max(v));
+        if width * 5 < w * 4 || height * 5 < b || Evidence::protected(line, items) {
+            continue;
+        }
+        if v < y && v + b <= middle {
+            upper = Some(line.id);
+        } else if v >= middle && v + b > y + h {
+            lower = Some(line.id);
+        }
+    }
+    Some([upper?, lower?])
+}
+
+#[derive(Default)]
+struct VisualOrder {
+    first: Vec<usize>,
+    late: Vec<(usize, [usize; 2])>,
+}
+
+fn visual_order(items: &[Item], prioritize_lines: bool) -> VisualOrder {
+    let unread = |item: &Item| {
+        !item.attempts.is_empty() && item.attempts.iter().all(|a| a["status"] == "unread")
+    };
+    // Don't let a broad band consume a localized retry's slot before the
+    // specialist even runs. Keep the original order on such pages.
+    let prioritize_lines = prioritize_lines && !items.iter().any(|i| i.role == "band" && unread(i));
+    let mut order = VisualOrder::default();
+    for (i, item) in items.iter().enumerate() {
+        if !unread(item) {
+            continue;
+        }
+        if prioritize_lines {
+            if let Some(ids) = straddled(item, items) {
+                order.late.push((i, ids));
+                continue;
+            }
+        }
+        order.first.push(i);
+    }
+    // Prefer localized evidence over broad bands that may be whitespace.
+    order.first.sort_by_key(|&i| items[i].role == "band");
+    order
 }
 
 struct HistoricalBatch {
@@ -272,15 +336,22 @@ impl LocalGrant<'_> {
         let primary_pairs = items.iter().filter(|i| i.attempts.len() == 2).count();
         let comparison_limit =
             handwriting::MAX_LINES.min(COMPARISONS.saturating_sub(primary_pairs));
-        let mut order: Vec<_> = (0..items.len())
-            .filter(|&i| {
-                let item = &items[i];
-                !item.attempts.is_empty() && item.attempts.iter().all(|a| a["status"] == "unread")
-            })
-            .collect();
-        // Prefer localized evidence over broad bands that may be whitespace.
-        order.sort_by_key(|&i| items[i].role == "band");
-        let mut queue: Vec<_> = order.into_iter().map(|i| (i, None)).collect();
+        let order = visual_order(
+            items,
+            self.historical.is_some() && primary_pairs < COMPARISONS && limit > 0,
+        );
+        let visual_retry = |item: &Item, evidence: &mut Evidence| -> Result<(), Abort> {
+            if let Some(frame) = visual::prepare(page, item.bounds, item.role) {
+                check()?;
+                let reply = recognize(&self.recognizer, &self.vision, &frame, &dispatch);
+                check()?;
+                evidence.record(&frame, reply, None);
+            } else {
+                evidence.reason = Some("insufficient_ink_or_crop_limit");
+            }
+            Ok(())
+        };
+        let mut queue: Vec<_> = order.first.into_iter().map(|i| (i, None)).collect();
         if let Some(runtime) = &self.handwriting {
             queue.extend(items.iter().enumerate().filter_map(|(i, item)| {
                 handwriting::trigger(item, items).map(|reason| (i, Some((runtime, reason))))
@@ -308,19 +379,13 @@ impl LocalGrant<'_> {
                     );
                     comparisons += 1;
                 }
-            } else if let Some(frame) = visual::prepare(page, item.bounds, item.role) {
-                check()?;
-                let reply = recognize(&self.recognizer, &self.vision, &frame, &dispatch);
-                check()?;
-                evidence.record(&frame, reply, None);
             } else {
-                evidence.reason = Some("insufficient_ink_or_crop_limit");
+                visual_retry(item, &mut evidence)?;
             }
             used += evidence.attempts.len();
             items[i].recovery = Some(evidence);
         }
-        // One model load for the page. Keep the older recovery order and
-        // never replace an earlier attempt or consume its reserved slot.
+        // One model load for the page. Never replace an earlier attempt.
         let mut aps = Value::Null;
         if let Some(runtime) = &self.historical {
             let cap =
@@ -358,6 +423,18 @@ impl LocalGrant<'_> {
                 "runtime_sha256":runtime.pin,"comparison_limit":cap,"attempts":frames.len(),
                 "pixels":pixels,"item_ids":item_ids});
         }
+        // Preserve item order within the late queue. Empty or failed APS
+        // attempts still count; no slots are reserved or refunded.
+        for (i, ids) in order.late {
+            let item = &items[i];
+            let mut evidence = Evidence::new(item, items, limit - used, started);
+            evidence.straddled_line_ids = Some(ids);
+            if evidence.reason.is_none() {
+                visual_retry(item, &mut evidence)?;
+                used += evidence.attempts.len();
+            }
+            items[i].recovery = Some(evidence);
+        }
         for i in 0..items.len() {
             let Some(mut evidence) = items[i].recovery.take() else {
                 continue;
@@ -387,7 +464,7 @@ impl LocalGrant<'_> {
         }
         check()?;
         Ok(
-            json!({"policy":"local-recovery-v3","attempt_limit":limit,"attempts":used,"historical":aps,
+            json!({"policy":"local-recovery-v4","attempt_limit":limit,"attempts":used,"historical":aps,
             "prepared_regions":used,"regions_with_readings":candidates,
             "handwriting":self.handwriting.as_ref().map(|runtime|json!({"policy":"cursive-conflict-v1","engine":"trocr_small_handwritten","runtime_sha256":runtime.pin,"comparison_limit":comparison_limit,"attempts":comparisons}))}),
         )
@@ -423,6 +500,56 @@ mod tests {
             position(&page, item, bounds);
         }
         (page, items)
+    }
+
+    #[test]
+    fn only_all_unread_labels_between_two_readable_lines_go_last() {
+        let (_, mut items) = sample(&["band", "writing", "writing", "label", "value", "label"]);
+        for i in [0, 3, 4, 5] {
+            items[i].attempts = vec![json!({"status":"unread"})];
+            items[i].status = "unread";
+            items[i].bounds = [10, 45, 210, 25];
+        }
+        let original = visual_order(&items, false);
+        assert_eq!(original.first, [3, 4, 5, 0]);
+        assert!(original.late.is_empty());
+        let with_band = visual_order(&items, true);
+        assert_eq!(with_band.first, original.first);
+        assert!(with_band.late.is_empty());
+        items[0].attempts[0]["status"] = json!("candidate");
+        items[0].status = "candidate";
+        let revised = visual_order(&items, true);
+        assert_eq!(revised.first, [4]);
+        assert_eq!(revised.late, [(3, [2, 3]), (5, [2, 3])]);
+        items[3].attempts.push(json!({"status":"failed"}));
+        items[5].attempts.clear();
+        let revised = visual_order(&items, true);
+        assert_eq!(revised.first, [4]);
+        assert!(revised.late.is_empty());
+    }
+
+    #[test]
+    fn keep_margins_grazes_and_protected_or_missing_lines_out_of_late_queue() {
+        let (_, mut items) = sample(&["label", "writing", "writing", "mask"]);
+        items[0].bounds = [10, 45, 210, 25];
+        let pair = |items: &[Item]| straddled(&items[0], items);
+        assert_eq!(pair(&items), Some([2, 3]));
+        for bounds in [[53, 60, 167, 25], [10, 66, 210, 25], [10, 55, 210, 25]] {
+            items[2].bounds = bounds;
+            assert_eq!(pair(&items), None);
+        }
+        items[2].bounds = [52, 65, 168, 25];
+        assert_eq!(pair(&items), Some([2, 3]));
+        items[1].status = "unread";
+        assert_eq!(pair(&items), None);
+        items[1].status = "candidate";
+        for i in 0..3 {
+            items[i].sensitivity.push("health");
+            assert_eq!(pair(&items), None);
+            items[i].sensitivity.clear();
+        }
+        items[3].bounds = [70, 80, 15, 5];
+        assert_eq!(pair(&items), None);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 import unittest
 
-from evaluation.bentham_priority import compare
+from evaluation.bentham_priority import compare, compare_recovery
 
 
 def report(version, readings):
@@ -60,6 +60,30 @@ class PriorityTests(unittest.TestCase):
         b["recovery"]["historical"]["comparison_limit"] = 1
         with self.assertRaisesRegex(ValueError, "cap"):
             compare(a, b, self.lines, reprovisioned=True)
+
+    def test_recovery_tracks_displaced_visual_readings_and_distinct_page_words(self):
+        a, b = report(3, {}), report(3, {2: "road road hill"})
+        for version, r in enumerate((a, b), 3):
+            r["recovery"].update(policy=f"local-recovery-v{version}", attempt_limit=1, attempts=1)
+            for item in r["items"]:
+                item["attempts"][0]["status"] = "candidate"
+            r["items"].append(dict(id=4, role="label", attempts=[dict(status="unread")]))
+        a["items"][-1]["recovery"] = dict(attempts=[
+            dict(engine="apple_vision", status="candidate", text="Lane lane hill")])
+        result = compare_recovery(a, b, self.lines + [dict(text="lane", coords=[(0, 0), (1, 1)])])
+        self.assertEqual(result["gained"]["matched"], 1)
+        self.assertEqual(result["visual"]["lost_candidate"], 1)
+        self.assertEqual(result["vocabulary"]["gained_reference"], 1)
+        self.assertEqual(result["vocabulary"]["lost_reference"], 1)
+        self.assertEqual(result["vocabulary"]["lost_other"], 0)
+        with self.assertRaisesRegex(ValueError, "policies"):
+            compare_recovery(b, a, self.lines)
+        a["recovery"]["attempts"] = 0
+        with self.assertRaisesRegex(ValueError, "budget"):
+            compare_recovery(a, b, self.lines)
+        a["items"][-1]["recovery"]["attempts"][0]["engine"] = "trocr_small_handwritten"
+        with self.assertRaisesRegex(ValueError, "visual"):
+            compare_recovery(a, b, self.lines)
 
     def test_rejects_changed_primary_frame_and_wrong_order(self):
         a, b = report(1, {}), report(2, {1: "Old", 2: "New"})

@@ -140,14 +140,33 @@ pixels shown above it and the surrounding page. A cropped stroke, page rule or
 neighboring word can look like part of an answer. The proposal is never inserted
 into `transcription.txt`, even when the original band has an omission marker.
 
-The visual pass runs first in `local-recovery-v3` after the primary plan.
+After the primary plan, `local-recovery-v4` normally tries visual recovery first.
 Only items with at least one attempt and **all** attempts `unread` qualify for it. Failed, truncated,
 unexamined and partially successful comparisons do not. Items overlapping a
-detected mask or carrying a sensitivity hint are skipped. Localized items go
-before broad bands. Each can use one Vision slot, up to 24 across the page,
+detected mask or carrying a sensitivity hint are skipped. Normally localized
+items go before broad bands. Each can use one Vision slot, up to 24 across the page,
 from the unused tail of the same 96 slots. Unused gaps between batches are not
 reclaimed. No new preparation starts after 110 seconds of grant execution.
 The original deadline, revocation and launcher checks still apply.
+
+**Exception for apparent labels between two lines.** When APS is authorized
+and both recovery and comparison capacity remain after the primary plan,
+check whether an unread form label cuts through two already readable `writing`
+windows. Keep the original order if any band has only `unread` attempts, so
+no band can jump ahead of a localized retry. Otherwise try the straddling
+label's enhanced Vision crop **last**, after the other visual retries
+and handwriting comparisons. Keep this late queue in item order. No slot is
+reserved: a deferred label can still get an attempt, or be skipped for the
+usual reasons. No primary crop is dropped. Without APS the order is unchanged.
+
+Both windows must independently qualify for APS and be unprotected. Each
+must overlap at least 80% of the label width and at least 20% of its own
+height. The upper window starts above the label and ends at or above its
+midpoint; the lower starts at or below that midpoint and extends below the
+label. `recovery.straddled_line_ids` and the review link to these two primary
+readings. This does not guarantee either received a specialist comparison,
+that they contain the label's words, or that the retry would be redundant.
+A misplaced label, marginal note or meaningful fragment can lose a reading.
 
 `ink-contrast-2x-v1` estimates paper brightness (locally for grid windows),
 suppresses thin ruling on a copy, finds an ink envelope inside the original
@@ -181,7 +200,8 @@ can miss systematic errors or flag a correct line because a broad crop was
 wrong. No dispatch on failed or empty primary attempts, masks, items carrying
 sensitivity hints, or standalone diagram marks. Script detection can be wrong.
 
-Visual recovery has priority. Up to four disputed lines in page item order
+Except for the deferred labels above, visual recovery has priority.
+Up to four disputed lines in page item order
 can then use spare slots under the same total of 24 recovery and 96 page
 attempts, with no more than 16 primary pairs plus extra comparisons combined.
 The 110-second admission cutoff still applies. Each comparison reuses the
@@ -207,7 +227,7 @@ A separately [installed APS TrOCR model](../adapters/trocr/APS.md) enables
 authorized run, neither otherwise. This is independent of the small model.
 The model can invent fluent text on blank paper. It never fills empty regions.
 
-After visual and small-model recovery, compare up to 12 remaining lines.
+After the first visual pass and small-model recovery, compare up to 12 remaining lines.
 Eligible targets are supplemental `writing` windows, positive cursive
 non-grid `text` lines and mixed-layout `text` targets suitable for line
 comparison. The latter gate is geometric, not proof of handwriting.
