@@ -79,7 +79,7 @@ class TranscribeTests(unittest.TestCase):
         self.assertIs(report["review_required"], True)
         self.assertIs(report["cloud_allowed"], False)
         self.assertEqual(report["source_png_sha256"], sha256(self.png.read_bytes()).hexdigest())
-        self.assertEqual(report["policy"], "local-page-v7")
+        self.assertEqual(report["policy"], "local-page-v8")
         self.assertIsNone(report["recovery"]["historical"])
         self.assertIsNone(report["recovery"]["handwriting"])
         recovery = report["recovery"]
@@ -324,6 +324,73 @@ class TranscribeTests(unittest.TestCase):
         bands = [i for i in report["items"] if i["role"] == "band"]
         self.assertEqual(self.read("transcription.txt").count(TEXT), len(bands))
         self.assertIn("Possible writing line", self.read("review.html"))
+
+    @staticmethod
+    def broken_strokes(ruled):
+        page = Image.new("RGB", (600, 800), (228, 222, 218))
+        draw = ImageDraw.Draw(page)
+        for y in range(100, 710, 48):
+            for x in range(80, 500, 16):
+                draw.rectangle((x, y, x + 12, y + 5), fill=(50, 35, 25))
+                draw.line((x, y - 9, x, y + 4), fill=(50, 35, 25), width=2)
+            if ruled:
+                draw.line((60, y + 12, 520, y + 12), fill=(120, 120, 120), width=2)
+        return page
+
+    def test_broken_strokes_reconsider_label_only_form_without_erasing_fields(self):
+        report = self.transcribe(self.broken_strokes(False))
+        paper = report["paper_lines"]
+        self.assertEqual(paper["policy"], "manuscript-column-v1")
+        self.assertIsNone(paper["node_item_id"])
+        items = report["items"]
+        labels = [i for i in items if i["role"] == "label"]
+        self.assertEqual(len(labels), len(report["forms"]["fields"]))
+        self.assertGreaterEqual(len(labels), 4)
+        self.assertEqual(len(paper["lines"]), 13)
+        for n, line in enumerate(paper["lines"]):
+            item = items[line["item_id"] - 1]
+            self.assertEqual((item["role"], item["source"]), ("writing", n + 1))
+            self.assertGreater(item["id"], labels[-1]["id"])
+            self.assertEqual(item["attempts"][0]["text"], TEXT)
+            x, y, w, h = item["bounds"]
+            self.assertTrue(x <= 80 < 490 < x + w)
+            self.assertTrue(y <= 100 + n * 48 < y + h)
+            self.assertIn("band", {items[i - 1]["role"] for i in item["context_ids"]})
+        self.assertEqual(self.read("transcription.txt").count(TEXT),
+                         sum(i["role"] == "band" for i in items))
+
+    def test_continuous_rules_keep_the_same_strokes_out_of_manuscript_recovery(self):
+        report = self.transcribe(self.broken_strokes(True))
+        self.assertGreaterEqual(len(report["forms"]["fields"]), 4)
+        self.assertNotIn("paper_lines", report)
+        self.assertFalse(any(i["role"] == "writing" for i in report["items"]))
+
+    def test_dashed_rules_also_block_manuscript_recovery(self):
+        page = self.broken_strokes(False)
+        draw = ImageDraw.Draw(page)
+        for y in range(100, 710, 48):
+            for x in range(60, 520, 16):
+                draw.line((x, y + 12, x + 10, y + 12), fill=(120, 120, 120), width=2)
+        report = self.transcribe(page)
+        self.assertGreaterEqual(len(report["forms"]["fields"]), 4)
+        self.assertNotIn("paper_lines", report)
+
+    def test_mixed_short_fragments_recover_the_faint_extent(self):
+        page = Image.new("RGB", (700, 1540), (226,) * 3)
+        draw = ImageDraw.Draw(page)
+        for y in range(70, 1510, 40):
+            for x in range(90, 600, 15):
+                draw.rectangle((x, y, x + 5, y + 5), fill=(65 if x < 180 else 152,) * 3)
+        report = self.transcribe(page)
+        self.assertEqual(report["paper_lines"]["policy"], "manuscript-fragments-v1")
+        self.assertFalse(report["forms"]["fields"])
+        fragments = [i for i in report["items"] if i["role"] == "text"]
+        windows = [i for i in report["items"] if i["role"] == "writing"]
+        self.assertEqual((len(fragments), len(windows)), (36, 36))
+        for fragment, window in zip(fragments, windows):
+            self.assertLess(fragment["bounds"][2], 100)
+            self.assertGreater(window["bounds"][2], 490)
+            self.assertEqual(window["attempts"][0]["text"], TEXT)
 
     def test_repeated_broad_frames_preserve_neutral_interiors(self):
         page = Image.new("RGB", (640, 420), "white")

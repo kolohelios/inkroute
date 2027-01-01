@@ -3,7 +3,79 @@
 //! Keep the original node and bands: this is an additional hypothesis only.
 use super::{Box4, Page};
 
-pub(super) fn lines(page: &Page, [left, top, width, height]: Box4) -> Vec<Box4> {
+pub(super) fn lines(page: &Page, bounds: Box4) -> Vec<Box4> {
+    project(page, bounds, false)
+}
+
+// Broken ink ridges can look like form rules or disconnected fragments.
+// Only reconsider these layouts when the page shows a sustained column of
+// broad writing, without repeated straight or regularly dashed rules.
+pub(super) fn manuscript(page: &Page) -> Vec<Box4> {
+    let w = page.width as usize;
+    let windows = project(page, [0, 0, w, page.height as usize], true);
+    let broad: Vec<_> = windows.iter().filter(|b| b[2] * 3 >= w).collect();
+    if broad.len() < 8 || broad.len() * 2 < windows.len() {
+        return vec![];
+    }
+    // At least three quarters of broad windows must cross a common column.
+    if !broad.iter().any(|b| {
+        broad
+            .iter()
+            .filter(|r| r[0] <= b[0] && b[0] < r[0] + r[2])
+            .count()
+            * 4
+            >= broad.len() * 3
+    }) {
+        return vec![];
+    }
+    windows
+}
+
+// A long solid stroke, or a thin isolated sequence of at least eight
+// similarly spaced dashes. Look for separation on both sides of a dash
+// so a run of joined letter stems is not itself treated as a rule.
+fn rule(row: &[u8], above: &[u8], below: &[u8], threshold: u8) -> bool {
+    let mut x = 0;
+    let mut start = 0;
+    let mut previous = 0;
+    let mut period = 0;
+    let mut length = 0;
+    let mut count = 0;
+    while x < row.len() {
+        if row[x] >= threshold {
+            x += 1;
+            continue;
+        }
+        let left = x;
+        while x < row.len() && row[x] < threshold {
+            x += 1;
+        }
+        let width = x - left;
+        if width * 5 >= row.len() {
+            return true;
+        }
+        if width < 3 || (left..x).any(|i| above[i] < threshold || below[i] < threshold) {
+            count = 0;
+            continue;
+        }
+        let step = left - previous;
+        if count == 0 || width.abs_diff(length) > 1 || (count >= 2 && step.abs_diff(period) > 1) {
+            count = 0;
+            start = left;
+            length = width;
+        } else if count == 1 {
+            period = step;
+        }
+        previous = left;
+        count += 1;
+        if count >= 8 && (x - start) * 5 >= row.len() {
+            return true;
+        }
+    }
+    false
+}
+
+fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> Vec<Box4> {
     let stride = page.width as usize;
     if left > stride
         || width > stride - left
@@ -44,10 +116,23 @@ pub(super) fn lines(page: &Page, [left, top, width, height]: Box4) -> Vec<Box4> 
     }
     let dark = |v: u8| v < paper - 55;
     let mut sums = vec![0usize];
+    let mut first_rule = None;
     for r in 0..h {
         let mut runs = 0;
         let mut ink = 0;
         let mut last = false;
+        let margin = (w / 200).max(3);
+        if manuscript
+            && rule(
+                row(r),
+                row(r.saturating_sub(margin)),
+                row((r + margin).min(h - 1)),
+                paper - 35,
+            )
+            && r - *first_rule.get_or_insert(r) > h / 40
+        {
+            return vec![];
+        }
         for &v in row(r) {
             let on = dark(v);
             runs += usize::from(on && !last);
@@ -58,7 +143,9 @@ pub(super) fn lines(page: &Page, [left, top, width, height]: Box4) -> Vec<Box4> 
         sums.push(sums[r] + score);
     }
     // Smooth at stroke scale. Keep a local maximum only when at least
-    // 5% of its strip is ink and it beats the surrounding mean by 50%.
+    // 5% of its strip is ink (1/32 for a manuscript column with the
+    // additional checks above) and it beats the surrounding mean by 50%.
+    let density = if manuscript { 32 } else { 20 };
     let radius = (w / 220).max(1);
     let span = (w / 32).max(8);
     let score = |r: usize| sums[r + radius + 1] - sums[r - radius];
@@ -66,7 +153,7 @@ pub(super) fn lines(page: &Page, [left, top, width, height]: Box4) -> Vec<Box4> 
     for r in span..h.saturating_sub(span) {
         let local = score(r);
         let total = sums[r + span + 1] - sums[r - span];
-        if local * 20 < w * (2 * radius + 1)
+        if local * density < w * (2 * radius + 1)
             || local * (2 * span + 1) * 2 < total * (2 * radius + 1) * 3
         {
             continue;
@@ -120,8 +207,15 @@ pub(super) fn lines(page: &Page, [left, top, width, height]: Box4) -> Vec<Box4> 
         let l = best.start.saturating_sub(pitch / 5);
         let right = (best.end + pitch / 5).min(w);
         // The ink peak tends to be near the baseline, below the center.
-        let t = r.saturating_sub(pitch * 2 / 3);
-        let bottom = (r + pitch / 3 + 1).min(h);
+        // On the whole sheet leave a fifth of the pitch between lines
+        // to reduce contamination from adjacent ascenders and descenders.
+        let (above, below) = if manuscript {
+            (pitch / 2, pitch * 3 / 10)
+        } else {
+            (pitch * 2 / 3, pitch / 3)
+        };
+        let t = r.saturating_sub(above);
+        let bottom = (r + below + 1).min(h);
         windows.push([x + l, y + t, right - l, bottom - t]);
     }
     if windows.len() < 6 {
@@ -140,6 +234,38 @@ mod tests {
             height: 800,
             pixels: vec![205; 500 * 800],
         }
+    }
+
+    #[test]
+    fn manuscript_requires_a_column_not_alternating_or_ruled_blocks() {
+        let full = [0, 0, 500, 800];
+        let mut page = sheet();
+        for (n, y) in (60..740).step_by(40).enumerate() {
+            let left = if n % 2 == 0 { 30 } else { 270 };
+            for row in y..y + 6 {
+                for x in (left..left + 190).step_by(12) {
+                    page.pixels[row * 500 + x..row * 500 + x + 5].fill(55);
+                }
+            }
+        }
+        assert_eq!(project(&page, full, true).len(), 17);
+        assert!(manuscript(&page).is_empty());
+        for y in (100..740).step_by(80) {
+            for row in y..y + 6 {
+                page.pixels
+                    .copy_within(row * 500 + 270..row * 500 + 460, row * 500 + 30);
+                page.pixels[row * 500 + 270..row * 500 + 460].fill(205);
+            }
+        }
+        assert_eq!(manuscript(&page).len(), 17);
+        // One thick stroke is not two separated rules. These are fainter
+        // than the projection threshold but still evidence of a form.
+        for row in 80..84 {
+            page.pixels[row * 500 + 30..row * 500 + 460].fill(165);
+        }
+        assert_eq!(manuscript(&page).len(), 17);
+        page.pixels[120 * 500 + 30..120 * 500 + 460].fill(165);
+        assert!(manuscript(&page).is_empty());
     }
 
     #[test]

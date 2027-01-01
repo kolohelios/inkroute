@@ -52,7 +52,7 @@ rasterizer before this command; coordinates refer to the supplied PNG.
   visible path hypotheses, never relationships. Label-only does not mean blank;
   no detected mark, unread, withheld, failed and unexamined are different.
 
-The `local-page-v7` router tests dense ruling before generic forms. Ten or more candidate
+The `local-page-v8` router tests dense ruling before generic forms. Ten or more candidate
 rows use up to 24 full-width bands: up to three header slices, up to 20
 row groups split at mid-width rule positions, and a footer. This leaves at
 least eight slots in the first batch for separate writing windows. Later
@@ -71,7 +71,26 @@ layout. At most the first three eligible cursive windows add RevCity pairs
 when installed, since each worker startup consumes the shared deadline. The
 usual attempt, comparison and crop limits still apply. Short inscriptions,
 columns, skew, tall ascenders and overlapping strokes can defeat this method.
-See [historical development evaluation](../evaluation/BENTHAM.md).
+A second mixed-page case is a manuscript mistaken for a form. In
+`manuscript-column-v1`, at least four fields must be label-only and any
+others must be inline with a value no wider than 5% of the page. A grid,
+multiple nodes, obscured fields or truncated structure disqualify the page.
+Alternatively, `manuscript-fragments-v1` checks mixed pages with no fields,
+node, grid or print gutter, where every localized target is a `text` fragment
+narrower than one third of the page and there are at least four of them.
+Both routes check for repeated concentrations of broken ink across the
+whole sheet, requiring a substantial column of broad lines and rejecting
+repeated long solid rules or thin, isolated sequences of regular dashes. It skips windows overlapping an existing
+`text` box at IoU ≥ 0.7. It **keeps** the field hypotheses and bands.
+
+These `writing` items also index `paper_lines.lines`, but `node_item_id` is
+null. Their `context_ids` link to overlapping labels, values and bands, not
+verified associations. The windows run after existing primary targets,
+without adding RevCity pairs. The same opt-in handwriting recovery policies
+and shared budgets apply. A supplementary crop can still duplicate nearby
+text, miss a short heading or include a stroke from another line. Irregular or faint
+rules and repeated printed text can also resemble a manuscript. See the
+[historical evaluation](../evaluation/BENTHAM.md).
 
 Otherwise the router considers mixed forms, filled and repeated outlined shapes,
 connectors, and native print lines/cells. For broad colored rims it can localize

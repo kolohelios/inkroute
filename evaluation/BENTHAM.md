@@ -161,3 +161,63 @@ Keep the three comparisons separate:
 The model card reports Revolutionary City fine-tuning, not Bentham. This
 is not an audit of pretraining or proof of disjointness. Do not treat APS
 and RevCity as independent votes. No benchmark files belong in the checkout.
+
+## Manuscripts mistaken for forms (E37)
+
+Rows 4–9 are now development pages. Reserve rows 10–12 in file order for
+one follow-up with the same implementation, without looking at their line
+annotations to choose thresholds or pages. These are neighboring samples
+from one collection, not an independent writer split. Compare the #90 and
+revised packages, with Vision and the pinned APS reader only. For each run
+use a fresh `RUN`, the same `DATA` and the export above with batch size 12
+and zero-based indices 3 through 11. The first six baseline bundles can be
+reused from E36. Check source hashes, original items excluding recovery,
+forms and `transcription.txt` for equality. Recovery slots are shared, so a
+new primary window can change **which** items get additional evidence.
+
+After recognition, change the scoring loop above to the same slice and
+indices. Match **all** `text` and `writing` items before counting comparisons.
+Do not credit a field label, a broad band or an unmatched attempt as an
+extra recognized line. For example, with the helpers above:
+
+```python
+from evaluation.popp_scores import _assignment, _edges
+
+def manuscript_scores(items, lines):
+    candidates = [i for i in items if i['role'] in ('text', 'writing')]
+    bounds = [i['bounds'] for i in candidates]
+    pairs = _assignment([dict(_edges(box(line), bounds)) for line in lines])
+    refs = {n: lines[k]['text'] for k, n in pairs.items()}
+    print('localized, references, unmatched proposals:',
+          len(pairs), len(lines), len(bounds) - len(pairs))
+    for n, item in enumerate(candidates):
+        if item['role'] != 'writing':
+            continue
+        extra = item.get('recovery', {}).get('attempts', [])
+        aps = next((a for a in extra if a['engine'] == 'aps_trocr_18c_obb'), None)
+        print('new window, primary status, matched, APS attempted:',
+              item['id'], item['status'], n in refs, aps is not None)
+        if n not in refs or aps is None:
+            continue
+        expected = words(normalize(refs[n]))
+        vision = item['attempts'][0]
+        assert vision['frame_sha256'] == aps['frame_sha256']
+        print('Vision edits, APS edits, words, literal APS match:',
+              *(edits(expected, words(normalize(a['text'] or ''))) for a in (vision, aps)),
+              len(expected), aps['text'] == refs[n])
+```
+
+Sum edit counts and denominators within each group; do not average page
+rates or drop failures. Count original matched reference indices missing
+from the new assignment separately. A new window may match a line already
+covered by an earlier, partial `text` box. The comparison subset is not a
+whole-page error rate or a measurement of reviewer time.
+
+**Post-hoc extension:** Row 11 initially had no field or node proposals and
+matched zero lines. The fragment-only fallback was developed afterward.
+To reproduce the initial follow-up on rows 10–12, use the #90 result for row
+11 (no eligible fields, no change before the extension). The other eight
+mixed-form runs used the field route, unchanged by the extension. Report
+the revised row 11 separately. Use rows 13–15 in order (indices 12–14) as
+the second follow-up, comparing #90 with the final package. Neither set of
+three should be selected or filtered by which layouts triggered.
