@@ -155,7 +155,7 @@ pixels shown above it and the surrounding page. A cropped stroke, page rule or
 neighboring word can look like part of an answer. The proposal is never inserted
 into `transcription.txt`, even when the original band has an omission marker.
 
-After the primary plan, `local-recovery-v4` normally tries visual recovery first.
+After the primary plan, `local-recovery-v5` normally tries visual recovery first.
 Only items with at least one attempt and **all** attempts `unread` qualify for it. Failed, truncated,
 unexamined and partially successful comparisons do not. Items overlapping a
 detected mask or carrying a sensitivity hint are skipped. Normally localized
@@ -164,14 +164,14 @@ from the unused tail of the same 96 slots. Unused gaps between batches are not
 reclaimed. No new preparation starts after 110 seconds of grant execution.
 The original deadline, revocation and launcher checks still apply.
 
-**Exception for apparent labels between two lines.** When APS is authorized
+**Apparent labels between two lines.** When APS is authorized
 and both recovery and comparison capacity remain after the primary plan,
 check whether an unread form label cuts through two already readable `writing`
 windows. Keep the original order if any band has only `unread` attempts, so
 no band can jump ahead of a localized retry. Otherwise try the straddling
 label's enhanced Vision crop **last**, after the other visual retries
 and handwriting comparisons. Keep this late queue in item order. No slot is
-reserved: a deferred label can still get an attempt, or be skipped for the
+guaranteed: a deferred label can still get an attempt, or be skipped for the
 usual reasons. No primary crop is dropped. Without APS the order is unchanged.
 
 Both windows must independently qualify for APS and be unprotected. Each
@@ -182,6 +182,36 @@ label. `recovery.straddled_line_ids` and the review link to these two primary
 readings. This does not guarantee either received a specialist comparison,
 that they contain the label's words, or that the retry would be redundant.
 A misplaced label, marginal note or meaningful fragment can lose a reading.
+
+**Sharing slots on crowded manuscripts.** An apparent form can leave no
+room for a specialist even when many writing lines are readable. With APS
+authorized, Inkroute can hold back some ordinary label retries for line
+comparisons. All of these conditions must hold:
+
+- At least eight unprotected `writing` windows qualify for APS. No `text`
+  item meets its line, reading and aspect criteria.
+- The first visual queue contains only labels and writing windows. At least
+  one unprotected label remains, and the unprotected unread writing windows
+  alone would not fill the available recovery slots.
+- The number of unprotected visual requests plus the proposed comparison
+  share exceeds the recovery limit. The proposed share is at most half the
+  recovery slots (rounded down), the number of qualifying windows, the
+  remaining comparison capacity and 12, whichever is smallest.
+
+Try unread writing windows first. Reduce the share if needed to leave
+space for them. Run ordinary label retries in item order until only the
+share remains. Then run the usual small-model and APS queues. A held label
+gets `recovery.after_line_comparisons: true` and a review note. Recheck
+remaining slots and time for held labels before the final straddling-label
+queue. Protected items and crops rejected before dispatch cost nothing;
+failed and empty attempts still count. A label may have unique text even
+when both queues describe the same page.
+
+`recovery.historical.line_share` is the number of slots protected from
+ordinary label retries, **not** a dispatch count or an extra cap. The small
+model can also use these slots. A zero share leaves the usual order intact;
+APS can still use spare slots. No primary evidence is removed, and none of
+these comparisons automatically changes `transcription.txt`.
 
 `ink-contrast-2x-v1` estimates paper brightness (locally for grid windows),
 suppresses thin ruling on a copy, finds an ink envelope inside the original

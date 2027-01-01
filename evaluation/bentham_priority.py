@@ -126,17 +126,29 @@ def _visual(report):
     return attempts
 
 
-def compare_recovery(before, after, lines):
-    """E40: separate displaced visual crops from matched APS comparisons.
+def compare_recovery(before, after, lines, *, shared=False):
+    """E40 or E43 (shared): separate displaced visual crops from APS comparisons.
 
     A label can straddle lines, so don't force an assignment. Count distinct
     page vocabulary appearing in only one version, including all successful
     primary and recovery readings. This says nothing about word location.
     """
+    versions = (4, 5) if shared else (3, 4)
     if ([r["recovery"]["policy"] for r in (before, after)] !=
-            ["local-recovery-v3", "local-recovery-v4"] or
+            [f"local-recovery-v{v}" for v in versions] or
             before["recovery"]["attempt_limit"] != after["recovery"]["attempt_limit"]):
         raise ValueError("unexpected recovery policies or limits")
+    if shared:
+        recovery = after["recovery"]
+        header = recovery["historical"]
+        share = header["line_share"]
+        if (type(share) is not int or not 0 <= share <= min(
+                recovery["attempt_limit"] // 2, header["comparison_limit"], 12)):
+            raise ValueError("unexpected historical share")
+        if before["budget"] != after["budget"] or any(
+                sum(r["budget"]["batch_attempts"]) + r["recovery"]["attempts"] > 96
+                for r in (before, after)):
+            raise ValueError("unexpected page budget")
     scores = _compare(before, after, lines, False, "historical-lines-v3", "historical-lines-v3")
     old, new = map(_visual, (before, after))
     same = old.keys() & new.keys()
