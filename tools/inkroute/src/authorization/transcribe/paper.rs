@@ -3,19 +3,26 @@
 //! Keep the original node and bands: this is an additional hypothesis only.
 use super::{Box4, Page};
 
+#[derive(Default)]
+pub(super) struct Projection {
+    pub windows: Vec<Box4>,
+    pub interior: Option<Box4>,
+}
+
 pub(super) fn lines(page: &Page, bounds: Box4) -> Vec<Box4> {
-    project(page, bounds, false)
+    project(page, bounds, false).windows
 }
 
 // Broken ink ridges can look like form rules or disconnected fragments.
 // Only reconsider these layouts when the page shows a sustained column of
-// broad writing, without repeated straight or regularly dashed rules.
-pub(super) fn manuscript(page: &Page) -> Vec<Box4> {
+// broad writing, without repeated straight or dashed rules through it.
+pub(super) fn manuscript(page: &Page) -> Projection {
     let w = page.width as usize;
-    let windows = project(page, [0, 0, w, page.height as usize], true);
+    let result = project(page, [0, 0, w, page.height as usize], true);
+    let windows = &result.windows;
     let broad: Vec<_> = windows.iter().filter(|b| b[2] * 3 >= w).collect();
     if broad.len() < 8 || broad.len() * 2 < windows.len() {
-        return vec![];
+        return Projection::default();
     }
     // At least three quarters of broad windows must cross a common column.
     if !broad.iter().any(|b| {
@@ -26,9 +33,24 @@ pub(super) fn manuscript(page: &Page) -> Vec<Box4> {
             * 4
             >= broad.len() * 3
     }) {
-        return vec![];
+        return Projection::default();
     }
-    windows
+    result
+}
+
+// A scan edge or a header/footer rule can bracket an otherwise unruled
+// sheet. Keep the old veto unless all hits lie in two opposing outer
+// eighths. Never search for a convenient gap among interior form rules.
+fn interior(rows: &[usize], height: usize) -> Option<std::ops::Range<usize>> {
+    if rows.len() < 2 || rows[rows.len() - 1] - rows[0] <= height / 40 {
+        return Some(0..height);
+    }
+    let edge = height / 8;
+    let split = rows.partition_point(|&r| r < edge);
+    if split == 0 || split == rows.len() || rows[split] < height - edge {
+        return None;
+    }
+    Some(rows[split - 1] + 1..rows[split])
 }
 
 // A long solid stroke, or a thin isolated sequence of at least eight
@@ -75,7 +97,7 @@ fn rule(row: &[u8], above: &[u8], below: &[u8], threshold: u8) -> bool {
     false
 }
 
-fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> Vec<Box4> {
+fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> Projection {
     let stride = page.width as usize;
     if left > stride
         || width > stride - left
@@ -87,7 +109,7 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> V
         || width * 5 < stride * 4
         || height * 5 < page.height as usize * 4
     {
-        return vec![];
+        return Projection::default();
     }
     let inset = width.min(height) / 40;
     let (x, y, w, h) = (
@@ -112,11 +134,11 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> V
         })
         .unwrap_or(0) as u8;
     if paper < 128 {
-        return vec![];
+        return Projection::default();
     }
     let dark = |v: u8| v < paper - 55;
     let mut sums = vec![0usize];
-    let mut first_rule = None;
+    let mut rules = vec![];
     for r in 0..h {
         let mut runs = 0;
         let mut ink = 0;
@@ -129,9 +151,8 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> V
                 row((r + margin).min(h - 1)),
                 paper - 35,
             )
-            && r - *first_rule.get_or_insert(r) > h / 40
         {
-            return vec![];
+            rules.push(r);
         }
         for &v in row(r) {
             let on = dark(v);
@@ -142,6 +163,9 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> V
         let score = if runs >= 5 && ink * 2 < w { ink } else { 0 };
         sums.push(sums[r] + score);
     }
+    let Some(body) = interior(&rules, h) else {
+        return Projection::default();
+    };
     // Smooth at stroke scale. Keep a local maximum only when at least
     // 5% of its strip is ink (1/32 for a manuscript column with the
     // additional checks above) and it beats the surrounding mean by 50%.
@@ -150,7 +174,7 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> V
     let span = (w / 32).max(8);
     let score = |r: usize| sums[r + radius + 1] - sums[r - radius];
     let mut peaks = vec![];
-    for r in span..h.saturating_sub(span) {
+    for r in body.start + span..body.end.saturating_sub(span) {
         let local = score(r);
         let total = sums[r + span + 1] - sums[r - span];
         if local * density < w * (2 * radius + 1)
@@ -165,7 +189,7 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> V
         }
     }
     if !(6..=64).contains(&peaks.len()) {
-        return vec![];
+        return Projection::default();
     }
     let mut gaps: Vec<_> = peaks.windows(2).map(|p| p[1] - p[0]).collect();
     gaps.sort_unstable();
@@ -178,7 +202,7 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> V
             * 2
             < gaps.len()
     {
-        return vec![];
+        return Projection::default();
     }
     let mut windows = vec![];
     for r in peaks {
@@ -214,14 +238,17 @@ fn project(page: &Page, [left, top, width, height]: Box4, manuscript: bool) -> V
         } else {
             (pitch * 2 / 3, pitch / 3)
         };
-        let t = r.saturating_sub(above);
-        let bottom = (r + below + 1).min(h);
+        let t = r.saturating_sub(above).max(body.start);
+        let bottom = (r + below + 1).min(body.end);
         windows.push([x + l, y + t, right - l, bottom - t]);
     }
     if windows.len() < 6 {
         windows.clear();
     }
-    windows
+    Projection {
+        windows,
+        interior: (body != (0..h)).then_some([x, y + body.start, w, body.len()]),
+    }
 }
 
 #[cfg(test)]
@@ -237,6 +264,21 @@ mod tests {
     }
 
     #[test]
+    fn opposing_rules_must_leave_the_middle_three_quarters_clear() {
+        assert_eq!(interior(&[], 800), Some(0..800));
+        assert_eq!(interior(&[330, 350], 800), Some(0..800));
+        assert_eq!(interior(&[1, 99, 700, 799], 800), Some(100..700));
+        for hits in [
+            &[0, 100, 799],
+            &[0, 699, 799],
+            &[0, 40, 99],
+            &[700, 740, 799],
+        ] {
+            assert_eq!(interior(hits, 800), None);
+        }
+    }
+
+    #[test]
     fn manuscript_requires_a_column_not_alternating_or_ruled_blocks() {
         let full = [0, 0, 500, 800];
         let mut page = sheet();
@@ -248,8 +290,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(project(&page, full, true).len(), 17);
-        assert!(manuscript(&page).is_empty());
+        assert_eq!(project(&page, full, true).windows.len(), 17);
+        assert!(manuscript(&page).windows.is_empty());
         for y in (100..740).step_by(80) {
             for row in y..y + 6 {
                 page.pixels
@@ -257,15 +299,15 @@ mod tests {
                 page.pixels[row * 500 + 270..row * 500 + 460].fill(205);
             }
         }
-        assert_eq!(manuscript(&page).len(), 17);
+        assert_eq!(manuscript(&page).windows.len(), 17);
         // One thick stroke is not two separated rules. These are fainter
         // than the projection threshold but still evidence of a form.
         for row in 80..84 {
             page.pixels[row * 500 + 30..row * 500 + 460].fill(165);
         }
-        assert_eq!(manuscript(&page).len(), 17);
+        assert_eq!(manuscript(&page).windows.len(), 17);
         page.pixels[120 * 500 + 30..120 * 500 + 460].fill(165);
-        assert!(manuscript(&page).is_empty());
+        assert!(manuscript(&page).windows.is_empty());
     }
 
     #[test]

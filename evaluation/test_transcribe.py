@@ -79,7 +79,7 @@ class TranscribeTests(unittest.TestCase):
         self.assertIs(report["review_required"], True)
         self.assertIs(report["cloud_allowed"], False)
         self.assertEqual(report["source_png_sha256"], sha256(self.png.read_bytes()).hexdigest())
-        self.assertEqual(report["policy"], "local-page-v8")
+        self.assertEqual(report["policy"], "local-page-v9")
         self.assertIsNone(report["recovery"]["historical"])
         self.assertIsNone(report["recovery"]["handwriting"])
         recovery = report["recovery"]
@@ -358,6 +358,35 @@ class TranscribeTests(unittest.TestCase):
             self.assertIn("band", {items[i - 1]["role"] for i in item["context_ids"]})
         self.assertEqual(self.read("transcription.txt").count(TEXT),
                          sum(i["role"] == "band" for i in items))
+
+    def test_opposing_margin_rules_leave_an_unruled_manuscript_interior(self):
+        page = self.broken_strokes(False)
+        draw = ImageDraw.Draw(page)
+        for y in (53, 70, 735, 748):
+            draw.rectangle((50, y, 550, y + 1), fill=(120,) * 3)
+        report = self.transcribe(page)
+        self.assertGreaterEqual(len(report["forms"]["fields"]), 4)
+        paper = report["paper_lines"]
+        self.assertEqual(paper["interior"], {"policy": "opposing-margins-v1",
+                                             "bounds": [15, 72, 570, 663]})
+        self.assertEqual(len(paper["lines"]), 13)
+        for line in paper["lines"]:
+            item = report["items"][line["item_id"] - 1]
+            x, y, w, h = item["bounds"]
+            self.assertTrue(72 <= y < y + h <= 735)
+            self.assertTrue(15 <= x < x + w <= 585)
+            self.assertEqual(item["attempts"][0]["text"], TEXT)
+        self.assertEqual(self.read("transcription.txt").count(TEXT),
+                         sum(i["role"] == "band" for i in report["items"]))
+
+    def test_interior_rule_keeps_marginal_exception_from_overriding_a_form(self):
+        page = self.broken_strokes(False)
+        draw = ImageDraw.Draw(page)
+        for y in (53, 350, 748):
+            draw.line((50, y, 550, y), fill=(120,) * 3)
+        report = self.transcribe(page)
+        self.assertGreaterEqual(len(report["forms"]["fields"]), 4)
+        self.assertNotIn("paper_lines", report)
 
     def test_continuous_rules_keep_the_same_strokes_out_of_manuscript_recovery(self):
         report = self.transcribe(self.broken_strokes(True))

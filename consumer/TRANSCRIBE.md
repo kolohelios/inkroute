@@ -52,7 +52,7 @@ rasterizer before this command; coordinates refer to the supplied PNG.
   visible path hypotheses, never relationships. Label-only does not mean blank;
   no detected mark, unread, withheld, failed and unexamined are different.
 
-The `local-page-v8` router tests dense ruling before generic forms. Ten or more candidate
+The `local-page-v9` router tests dense ruling before generic forms. Ten or more candidate
 rows use up to 24 full-width bands: up to three header slices, up to 20
 row groups split at mid-width rule positions, and a footer. This leaves at
 least eight slots in the first batch for separate writing windows. Later
@@ -80,8 +80,18 @@ node, grid or print gutter, where every localized target is a `text` fragment
 narrower than one third of the page and there are at least four of them.
 Both routes check for repeated concentrations of broken ink across the
 whole sheet, requiring a substantial column of broad lines and rejecting
-repeated long solid rules or thin, isolated sequences of regular dashes. It skips windows overlapping an existing
-`text` box at IoU ≥ 0.7. It **keeps** the field hypotheses and bands.
+repeated long solid rules or thin, isolated sequences of regular dashes.
+They skip windows overlapping an existing `text` box at IoU ≥ 0.7 and
+**keep** the field hypotheses and bands.
+
+Scan edges and header or footer rules can also trigger this rejection.
+If repeated rule hits occur only in the outer eighths of the inset sheet,
+with hits at **both** ends, `opposing-margins-v1` checks the clear interior
+instead. One intervening rule blocks the exception. All stroke peaks and
+supplementary windows must stay between the innermost hits; the column and
+spacing checks still apply. `paper_lines.interior.bounds` records that search
+area in source pixels when used. This does not classify or remove a border,
+split marginal notes from prose, or change the independent transcription.
 
 These `writing` items also index `paper_lines.lines`, but `node_item_id` is
 null. Their `context_ids` link to overlapping labels, values and bands, not
