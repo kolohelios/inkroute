@@ -72,6 +72,11 @@ def _score(attempts, items, references):
 
 def compare(before, after, lines, *, reprovisioned=False, pilot=False):
     """Return additive counts, retaining displaced crops and unmatched attempts."""
+    return _compare(before, after, lines, reprovisioned, "historical-lines-v1",
+                    "historical-lines-v2" if pilot else "historical-lines-v3")
+
+
+def _compare(before, after, lines, reprovisioned, old_policy, new_policy):
     def primary(report):
         return [{k: v for k, v in i.items() if k != "recovery"} for i in report["items"]]
 
@@ -89,8 +94,8 @@ def compare(before, after, lines, *, reprovisioned=False, pilot=False):
     boxes = [item["bounds"] for item in items.values()]
     pairs = _assignment([dict(_edges(_box(line), boxes)) for line in lines])
     references = {keys[j]: lines[k]["text"] for k, j in pairs.items()}
-    old = _dispatch(before, "historical-lines-v1")
-    new = _dispatch(after, "historical-lines-v2" if pilot else "historical-lines-v3")
+    old = _dispatch(before, old_policy)
+    new = _dispatch(after, new_policy)
     same = old.keys() & new.keys()
     groups = {"before": old, "after": new,
               "displaced": {k: old[k] for k in old.keys() - same},
@@ -100,4 +105,56 @@ def compare(before, after, lines, *, reprovisioned=False, pilot=False):
                                  pin_changed=int(pin_changed),
                                  changed=sum((old[k]["status"], old[k]["text"]) !=
                                              (new[k]["status"], new[k]["text"]) for k in same))
+    return scores
+
+
+def _visual(report):
+    attempts = {}
+    count = 0
+    for item in report["items"]:
+        for attempt in item.get("recovery", {}).get("attempts", []):
+            count += 1
+            if attempt["engine"] == "aps_trocr_18c_obb":
+                continue
+            if (attempt["engine"] != "apple_vision" or item["id"] in attempts
+                    or attempt["status"] not in ("candidate", "unread", "failed")):
+                raise ValueError("expected only visual recovery and APS")
+            attempts[item["id"]] = attempt
+    summary = report["recovery"]
+    if count != summary["attempts"] or count > min(summary["attempt_limit"], 24):
+        raise ValueError("inconsistent recovery budget")
+    return attempts
+
+
+def compare_recovery(before, after, lines):
+    """E40: separate displaced visual crops from matched APS comparisons.
+
+    A label can straddle lines, so don't force an assignment. Count distinct
+    page vocabulary appearing in only one version, including all successful
+    primary and recovery readings. This says nothing about word location.
+    """
+    if ([r["recovery"]["policy"] for r in (before, after)] !=
+            ["local-recovery-v3", "local-recovery-v4"] or
+            before["recovery"]["attempt_limit"] != after["recovery"]["attempt_limit"]):
+        raise ValueError("unexpected recovery policies or limits")
+    scores = _compare(before, after, lines, False, "historical-lines-v3", "historical-lines-v3")
+    old, new = map(_visual, (before, after))
+    same = old.keys() & new.keys()
+    scores["visual"] = Counter(before=len(old), after=len(new), retained=len(same),
+                               changed=sum(old[k] != new[k] for k in same))
+    for name, a, b in (("lost", old, new), ("gained", new, old)):
+        for key in a.keys() - b.keys():
+            scores["visual"][name + "_" + a[key]["status"]] += 1
+
+    def vocabulary(report):
+        return {word for item in report["items"] for section in (item, item.get("recovery", {}))
+                for a in section.get("attempts", []) if a["status"] == "candidate"
+                for word in _words(a["text"])}
+
+    first, second = map(vocabulary, (before, after))
+    truth = {word for line in lines for word in _words(line["text"])}
+    scores["vocabulary"] = Counter(lost_reference=len((first - second) & truth),
+                                   gained_reference=len((second - first) & truth),
+                                   lost_other=len(first - second - truth),
+                                   gained_other=len(second - first - truth))
     return scores

@@ -334,3 +334,40 @@ frame for comparison. Count unpaired windows and unmatched dispatches, not
 just readable outputs. Record elapsed time and any missing bundles. The E38
 priority scorer requires identical primary geometry and therefore does not
 apply to added windows.
+
+## Recovery allocation (E40)
+
+Question: do enhanced Vision retries on apparent labels cutting across two
+readable lines displace useful comparisons? Compare `local-recovery-v3` (#93)
+with `local-recovery-v4`, **not** two APS policies. Both use the same
+`historical-lines-v3`. Keep all primary attempts. Test the E39 development
+pages (19, 20, 22) and separately the next three unfiltered rows (28–30).
+Use the E39 method with `iter_batches(30, columns=['image'])` and indices
+`18, 19, 21, 27, 28, 29`. Use Vision and APS only; no other models. After
+recognition, read the separate `lines` column for the same indices.
+
+```python
+from evaluation.bentham_priority import compare_recovery
+
+# before and after are the parsed extraction.json objects for this page.
+assert before['budget'] == after['budget']
+assert before.get('forms') == after.get('forms')
+for run in (before, after):
+    assert sum(run['budget']['batch_attempts']) + run['recovery']['attempts'] <= 96
+scores = compare_recovery(before, after, lines)
+for name, counts in scores.items():
+    print(name, dict(counts))
+```
+
+Check identical independent drafts separately. Use the E38 matched-line
+metrics for `gained`, `displaced` and retained APS attempts. The `visual`
+group counts actual enhanced attempts by item, not scheduled deferrals:
+a deferred crop can still run. Inspect the source for each lost visual
+reading next to the two `straddled_line_ids`. Do not assign a reference
+line to a crop that cuts across two. To check for potential loss, compare
+sets of distinct normalized words from **all** candidate attempts on the
+page, including bands, with the union of reference words. `vocabulary`
+counts words unique to each version, split by reference membership. This
+ignores location and multiplicity; a repeated word can still be lost at a
+particular position. A word absent from the annotations is not necessarily
+invented. Report changes in both directions and any unpaired runs.

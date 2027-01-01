@@ -374,6 +374,8 @@ fn excerpt(out: &mut String, input: &str) {
     out.push_str("</div>");
 }
 
+const WRITING_ROLE: &str = "Possible writing line";
+
 fn role(value: &Value) -> &str {
     match plain(&value["role"]) {
         "band" => "Text band",
@@ -382,7 +384,7 @@ fn role(value: &Value) -> &str {
         "label" => "Label",
         "value" => "Value",
         "row" => "Row",
-        "writing" => "Possible writing line",
+        "writing" => WRITING_ROLE,
         "text" => "Text",
         "mask" => "Mask",
         _ => "Other region",
@@ -467,6 +469,21 @@ fn word_differences(out: &mut String, value: &Value, reader: &str) {
     out.push_str("</ul>");
 }
 
+fn straddled_lines(item: &Item<'_>, roles: &HashMap<u32, &str>) -> Option<[u32; 2]> {
+    if plain(&item.value["role"]) != "label" {
+        return None;
+    }
+    let [first, second] = list(&item.value["recovery"]["straddled_line_ids"]) else {
+        return None;
+    };
+    let (first, second) = (number(first)?, number(second)?);
+    (first != second
+        && [first, second]
+            .iter()
+            .all(|id| roles.get(id) == Some(&WRITING_ROLE)))
+    .then_some([first, second])
+}
+
 fn recovery_card(
     out: &mut String,
     item: &Item<'_>,
@@ -491,6 +508,15 @@ fn recovery_card(
             "<p>This region was deferred for a larger crop. \
             <a href=\"#item-{other}\">Compare item {other}</a>. \
             Its reading may include other words.</p>"
+        );
+    }
+    if let Some([first, second]) = straddled_lines(item, roles) {
+        let _ = write!(
+            out,
+            "<p>The label’s visual retry was scheduled after handwriting comparisons because it overlaps \
+            two lines with primary readings: <a href=\"#item-{first}\">item {first}</a> and \
+            <a href=\"#item-{second}\">item {second}</a>. This does not mean either line was compared \
+            or that the label contains the same words.</p>"
         );
     }
     let attempts = list(&recovery["attempts"]);
@@ -1095,6 +1121,61 @@ mod tests {
         assert!(html.contains("id=\"item-2\""));
         assert!(!html.contains("href=\"#item-99\""));
         assert!(html.contains("No handwriting comparison slots remained."));
+    }
+
+    #[test]
+    fn straddled_label_links_to_both_lines_without_claiming_comparison() {
+        let report = json!({"items": [
+            {"id": 1, "role": "label", "status": "unread",
+             "recovery": {"status": "skipped", "straddled_line_ids": [2, 3]}},
+            {"id": 2, "role": "writing", "status": "candidate",
+             "attempts": [{"status": "candidate", "text": "first line"}]},
+            {"id": 3, "role": "writing", "status": "candidate",
+             "attempts": [{"status": "candidate", "text": "second line"}]}
+        ]});
+        let html = render(&[], &report, "");
+        let recovery = html.split_once("id=\"recovery-1\"").unwrap().1;
+        let recovery = recovery.split_once("</section>").unwrap().0;
+        assert!(recovery.contains(
+            "visual retry was scheduled after handwriting comparisons because it overlaps \
+            two lines with primary readings"
+        ));
+        assert!(
+            recovery.contains("<a href=\"#item-2\">item 2</a> and <a href=\"#item-3\">item 3</a>")
+        );
+        assert!(recovery.contains(
+            "This does not mean either line was compared or that the label contains the same words."
+        ));
+        assert!(recovery.contains("No recovery attempts recorded."));
+    }
+
+    #[test]
+    fn straddled_line_note_requires_a_label_and_two_distinct_writing_cards() {
+        let mut report = json!({"items": [
+            {"id": 1, "role": "label", "status": "unread", "recovery": {"status": "skipped"}},
+            {"id": 2, "role": "writing", "status": "candidate"},
+            {"id": 3, "role": "writing", "status": "candidate"},
+            {"id": 4, "role": "text", "status": "candidate"}
+        ]});
+        assert!(!render(&[], &report, "").contains("visual retry was scheduled"));
+        for pair in [
+            json!(null),
+            json!([2]),
+            json!([2, 3, 4]),
+            json!([2, 2]),
+            json!([2, 4]),
+            json!([2, 99]),
+            json!([2, "<script>"]),
+        ] {
+            report["items"][0]["recovery"]["straddled_line_ids"] = pair;
+            let html = render(&[], &report, "");
+            assert!(!html.contains("visual retry was scheduled"));
+            assert!(!html.contains("href=\"#item-99\""));
+            assert!(!html.contains("<script>"));
+        }
+        report["items"][0]["role"] = json!("text");
+        report["items"][0]["recovery"]["straddled_line_ids"] = json!([2, 3]);
+        assert!(!render(&[], &report, "").contains("visual retry was scheduled"));
     }
 
     #[test]
