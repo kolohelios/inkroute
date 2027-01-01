@@ -33,6 +33,23 @@ pub(super) fn handwriting(
     invoke(command, &data, Target::Handwriting, dispatch).map_err(|_| Abort::Stale)
 }
 
+#[cfg(feature = "draft-cli")]
+pub(super) fn historical(
+    command: Command,
+    data: &[u8],
+    dispatch: &Dispatch<'_>,
+) -> Result<Vec<u8>, Abort> {
+    #[cfg(target_os = "macos")]
+    {
+        invoke(command, data, Target::Historical, dispatch).map_err(|_| Abort::Stale)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (command, data, dispatch);
+        Err(Abort::InvalidPlan)
+    }
+}
+
 pub(crate) struct Reading {
     pub text: Option<String>,
     pub alternatives: Option<Alternatives>,

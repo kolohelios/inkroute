@@ -24,6 +24,25 @@ impl LocalGrant<'_> {
         python: PathBuf,
         worker: PathBuf,
     ) -> Result<Self, Abort> {
+        self.handwriting = Some(Installation::new(root, pin, python, worker)?);
+        Ok(self)
+    }
+
+    /// Authorize the separate APS historical English model for this page.
+    pub fn with_aps(
+        mut self,
+        root: PathBuf,
+        pin: String,
+        python: PathBuf,
+        worker: PathBuf,
+    ) -> Result<Self, Abort> {
+        self.historical = Some(Installation::new(root, pin, python, worker)?);
+        Ok(self)
+    }
+}
+
+impl Installation {
+    fn new(root: PathBuf, pin: String, python: PathBuf, worker: PathBuf) -> Result<Self, Abort> {
         if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
             || !normal(&root)
             || [&python, &worker]
@@ -36,17 +55,24 @@ impl LocalGrant<'_> {
         {
             return Err(Abort::InvalidPlan);
         }
-        self.handwriting = Some(Installation {
+        Ok(Self {
             root,
             pin,
             python,
             worker,
-        });
-        Ok(self)
+        })
     }
-}
 
-impl Installation {
+    pub(super) fn batch(&self, data: &[u8], dispatch: &Dispatch<'_>) -> Result<Vec<u8>, Abort> {
+        let mut command = Command::new(&self.python);
+        command
+            .arg("-IBS")
+            .arg(&self.worker)
+            .arg(&self.root)
+            .arg(&self.pin);
+        supervision::historical(command, data, dispatch)
+    }
+
     fn command(&self, verify: bool) -> Command {
         let mut command = Command::new("/usr/bin/sandbox-exec");
         command

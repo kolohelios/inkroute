@@ -47,7 +47,9 @@ jobs:
       - name: Check RevCity framing and weight verification without models
         run: python3 -B adapters/revcity/test_worker.py
       - name: Check offline handwriting worker without models
-        run: nix develop --no-update-lock-file .#document --command python3 -B adapters/trocr/test_worker.py
+        run: |
+          nix develop --no-update-lock-file .#document --command python3 -B adapters/trocr/test_worker.py
+          nix develop --no-update-lock-file .#document --command python3 -B adapters/trocr/test_aps.py
       - name: Check runtime pins against synthetic installations
         run: nix develop --no-update-lock-file .#revcity --command python3.11 -B adapters/revcity/test_runtime_pin.py
       - name: Test guest wheel classification with synthetic metadata only

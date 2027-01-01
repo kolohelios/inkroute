@@ -1,5 +1,7 @@
 # TrOCR small handwritten · optional local second opinion
 
+For the separate historical English reader, see [APS TrOCR](APS.md).
+
 This is an experimental reader for **already localized, disputed cursive
 lines**, not a general OCR engine or a blank detector. On invented controls it
 returned text even on plain white paper. Use the [page policy](../../consumer/TRANSCRIBE.md#handwriting-second-opinions)

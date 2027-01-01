@@ -44,8 +44,10 @@ def file_digest(path, size):
     return digest.digest()
 
 
-def tree_pin(runtime):
-    digest = hashlib.sha256(b"inkroute-trocr-tree-v1\0")
+def tree_pin(runtime, *, assets=ASSETS, domain=b"inkroute-trocr-tree-v1\0",
+             root_file_limits=None):
+    digest = hashlib.sha256(domain)
+    root_file_limits = root_file_limits or {}
     count = total = 0
 
     def visit(path, prefix=b"", depth=0):
@@ -59,7 +61,7 @@ def tree_pin(runtime):
                 if count > MAX_ENTRIES:
                     raise IntegrityError("runtime entry limit")
                 entries.append((os.fsencode(entry.name), entry))
-        if not prefix and {entry.name for _, entry in entries} != ASSETS.keys() | {"deps"}:
+        if not prefix and {entry.name for _, entry in entries} != assets.keys() | {"deps"}:
             raise IntegrityError("unexpected runtime layout")
         for name, entry in sorted(entries):
             info = entry.stat(follow_symlinks=False)
@@ -74,10 +76,11 @@ def tree_pin(runtime):
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise IntegrityError("runtime contains a link or special file")
             total += info.st_size
-            if info.st_size > MAX_FILE_BYTES or total > MAX_TREE_BYTES:
+            limit = MAX_FILE_BYTES if prefix else root_file_limits.get(entry.name, MAX_FILE_BYTES)
+            if info.st_size > limit or total > MAX_TREE_BYTES:
                 raise IntegrityError("runtime byte limit")
             content = file_digest(entry.path, info.st_size)
-            if not prefix and content.hex() != ASSETS[entry.name]:
+            if not prefix and content.hex() != assets[entry.name]:
                 raise IntegrityError("asset digest mismatch")
             digest.update(content)
 
@@ -91,14 +94,14 @@ def tree_pin(runtime):
     return digest.hexdigest()
 
 
-def verify(runtime, pin):
+def verify(runtime, pin, **tree_options):
     if len(pin) != 64 or any(c not in "0123456789abcdef" for c in pin):
         raise IntegrityError("invalid pin")
-    if tree_pin(runtime) != pin:
+    if tree_pin(runtime, **tree_options) != pin:
         raise IntegrityError("runtime pin mismatch")
 
 
-def read_crop(stream):
+def read_crop(stream, *, require_eof=True, remaining_pixels=None):
     header = stream.read(12)
     if len(header) != 12:
         raise ValueError("short crop header")
@@ -106,8 +109,10 @@ def read_crop(stream):
     size = width * height
     if magic != b"INK1" or not 0 < height <= width <= 16 * height or size > MAX_PIXELS:
         raise ValueError("invalid crop header")
+    if remaining_pixels is not None and size > remaining_pixels:
+        raise ValueError("crop batch pixel limit")
     pixels = stream.read(size)
-    if len(pixels) != size or stream.read(1):
+    if len(pixels) != size or (require_eof and stream.read(1)):
         raise ValueError("incorrect crop length")
     return width, height, pixels
 

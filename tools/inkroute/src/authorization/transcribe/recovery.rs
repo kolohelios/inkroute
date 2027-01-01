@@ -1,6 +1,6 @@
 //! Conditional observations, never replacements for a primary reading.
 //! Visual omissions take priority over optional handwriting comparisons.
-use super::{handwriting, regions, visual, Item, LocalGrant, Page, COMPARISONS};
+use super::{handwriting, historical, regions, visual, Item, LocalGrant, Page, COMPARISONS};
 use crate::authorization::{digest, supervision::recognize, Dispatch, Launchers};
 use crate::execution::{Abort, Frame, PADDING};
 use crate::plan::Engine;
@@ -24,12 +24,45 @@ pub(super) struct Evidence {
     attempts: Vec<Value>,
 }
 
+fn primary_frame(page: &Page, item: &Item) -> Result<Frame, Abort> {
+    let frame = crate::Crop::new(page.width, page.height, &page.pixels)
+        .map_err(|_| Abort::InvalidCrop)?
+        .line_frame(item.bounds.map(|n| n as u32))
+        .ok_or(Abort::InvalidCrop)?;
+    let hash = hex(&Sha256::digest(&frame.pixels).into());
+    if item.attempts.iter().any(|a| a["frame_sha256"] != hash) {
+        return Err(Abort::InvalidReport);
+    }
+    Ok(frame)
+}
+
 impl Evidence {
+    fn new(item: &Item, items: &[Item], remaining: usize, started: Instant) -> Self {
+        let masked = items
+            .iter()
+            .any(|m| m.role == "mask" && regions::overlaps(item.bounds, m.bounds));
+        let reason = if masked || !item.sensitivity.is_empty() {
+            Some("protected_context")
+        } else if remaining == 0 {
+            Some("attempt_budget")
+        } else if started.elapsed() >= START_BEFORE {
+            Some("time_budget")
+        } else {
+            None
+        };
+        Self {
+            status: "skipped",
+            reason,
+            context_ids: context(item, items),
+            attempts: vec![],
+        }
+    }
+
     fn record(
         &mut self,
         frame: &Frame,
         reply: Result<Option<String>, Failure>,
-        comparison: Option<(&str, &str, &Item)>,
+        comparison: Option<(&str, &str, &str, &Item)>,
     ) {
         let (status, text, failure) = match reply {
             Ok(Some(t)) if !t.trim().is_empty() => ("candidate", Some(t), None),
@@ -40,14 +73,14 @@ impl Evidence {
         let mut attempt = json!({"status":status,"text":text,"failure":failure,
             "bounds":frame.bounds,"width":frame.width,"height":frame.height,"padding":PADDING,
             "frame_sha256":hex(&Sha256::digest(&frame.pixels).into()),"calibrated":false});
-        if let Some((trigger, pin, item)) = comparison {
+        if let Some((engine, trigger, pin, item)) = comparison {
             if status == "candidate" && item.attempts.iter().any(|a| a["text"] != attempt["text"]) {
                 self.status = "disagreement";
             }
             if let (Some(vision), Some(other)) = (item.text(), attempt["text"].as_str()) {
                 attempt["word_differences"] = handwriting::differences(vision, other);
             }
-            attempt["engine"] = json!("trocr_small_handwritten");
+            attempt["engine"] = json!(engine);
             attempt["trigger"] = json!(trigger);
             attempt["runtime_sha256"] = json!(pin);
             attempt["preparation"] = json!("primary-padded-v1");
@@ -145,37 +178,24 @@ impl LocalGrant<'_> {
         }
         for (i, comparison) in queue {
             let item = &items[i];
-            let mut evidence = Evidence {
-                status: "skipped",
-                reason: None,
-                context_ids: context(item, items),
-                attempts: vec![],
-            };
-            let masked = items
-                .iter()
-                .any(|m| m.role == "mask" && regions::overlaps(item.bounds, m.bounds));
-            if masked || !item.sensitivity.is_empty() {
-                evidence.reason = Some("protected_context");
-            } else if used == limit {
-                evidence.reason = Some("attempt_budget");
-            } else if started.elapsed() >= START_BEFORE {
-                evidence.reason = Some("time_budget");
-            } else if let Some((runtime, trigger)) = comparison {
+            let mut evidence = Evidence::new(item, items, limit - used, started);
+            if evidence.reason.is_some() {
+                items[i].recovery = Some(evidence);
+                continue;
+            }
+            if let Some((runtime, trigger)) = comparison {
                 if comparisons == comparison_limit {
                     evidence.reason = Some("comparison_budget");
                 } else {
-                    let frame = crate::Crop::new(page.width, page.height, &page.pixels)
-                        .map_err(|_| Abort::InvalidCrop)?
-                        .line_frame(item.bounds.map(|n| n as u32))
-                        .ok_or(Abort::InvalidCrop)?;
-                    let hash = hex(&Sha256::digest(&frame.pixels).into());
-                    if item.attempts.iter().any(|a| a["frame_sha256"] != hash) {
-                        return Err(Abort::InvalidReport);
-                    }
+                    let frame = primary_frame(page, item)?;
                     check()?;
                     let reply = runtime.read(&frame, &dispatch)?;
                     check()?;
-                    evidence.record(&frame, reply, Some((trigger, &runtime.pin, item)));
+                    evidence.record(
+                        &frame,
+                        reply,
+                        Some(("trocr_small_handwritten", trigger, &runtime.pin, item)),
+                    );
                     comparisons += 1;
                 }
             } else if let Some(frame) = visual::prepare(page, item.bounds, item.role) {
@@ -187,6 +207,75 @@ impl LocalGrant<'_> {
                 evidence.reason = Some("insufficient_ink_or_crop_limit");
             }
             used += evidence.attempts.len();
+            items[i].recovery = Some(evidence);
+        }
+        // One model load for the page. Keep the older recovery order and
+        // never replace an earlier attempt or consume its reserved slot.
+        let mut aps = Value::Null;
+        if let Some(runtime) = &self.historical {
+            let cap =
+                historical::MAX_LINES.min(COMPARISONS.saturating_sub(primary_pairs + comparisons));
+            let mut pixels = 0;
+            let mut frames = Vec::new();
+            let mut pending = Vec::new();
+            for i in 0..items.len() {
+                let item = &items[i];
+                if !historical::eligible(item)
+                    || item
+                        .recovery
+                        .as_ref()
+                        .is_some_and(|r| !r.attempts.is_empty())
+                {
+                    continue;
+                }
+                let mut evidence = Evidence::new(item, items, limit - used, started);
+                if evidence.reason.is_none() {
+                    if frames.len() == cap {
+                        evidence.reason = Some("comparison_budget");
+                    } else {
+                        let frame = primary_frame(page, item)?;
+                        if pixels + frame.pixels.len() > crate::MAX_PIXELS {
+                            evidence.reason = Some("batch_pixels");
+                        } else {
+                            pixels += frame.pixels.len();
+                            frames.push(frame);
+                            pending.push((i, evidence));
+                            used += 1;
+                            continue;
+                        }
+                    }
+                }
+                items[i].recovery = Some(evidence);
+            }
+            if !frames.is_empty() {
+                let data = historical::encode(&frames)?;
+                check()?;
+                let bytes = runtime.batch(&data, &dispatch)?;
+                check()?;
+                let outcomes = historical::decode(&bytes, frames.len())?;
+                for (((i, mut evidence), frame), outcome) in
+                    pending.into_iter().zip(&frames).zip(outcomes)
+                {
+                    evidence.record(
+                        frame,
+                        outcome,
+                        Some((
+                            historical::ENGINE,
+                            "historical_line",
+                            &runtime.pin,
+                            &items[i],
+                        )),
+                    );
+                    items[i].recovery = Some(evidence);
+                }
+            }
+            aps = json!({"engine":historical::ENGINE,"policy":"historical-lines-v1","runtime_sha256":runtime.pin,"comparison_limit":cap,"attempts":frames.len(),"pixels":pixels});
+        }
+        for i in 0..items.len() {
+            let Some(mut evidence) = items[i].recovery.take() else {
+                continue;
+            };
+            let item = &items[i];
             if matches!(evidence.status, "candidate" | "disagreement") {
                 candidates += 1;
             }
@@ -211,7 +300,7 @@ impl LocalGrant<'_> {
         }
         check()?;
         Ok(
-            json!({"policy":"local-recovery-v2","attempt_limit":limit,"attempts":used,
+            json!({"policy":"local-recovery-v3","attempt_limit":limit,"attempts":used,"historical":aps,
             "prepared_regions":used,"regions_with_readings":candidates,
             "handwriting":self.handwriting.as_ref().map(|runtime|json!({"policy":"cursive-conflict-v1","engine":"trocr_small_handwritten","runtime_sha256":runtime.pin,"comparison_limit":comparison_limit,"attempts":comparisons}))}),
         )

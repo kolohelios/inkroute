@@ -17,6 +17,8 @@ pub(super) enum Target {
     Evidence,
     #[cfg(feature = "draft-cli")]
     Handwriting,
+    #[cfg(all(feature = "draft-cli", target_os = "macos"))]
+    Historical,
 }
 
 pub(super) fn invoke(
@@ -33,11 +35,29 @@ pub(super) fn invoke(
         Target::Evidence => (90, 64 * 1024),
         #[cfg(feature = "draft-cli")]
         Target::Handwriting => (20, 8192),
+        #[cfg(all(feature = "draft-cli", target_os = "macos"))]
+        Target::Historical => (55, 64 * 1024),
     };
     let deadline = Instant::now() + Duration::from_secs(seconds);
     if dispatch.revoked() || !preflight(Path::new(command.get_program())).unwrap_or(false) {
         return Err(());
     }
+    #[cfg(target_os = "macos")]
+    let mut scratch = match target {
+        Target::Evidence => Some(crate::worker::Scratch::new().map_err(|_| ())?),
+        #[cfg(feature = "draft-cli")]
+        Target::Historical => {
+            let dir = crate::worker::Scratch::new().map_err(|_| ())?;
+            // Supply the path as a sandbox parameter, never profile source.
+            let mut wrapped = Command::new("/usr/bin/sandbox-exec");
+            wrapped.arg("-D").arg(format!("SCRATCH={}",dir.path.to_str().ok_or(())?))
+                .args(["-p", "(version 1)(allow default)(deny network*)(deny process-fork)(deny file-write*)(allow file-write* (subpath (param \"SCRATCH\")))"])
+                .arg(command.get_program()).args(command.get_args());
+            command = wrapped;
+            Some(dir)
+        }
+        _ => None,
+    };
     command
         .env_clear()
         .current_dir("/")
@@ -46,15 +66,11 @@ pub(super) fn invoke(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(target_os = "macos")]
-    let mut scratch = if matches!(target, Target::Evidence) {
-        let scratch = crate::worker::Scratch::new().map_err(|_| ())?;
+    if let Some(dir) = &scratch {
         command
-            .env("INKROUTE_SCRATCH", &scratch.path)
+            .env("INKROUTE_SCRATCH", &dir.path)
             .env("INKROUTE_HOST_PID", std::process::id().to_string());
-        Some(scratch)
-    } else {
-        None
-    };
+    }
     let child = dispatch
         .authorized(|| {
             if Instant::now() >= deadline {

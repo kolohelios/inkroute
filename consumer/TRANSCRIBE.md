@@ -52,7 +52,7 @@ rasterizer before this command; coordinates refer to the supplied PNG.
   visible path hypotheses, never relationships. Label-only does not mean blank;
   no detected mark, unread, withheld, failed and unexamined are different.
 
-The `local-page-v6` router tests dense ruling before generic forms. Ten or more candidate
+The `local-page-v7` router tests dense ruling before generic forms. Ten or more candidate
 rows use up to 24 full-width bands: up to three header slices, up to 20
 row groups split at mid-width rule positions, and a footer. This leaves at
 least eight slots in the first batch for separate writing windows. Later
@@ -111,7 +111,7 @@ pixels shown above it and the surrounding page. A cropped stroke, page rule or
 neighboring word can look like part of an answer. The proposal is never inserted
 into `transcription.txt`, even when the original band has an omission marker.
 
-The visual pass runs first in `local-recovery-v2` after the primary plan.
+The visual pass runs first in `local-recovery-v3` after the primary plan.
 Only items with at least one attempt and **all** attempts `unread` qualify for it. Failed, truncated,
 unexamined and partially successful comparisons do not. Items overlapping a
 detected mask or carrying a sensitivity hint are skipped. Localized items go
@@ -170,6 +170,30 @@ alphanumeric runs and common UTF-8 byte counts within each token. Equal counts
 are required (1–32 tokens, each at most 128 bytes); null means no alignment,
 not agreement. Punctuation, combining marks and token splits can be lost in
 this view. Always check the complete original attempts and the image.
+
+## Historical English comparisons
+
+A separately [installed APS TrOCR model](../adapters/trocr/APS.md) enables
+`historical-lines-v1`. Set both `INKROUTE_APS` and `INKROUTE_APS_PIN` for an
+authorized run, neither otherwise. This is independent of the small model.
+The model can invent fluent text on blank paper. It never fills empty regions.
+
+After visual and small-model recovery, take up to 12 remaining lines in item
+order: supplemental `writing` windows, positive cursive non-grid `text`
+lines or mixed-layout `text` targets suitable for a line comparison. The
+latter gate is geometric, not proof of handwriting. Require four alphabetic
+characters from Vision, successful primary attempts, no previous recovery
+attempt, no sensitivity hint or mask overlap and a horizontal frame no wider
+than 16 times its padded height. Disagreement is not required. Neither form
+values nor labels, diagram nodes, grid rows, bands or standalone marks qualify.
+
+`recovery.historical` records the engine, pin, comparison cap, dispatch count
+and padded pixel total, or is null if disabled. The batch shares the same
+16-comparison, 24-recovery and 96-attempt ceilings. A crop that would exceed
+4,194,304 cumulative pixels gets `batch_pixels`. Each `historical_line`
+attempt uses the original hash-checked padded pixels. Inspect the raw reading,
+word differences and source crop together. Neither the primary reading nor
+`transcription.txt` changes. A line can still be mislocalized or incomplete.
 
 ## Development checks
 

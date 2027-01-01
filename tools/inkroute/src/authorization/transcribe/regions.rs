@@ -24,6 +24,7 @@ pub(super) fn add(items: &mut Vec<Item>, role: &'static str, source: usize, boun
         route: "vision",
         compare: false,
         cursive: false,
+        mixed_line: false,
         attempts: vec![],
         recovery: None,
         revcity_word_differences: None,
@@ -50,7 +51,7 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
     let (width, height) = (page.width as usize, page.height as usize);
     let grid = dense_grid::detect(page);
     let mut items = Vec::new();
-    let mut report = json!({"version":1,"policy":"local-page-v6","width":width,"height":height,
+    let mut report = json!({"version":1,"policy":"local-page-v7","width":width,"height":height,
         "layout":"mixed","truncated":false,"review_required":true,"cloud_allowed":false,
         "calibrated":false,"links":[],"coordinates":"source_xywh_half_open"});
     // A dense grid is an alternative segmentation, not hundreds of independent
@@ -177,6 +178,7 @@ pub(super) fn analyze(page: &mut Page, rgb: &[u8]) -> Result<(Vec<Item>, Value),
         let item = &mut items[id - 1];
         item.route = t.route;
         item.compare = t.route == "compare_line";
+        item.mixed_line = t.role == "text" && item.compare;
         match t.role {
             "node" => {
                 nodes.insert(t.source, id);
