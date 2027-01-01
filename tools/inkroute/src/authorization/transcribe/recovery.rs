@@ -1,5 +1,5 @@
 //! Conditional observations, never replacements for a primary reading.
-//! Prefer omissions unless an apparent label straddles two readable lines.
+//! Share scarce recovery slots on manuscripts with competing label retries.
 use super::{handwriting, historical, regions, visual, Item, LocalGrant, Page, COMPARISONS};
 use crate::authorization::{digest, supervision::recognize, Dispatch, Launchers};
 use crate::execution::{Abort, Frame, PADDING};
@@ -24,6 +24,8 @@ pub(super) struct Evidence {
     deferred_for_item_id: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     straddled_line_ids: Option<[usize; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after_line_comparisons: Option<bool>,
     context_ids: Vec<usize>,
     attempts: Vec<Value>,
 }
@@ -63,6 +65,7 @@ impl Evidence {
             reason,
             deferred_for_item_id: None,
             straddled_line_ids: None,
+            after_line_comparisons: None,
             context_ids: context(item, items),
             attempts: vec![],
         }
@@ -201,6 +204,52 @@ fn visual_order(items: &[Item], prioritize_lines: bool) -> VisualOrder {
     order
 }
 
+// Don't let an apparent form exhaust the page before any handwriting
+// comparison. Only share when the two competing hypotheses are labels and
+// manuscript lines. A band, field value, or competing text route keeps the
+// ordinary queue. Never defer an unread writing line for a comparison.
+fn line_share(items: &[Item], order: &mut VisualOrder, limit: usize, cap: usize) -> usize {
+    let mut share = (limit / 2).min(cap).min(historical::MAX_LINES);
+    if share == 0 || order.first.len() + share <= limit {
+        return 0;
+    }
+    let mut unread_lines = 0;
+    let mut labels = 0;
+    for &i in &order.first {
+        let item = &items[i];
+        if !matches!(item.role, "label" | "writing") {
+            return 0;
+        }
+        if !Evidence::protected(item, items) {
+            if item.role == "label" {
+                labels += 1;
+            } else {
+                unread_lines += 1;
+            }
+        }
+    }
+    if labels == 0 || unread_lines >= limit {
+        return 0;
+    }
+    let mut lines = 0;
+    for item in items.iter().filter(|i| historical::eligible(i)) {
+        if item.role != "writing" {
+            return 0;
+        }
+        if !Evidence::protected(item, items) {
+            lines += 1;
+        }
+    }
+    // Require the same minimum column support as manuscript detection,
+    // this time from actual readable, unprotected primary attempts.
+    share = share.min(lines);
+    if lines < 8 || labels + unread_lines + share <= limit {
+        return 0;
+    }
+    order.first.sort_by_key(|&i| items[i].role == "label");
+    share.min(limit - unread_lines)
+}
+
 struct HistoricalBatch {
     pending: Vec<(usize, Evidence)>,
     frames: Vec<Frame>,
@@ -336,10 +385,14 @@ impl LocalGrant<'_> {
         let primary_pairs = items.iter().filter(|i| i.attempts.len() == 2).count();
         let comparison_limit =
             handwriting::MAX_LINES.min(COMPARISONS.saturating_sub(primary_pairs));
-        let order = visual_order(
-            items,
-            self.historical.is_some() && primary_pairs < COMPARISONS && limit > 0,
-        );
+        let cap = if self.historical.is_some() {
+            COMPARISONS.saturating_sub(primary_pairs)
+        } else {
+            0
+        };
+        let mut order = visual_order(items, cap > 0 && limit > 0);
+        let share = line_share(items, &mut order, limit, cap);
+        let mut held = Vec::new();
         let visual_retry = |item: &Item, evidence: &mut Evidence| -> Result<(), Abort> {
             if let Some(frame) = visual::prepare(page, item.bounds, item.role) {
                 check()?;
@@ -362,6 +415,12 @@ impl LocalGrant<'_> {
             let mut evidence = Evidence::new(item, items, limit - used, started);
             if evidence.reason.is_some() {
                 items[i].recovery = Some(evidence);
+                continue;
+            }
+            // Charge successful admission, not queue length: inkless crops
+            // and protected items don't consume the visual allowance.
+            if comparison.is_none() && item.role == "label" && limit - used <= share {
+                held.push(i);
                 continue;
             }
             if let Some((runtime, trigger)) = comparison {
@@ -421,14 +480,20 @@ impl LocalGrant<'_> {
             }
             aps = json!({"engine":historical::ENGINE,"policy":"historical-lines-v3",
                 "runtime_sha256":runtime.pin,"comparison_limit":cap,"attempts":frames.len(),
-                "pixels":pixels,"item_ids":item_ids});
+                "pixels":pixels,"item_ids":item_ids,"line_share":share});
         }
-        // Preserve item order within the late queue. Empty or failed APS
-        // attempts still count; no slots are reserved or refunded.
-        for (i, ids) in order.late {
+        // Return unused capacity to held labels before the older straddled
+        // queue. Empty and failed dispatches still count. Recheck admission
+        // after inference; a deferred crop may now be out of time.
+        let late = held
+            .into_iter()
+            .map(|i| (i, None))
+            .chain(order.late.into_iter().map(|(i, ids)| (i, Some(ids))));
+        for (i, ids) in late {
             let item = &items[i];
             let mut evidence = Evidence::new(item, items, limit - used, started);
-            evidence.straddled_line_ids = Some(ids);
+            evidence.straddled_line_ids = ids;
+            evidence.after_line_comparisons = ids.is_none().then_some(true);
             if evidence.reason.is_none() {
                 visual_retry(item, &mut evidence)?;
                 used += evidence.attempts.len();
@@ -464,7 +529,7 @@ impl LocalGrant<'_> {
         }
         check()?;
         Ok(
-            json!({"policy":"local-recovery-v4","attempt_limit":limit,"attempts":used,"historical":aps,
+            json!({"policy":"local-recovery-v5","attempt_limit":limit,"attempts":used,"historical":aps,
             "prepared_regions":used,"regions_with_readings":candidates,
             "handwriting":self.handwriting.as_ref().map(|runtime|json!({"policy":"cursive-conflict-v1","engine":"trocr_small_handwritten","runtime_sha256":runtime.pin,"comparison_limit":comparison_limit,"attempts":comparisons}))}),
         )
@@ -500,6 +565,89 @@ mod tests {
             position(&page, item, bounds);
         }
         (page, items)
+    }
+
+    fn crowded_page() -> (Page, Vec<Item>) {
+        let mut roles = vec!["label"; 7];
+        roles.extend(["writing"; 10]);
+        let (page, mut items) = sample(&roles);
+        for item in &mut items[..9] {
+            item.status = "unread";
+            item.attempts[0]["status"] = json!("unread");
+            item.attempts[0]["text"] = Value::Null;
+        }
+        (page, items)
+    }
+
+    #[test]
+    fn scarce_slots_keep_unread_lines_and_bound_the_comparison_share() {
+        let (page, mut items) = crowded_page();
+        let mut order = visual_order(&items, true);
+        assert_eq!(order.first, (0..9).collect::<Vec<_>>());
+        let share = line_share(&items, &mut order, 7, 12);
+        assert_eq!(share, 3);
+        assert_eq!(order.first, [7, 8, 0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(line_share(&items, &mut order, 7, 1), 1);
+        assert_eq!(line_share(&items, &mut order, 3, 12), 1);
+        assert_eq!(line_share(&items, &mut order, 2, 12), 0);
+        // The batch still uses ordinary item order and checks frame hashes.
+        let batch = historical_batch(&page, &mut items, 12, share, Instant::now()).unwrap();
+        assert_eq!(batch.frames.len(), 3);
+        assert_eq!(
+            batch.pending.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+            [9, 10, 11]
+        );
+        assert_eq!(
+            items[12].recovery.as_ref().unwrap().reason,
+            Some("attempt_budget")
+        );
+    }
+
+    #[test]
+    fn protected_retries_cannot_consume_or_create_a_share() {
+        let (_, mut items) = crowded_page();
+        for item in &mut items[7..9] {
+            item.sensitivity.push("health");
+        }
+        let mut order = visual_order(&items, true);
+        assert_eq!(line_share(&items, &mut order, 2, 12), 1);
+        for item in &mut items[..6] {
+            item.sensitivity.push("health");
+        }
+        assert_eq!(line_share(&items, &mut order, 2, 12), 0);
+    }
+
+    #[test]
+    fn no_share_without_pressure_authorization_or_enough_readable_windows() {
+        let (_, mut items) = crowded_page();
+        let unchanged = |items: &[Item], limit, cap| {
+            let mut order = visual_order(items, true);
+            let first = order.first.clone();
+            assert_eq!(line_share(items, &mut order, limit, cap), 0);
+            assert_eq!(order.first, first);
+        };
+        unchanged(&items, 17, 12);
+        unchanged(&items, 7, 0);
+        unchanged(&items, 1, 12);
+        for role in ["band", "text", "value", "row", "node"] {
+            items[0].role = role;
+            unchanged(&items, 7, 12);
+        }
+        items[0].role = "label";
+        items[9].sensitivity.push("health");
+        unchanged(&items, 7, 12);
+        items[9].sensitivity.clear();
+        items[9].attempts[0]["text"] = json!("123");
+        unchanged(&items, 7, 12);
+        items[9].attempts[0]["text"] = json!("Lane");
+        items[8].role = "text";
+        items[8].mixed_line = true;
+        items[8].status = "candidate";
+        items[8].attempts[0] = json!({"text":"Street", "status":"candidate"});
+        unchanged(&items, 7, 12);
+        items[8].role = "mask";
+        items[8].bounds = items[10].bounds;
+        unchanged(&items, 7, 12);
     }
 
     #[test]

@@ -510,6 +510,14 @@ fn recovery_card(
             Its reading may include other words.</p>"
         );
     }
+    if plain(&item.value["role"]) == "label"
+        && recovery["after_line_comparisons"].as_bool() == Some(true)
+    {
+        out.push_str(
+            "<p>The label’s visual retry was scheduled after handwriting comparisons to share a limited budget. \
+            This note describes scheduling only.</p>",
+        );
+    }
     if let Some([first, second]) = straddled_lines(item, roles) {
         let _ = write!(
             out,
@@ -1121,6 +1129,28 @@ mod tests {
         assert!(html.contains("id=\"item-2\""));
         assert!(!html.contains("href=\"#item-99\""));
         assert!(html.contains("No handwriting comparison slots remained."));
+    }
+
+    #[test]
+    fn after_line_comparisons_note_requires_a_label_and_boolean_true() {
+        let note = "The label’s visual retry was scheduled after handwriting comparisons to share a limited budget. \
+                    This note describes scheduling only.";
+        let mut report = json!({"items": [
+            {"id": 1, "role": "label", "status": "unread", "recovery": {"status": "skipped"}}
+        ]});
+        assert!(!render(&[], &report, "").contains(note));
+        for flag in [json!(false), json!(null), json!("true"), json!(1)] {
+            report["items"][0]["recovery"]["after_line_comparisons"] = flag;
+            assert!(!render(&[], &report, "").contains(note));
+        }
+        report["items"][0]["recovery"]["after_line_comparisons"] = json!(true);
+        let html = render(&[], &report, "");
+        assert!(html.contains(note));
+        assert!(html.contains("No recovery attempts recorded."));
+        assert!(!html.contains("two lines with primary readings"));
+
+        report["items"][0]["role"] = json!("writing");
+        assert!(!render(&[], &report, "").contains(note));
     }
 
     #[test]

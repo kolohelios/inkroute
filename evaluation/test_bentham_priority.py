@@ -85,6 +85,28 @@ class PriorityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "visual"):
             compare_recovery(a, b, self.lines)
 
+    def test_shared_recovery_checks_primary_budget_and_comparison_share(self):
+        a, b = report(3, {}), report(3, {2: "New"})
+        for v, r in enumerate((a, b), 4):
+            r["budget"] = dict(batch_attempts=[32, 32, 27])
+            r["recovery"].update(policy=f"local-recovery-v{v}", attempt_limit=5, attempts=v - 4)
+            for item in r["items"]:
+                item["attempts"][0]["status"] = "candidate"
+        header = b["recovery"]["historical"]
+        header["line_share"] = 2
+        result = compare_recovery(a, b, self.lines, shared=True)
+        self.assertEqual(result["gained"]["attempts"], 1)
+        with self.assertRaisesRegex(ValueError, "policies"):
+            compare_recovery(a, b, self.lines)
+        for share in (-1, True, 3):
+            header["line_share"] = share
+            with self.assertRaisesRegex(ValueError, "share"):
+                compare_recovery(a, b, self.lines, shared=True)
+        header["line_share"] = 2
+        b["budget"]["batch_attempts"][-1] = 32
+        with self.assertRaisesRegex(ValueError, "page budget"):
+            compare_recovery(a, b, self.lines, shared=True)
+
     def test_rejects_changed_primary_frame_and_wrong_order(self):
         a, b = report(1, {}), report(2, {1: "Old", 2: "New"})
         b["items"][0]["bounds"][0] += 1

@@ -513,3 +513,46 @@ failures, changed readings and unmatched counts separately. The selection
 caps are study limits, not proposed automatic budgets. Run model-free checks
 with `python3 -B -m unittest evaluation.test_line_preparation evaluation.test_preparation_scores`
 in the document environment.
+
+## Sharing the recovery budget (E43)
+
+Compare packaged #96 (`local-recovery-v4`) to `local-recovery-v5`, with
+identical original frames and the same pinned APS installation and Vision
+executable. No other readers. Use the E39 page method on rows 28 and 33
+(two familiar zero-dispatch cases) and 30 (competing text, control), then
+37–39 without preselecting layouts. Read `image` separately at zero-based
+indices `27, 32, 29, 36, 37, 38`, then the `lines` column only for scoring.
+Before recognition, fix the share at **up to half** of available recovery
+capacity for qualifying manuscripts, not half of all page attempts. Do not
+transfer spare slots between pages. Keep missing reports separate.
+
+Check form hypotheses and independent drafts for equality. Run the E40
+comparison with `shared=True` to require the v4/v5 pair, unchanged primary
+evidence and budgets. This also gives displaced and gained visual attempts
+by status and changes in distinct page vocabulary. Verify retained readings
+and `after_line_comparisons` review notes against the report. For new APS
+comparisons, apply E42's positional metric against the still-available
+Vision original, not against any displaced label:
+
+```python
+from evaluation.bentham_priority import compare_recovery, _dispatch
+from evaluation.preparation_scores import paired
+
+scores = compare_recovery(before, after, lines, shared=True)
+old, new = (_dispatch(r, 'historical-lines-v3') for r in (before, after))
+keys = sorted(new.keys() - old.keys())
+items = {i['id']: i for i in after['items']}
+positions = paired(after, lines, keys,
+                   [(k, items[k]['attempts'][0]['text']) for k in keys],
+                   [(k, new[k]['text'] if new[k]['status'] == 'candidate' else None)
+                    for k in keys])
+```
+
+As a post-hoc loss check, use each displaced candidate's enhanced source
+bounds (not its parent label). Intersect its normalized token multiset with
+the combined reference words of all line envelopes with positive-area overlap.
+Subtract the combined token multiset of retained or new candidate readings
+whose crops intersect those bounds, also checking without bands or nodes.
+This is only a check for potentially missing words. Adjacent-line overlap
+and repeated words can give accidental matches, and a displaced fragment
+can be useful even if it contains no complete annotated word.
