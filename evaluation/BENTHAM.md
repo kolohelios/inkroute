@@ -556,3 +556,80 @@ whose crops intersect those bounds, also checking without bands or nodes.
 This is only a check for potentially missing words. Adjacent-line overlap
 and repeated words can give accidental matches, and a displaced fragment
 can be useful even if it contains no complete annotated word.
+
+## Complementary readers (E44)
+
+Use the six E43 revised reports (rows 28, 33, 30, 37–39, in that order).
+For the subsequent check take rows 40–42 in order, generate new #97 reports
+with Vision and APS OBB only. No search for favorable pages or extra attempts
+on pages without APS. Before consulting reference lines, verify the original
+PNG digest and use `evaluation.reader_comparison.frames(gray, report)` on
+these unmasked, metadata-free public previews. This is offline evaluation,
+not a new grant or worker. Score **all** dispatched IDs in batch order, not
+just successful or localized comparisons. For each ID keep the exact padded
+L frame (verify against both attempts) and separately construct a contextual
+variant spanning one extra crop height above and below at the same x bounds,
+white off-page, 12 px padding after composition. Never send the reference,
+previous OCR, coordinates, report, page number or source path to a reader.
+Use the four E36 negative controls before development; for context center
+the same unpadded 376×64 control on a white 376×192 canvas, then pad.
+
+Direct local diagnostics only; no downloads in recognition, no checkpoint
+code, pickles or repository fixtures. Check pinned Hub file sizes and blob
+IDs against the revision manifests, plus SHA-256 for weights. For the two
+TrOCR comparisons use the [APS dependency lock](../adapters/trocr/aps-macos-arm64.txt)
+in disposable Apple Silicon installations, separate offline CPU processes,
+network and fork denied, scratch-only writes. Verify files before and after.
+Use APS RGB bilinear 384² normalization, groups of four, four beams, length
+penalty 2, early stopping, no repeated trigrams, cache on, start/EOS 2, pad
+1, max length 128. Missing EOS is failure. Decode before first generated EOS
+without special tokens. Do not treat these as packaged reader results.
+
+- [APS sibling](https://huggingface.co/american-philosophical-society/trocr-18th-c-english/tree/84d433a8a2031fc7239137587a15525674e61101):
+  `model.safetensors` SHA-256 `508ed734f657197fe5690fcc83d7aaf688e02ca997e18b65de3b660b241a122e`,
+  tokenizer JSON as OBB. MIT metadata only; the training set, relationship
+  to OBB and possible Bentham overlap are undocumented.
+- [Microsoft TrOCR Large](https://huggingface.co/microsoft/trocr-large-handwritten/tree/527662d68af54ee865dcd503a72182afe47f96c4):
+  IAM per card. Use only the pinned [conversion bot PR](https://huggingface.co/microsoft/trocr-large-handwritten/discussions/9)
+  `model.safetensors` SHA-256 `549e2109d111e3d330cd4004c82d724a055cabc6e0980e8a11ee7638a85e8310`,
+  BPE vocab/merges and byte-level decoder. Not a publisher release or verified
+  equivalent to the pickle. The [source project](https://github.com/microsoft/unilm/tree/master/trocr)
+  references MIT; the checkpoint card has no explicit license. Do not infer
+  redistribution rights. See E44 for the unused ViT pooler exception.
+- Local Qwen3-VL-2B-Instruct Q4_K_M: use `evaluation.vlm_local` artifact pins,
+  CLI options except `-n 96`, sandbox profile, one PNG per process, 90 s,
+  16 KiB output, strip outer whitespace and parse exactly one JSON string
+  field `text` (empty permitted). Grammar and prompt:
+
+  ```text
+  root ::= "{" "\"text\":" "\"" ([^"\\\x00-\x1f] | "\\" ["\\/t])* "\"" "}"
+  Transcribe the single line of this image exactly. Preserve spelling, case and punctuation. Never complete missing words. Return {"text":""} if no text is legible.
+  ```
+
+  Pilot `limit=2` per development page. For context replace `the single line`
+  with `only the line in the middle third, ignoring text above and below`.
+  After inspection extend only isolated Qwen, reuse the pilot answers, no
+  retries. The extension was exploratory, not a fixed three-way validation.
+
+After generation load reference `lines`. Call `compare(report, lines,
+readings, limit=...)` in the same module with ordered `(item_id, text)`
+pairs (`None` for failure). Aggregate counts, not page percentages. Use the
+E42 alignment independently per reader, after full localization. Count new
+positions absent in **both** Vision and OBB, and OBB positions neither Vision
+nor the third reader would retain if OBB were replaced. `extra` counts token
+multiplicity beyond the per-token maximum of reference and both baselines
+within the matched line, ignoring order. Extras are not verified inventions.
+
+Exploratory categories: digit-bearing tokens automatically; annotate normalized
+word indices only after matching. For reproducibility these are the optional
+`names` (person), `places` and `dates` positions, one-based row / item ID,
+zero-based positions with inclusive ranges. No other such labels in the
+matched subset. Count occurrences, not unique identities or exact entities.
+
+```text
+names  37/15:2–3  38/11:0–5  38/12:0–1,3–4  38/14:2–3  38/17:4–5
+       38/18:6–7  38/39:2–3  38/20:6–7  39/15:1–2,4–5  39/18:0–1
+       39/21:7–8  39/24:5–6  39/27:7–8  39/49:3–4
+places 39/26:1,3–4
+dates  28/48:3
+```
