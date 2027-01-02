@@ -301,13 +301,18 @@ class TranscribeTests(unittest.TestCase):
             self.assertEqual(item["attempts"], [])
         self.assertIn("no remaining batch space", self.read("review.html"))
 
-    def test_tinted_sheet_preserves_bands_and_adds_writing_windows(self):
+    @staticmethod
+    def tinted_sheet():
         page = Image.new("RGB", (600, 800), (150, 150, 150))
         draw = ImageDraw.Draw(page)
         draw.rectangle((26, 20, 573, 779), fill=(230, 212, 178))
         for y in range(120, 720, 50):
             for x in range(85, 475, 15):
                 draw.rectangle((x, y, x + 4, y + 5), fill=(38, 29, 20))
+        return page
+
+    def test_tinted_sheet_preserves_bands_and_adds_writing_windows(self):
+        page = self.tinted_sheet()
         report = self.transcribe(page)
         windows = [i for i in report["items"] if i["role"] == "writing"]
         self.assertEqual(len(windows), 12)
@@ -612,6 +617,29 @@ print(json.dumps(dict(version=1,model=r['model'],provider=r['provider'],
         ])
         self.assertEqual(info["alignment"]["unplaced_cloud_lines"], [3])
         self.assertIn("Weaker spelling-based suggestions: 1", self.read("review.html"))
+        self.assertEqual((self.root / "dispatch").read_text(), "1")
+
+    def test_cloud_difference_links_an_existing_local_window(self):
+        page = self.tinted_sheet()
+        page.putpixel((86, 171), (0, 0, 0))
+        local = "Autumn leaves covered the road"
+        worker = WORKER.replace("if MODE == 'mutate'", "if 0 not in pixels: TEXT = 'Other'\nif MODE == 'mutate'")
+        (self.root / "vision.py").write_text(f"TEXT={local!r}\nMODE='window'\n{worker}")
+        result = self.cloud_probe(page, reading="Autumn leaves covered the street")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(self.read("extraction.json"))
+        a = report["cloud"]["alignment"]
+        self.assertEqual((a["source_policy"], a["source_status"]), ("local-window-v1", "checked"))
+        link, = [line["source_item_id"] for band in a["bands"] for line in band["lines"]
+                 if "source_item_id" in line]
+        window = report["items"][link - 1]
+        self.assertEqual((window["role"], window["attempts"][0]["text"]), ("writing", local))
+        x, y, w, h = window["bounds"]
+        self.assertTrue(x <= 86 < x + w and y <= 171 < y + h)
+        review = self.read("review.html")
+        self.assertIn(f'class="crop" viewBox="{x} {y} {w} {h}"', review)
+        self.assertIn(f'href="#item-{link}">Local evidence: item {link}', review)
+        self.assertEqual(review.count("data:image/png;base64,"), 1)
         self.assertEqual((self.root / "dispatch").read_text(), "1")
 
     def test_cloud_requires_both_pins_and_rechecks_launcher(self):

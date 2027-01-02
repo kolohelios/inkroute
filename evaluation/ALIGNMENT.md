@@ -55,3 +55,35 @@ local line now has a partner. This tests accidental relinking, not performance
 on naturally missing material. Also try distinct invented records with nearly
 identical wording: a unique nearest line need not be the right one. Keep the
 original transcripts visible and preserve the abstentions.
+
+## Local source windows (E51)
+
+Reuse the nine familiar E50 pages and fixed inputs. Compare the Rust #103
+aligner and the new one on the same items and saved Max reading. Render the
+replay as a simulation and check source IDs, SVG view boxes and navigation.
+Only after linking, load `lines` from the [pinned previews](BENTHAM.md),
+verify the RGB pixels and run:
+
+```python
+from evaluation.window_audit import audit
+
+counts = audit(items, cloud_text, v2_before, v2_after, lines)
+```
+
+Require exact v2 equality after removing only the source annotations. Count
+all differences, including those without a crop. Use the standard Bentham
+one-to-one assignment at IoU ≥ 0.5 across **all** `text` and `writing` items
+before looking up the proposed IDs. Count missing assignments as unmatched,
+including cases where a competing box won. For assigned windows apply the
+E50 text locator to both readings against the reference lines in polygon
+order. Count agreement only when both select the assigned line, conflict if
+either selects a different one, otherwise inconclusive. The two checks are
+not independent of the evidence used to make proposals. Overlapping boxes
+can contain extra or clipped text; agreement cannot establish crop accuracy.
+
+Post hoc, mark each linked window unread in isolation and repeat the direct
+alignment. Count abstentions and replacements; compare each replacement
+rectangle with the removed one, without treating overlapping alternatives
+as known correct. Separately run the packaged CLI on row 37 with fresh Vision
+and a simulation requiring the E50 request digest. Do not infer live dispatch
+eligibility from the nine-page direct replay.

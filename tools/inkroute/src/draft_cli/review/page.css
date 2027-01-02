@@ -65,6 +65,10 @@ nav, .status-list { display: flex; flex-wrap: wrap; gap: .45rem 1.1rem; margin-t
 .recovery-links a { min-width: 1.5rem; }
 .recovery figure { margin: .75rem 0; overflow: auto; }
 .crop { display: block; width: 100%; height: auto; max-height: 18rem; overflow: hidden; }
+.line-window { margin-block: .65rem; }
+.window-scroll { overflow: auto; max-height: 18rem; }
+.line-window:has(input:checked) .crop { width: 200%; max-height: none; }
+.line-window figcaption { margin-top: .3rem; color: #405568; font-size: .9rem; }
 .recovery .notice { margin-block: .5rem; font-size: .91rem; }
 .readings { list-style: none; margin: .65rem 0 0; padding: 0; }
 .readings > li { border-top: 1px solid var(--line); padding-top: .55rem; margin-top: .55rem; }
