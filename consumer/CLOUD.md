@@ -108,6 +108,35 @@ nonblank lines, 2,048 words or 65,536 UTF-8 bytes on either side, `status:
 limit` omits all pairings, not the original readings. No extra recognition,
 replacement, confidence score or cloud request is involved.
 
+### Possible local source windows
+
+Some differences show an original-pixel crop between the two readings. Use
+**Enlarge 2×** and scroll horizontally to inspect the handwriting, or follow
+**Local evidence** to see the existing item's attempts and alternatives.
+**Locate on source** still points to the broader band. Check that context:
+a window can clip strokes, include nearby writing or show the wrong line.
+It is not a box returned by the cloud reader.
+
+`alignment.source_policy: local-window-v1` adds an optional `source_item_id`
+to `different` lines only. Resolve the ID against `items` and its existing
+source bounds. The suggestion uses **only local primary Vision text** to
+choose a window, never the cloud string or alternatives. Candidate `text`
+or `writing` items must have one line, be fully inside the band, at most
+half its height and at least three times as wide as tall. Both local items
+must be readable and free of sensitivity flags.
+
+For each nonblank local line and eligible window, lowercase and concatenate
+alphanumeric characters. Compare sets of four-character substrings. The score
+is 2,000 times the shared count divided by the combined set sizes, rounded
+down. Require at least ten distinct shared substrings, a score of 600 or
+more and a lead of at least 120 over the runner-up in **both** directions.
+Discard links with tied or reversed vertical centers. Even unpaired local
+lines compete, so a cloud reading cannot break a tie. No window is required
+for line comparison. `source_status: checked` does not guarantee a link;
+`limit` omits all windows if eligible single-line text exceeds 65,536 UTF-8
+bytes before geometry checks. No source fields are required when no windows
+are available. This adds no OCR attempts, external requests or image files.
+
 ## Broker contract
 
 The trusted executable must enforce the route, single submission, billing
@@ -204,8 +233,8 @@ stub, no personal files, provider access or account required:
 ```sh
 nix develop --command cargo test --locked --all-features \
   --manifest-path tools/inkroute/Cargo.toml --lib --bin inkroute -- \
-  alignment::tests alignment::spelling::tests draft_cli::review::tests
-python3 -B -m unittest evaluation.test_alignment_audit
+  alignment::tests alignment::spelling::tests alignment::windows draft_cli::review::tests
+python3 -B -m unittest evaluation.test_alignment_audit evaluation.test_window_audit
 INKROUTE_DRAFT_BIN="$(nix build --no-link --print-out-paths .#draft)/bin/inkroute" \
   nix develop .#document --command python3 -B -m unittest -k cloud \
     evaluation.test_transcribe adapters.cloud.test_protocol

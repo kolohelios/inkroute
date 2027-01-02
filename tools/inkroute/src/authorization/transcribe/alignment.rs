@@ -1,7 +1,8 @@
-//! Propose line correspondences, never new readings or tighter coordinates.
+//! Propose line correspondences and point to existing crops, never new readings.
 use serde_json::{json, Value};
 
 mod spelling;
+mod windows;
 
 const POLICY: &str = "band-lines-v2";
 const MAX_LINES: usize = 512;
@@ -193,9 +194,9 @@ fn compare(items: &Value, reading: &str) -> Option<Value> {
         .zip(used)
         .filter_map(|(b, used)| (!used).then_some(b.number))
         .collect();
-    Some(
-        json!({"policy":POLICY, "status":"ready", "spelling":spelling, "bands":bands, "unplaced_cloud_lines":unplaced}),
-    )
+    let mut alignment = json!({"policy":POLICY, "status":"ready", "spelling":spelling, "bands":bands, "unplaced_cloud_lines":unplaced});
+    windows::annotate(items.as_array()?, &mut alignment);
+    Some(alignment)
 }
 
 #[cfg(test)]

@@ -680,6 +680,7 @@ struct BandLine<'a> {
     status: &'static str,
     difference: Option<usize>,
     spelling: bool,
+    source_window: Option<(u32, [u32; 4])>,
 }
 
 #[derive(Default)]
@@ -716,6 +717,21 @@ fn cloud_alignment<'a>(cloud: Option<&'a Value>, items: &[Item<'a>]) -> CloudAli
     if !result.ready {
         return result;
     }
+    let mut source_windows = HashMap::new();
+    if v2
+        && alignment["source_policy"] == "local-window-v1"
+        && alignment["source_status"] == "checked"
+    {
+        for item in items {
+            if item.status == status_index("candidate")
+                && matches!(plain(&item.value["role"]), "text" | "writing")
+            {
+                if let Some(bounds) = item.bounds {
+                    source_windows.insert(item.id, bounds);
+                }
+            }
+        }
+    }
     let lines: Vec<_> = plain(&cloud["text"]).lines().collect();
     let bands: HashMap<_, _> = list(&alignment["bands"])
         .iter()
@@ -748,12 +764,20 @@ fn cloud_alignment<'a>(cloud: Option<&'a Value>, items: &[Item<'a>]) -> CloudAli
                     result.differences += 1;
                     result.differences
                 });
+                let source_window = difference.and_then(|_| {
+                    let [bx, by, bw, bh] = item.bounds?;
+                    let id = number(&row["source_item_id"])?;
+                    let &[x, y, w, h] = source_windows.get(&id)?;
+                    (x >= bx && y >= by && x + w <= bx + bw && y + h <= by + bh)
+                        .then_some((id, [x, y, w, h]))
+                });
                 Some(BandLine {
                     local,
                     cloud,
                     status,
                     difference,
                     spelling: v2 && difference.is_some() && plain(&row["basis"]) == "spelling",
+                    source_window,
                 })
             })
             .collect();
@@ -834,6 +858,14 @@ fn band_comparison(
         if let Some((n, cloud)) = row.cloud {
             let edges = row.difference.map(|_| shared_edges(local, cloud));
             marked_excerpt(out, local, edges);
+            if let Some((id, [x, y, w, h])) = row.source_window {
+                let _ = write!(out, "<figure class=\"line-window\"><div class=\"window-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Scrollable crop for item {id}\">\
+                    <svg class=\"crop\" viewBox=\"{x} {y} {w} {h}\" role=\"img\" \
+                    aria-label=\"Original pixels for item {id}\"><use href=\"#source-pixels\"/></svg></div>\
+                    <figcaption><label><input type=\"checkbox\"> Enlarge 2×</label> · \
+                    <a href=\"#item-{id}\">Local evidence: item {id}</a><br>\
+                    Possible local source window, not cloud coordinates.</figcaption></figure>");
+            }
             let _ = write!(out, "<p>Cloud line {n}</p>");
             marked_excerpt(out, cloud, edges);
         } else {
@@ -1019,6 +1051,10 @@ fn cloud_comparison(out: &mut String, cloud: &Value, alignment: &CloudAlignment<
         let rows = alignment.bands.values().flatten();
         let local = rows.clone().filter(|row| row.cloud.is_none()).count();
         let spelling = rows.clone().filter(|row| row.spelling).count();
+        let windows = rows
+            .clone()
+            .filter(|row| row.source_window.is_some())
+            .count();
         let same = rows.count() - local - different;
         let _ = write!(
             out,
@@ -1030,6 +1066,19 @@ fn cloud_comparison(out: &mut String, cloud: &Value, alignment: &CloudAlignment<
             let _ = write!(
                 out,
                 "<p>Weaker spelling-based suggestions: {spelling} (included in the difference count).</p>"
+            );
+        }
+        if cloud["alignment"]["source_policy"] == "local-window-v1"
+            && cloud["alignment"]["source_status"] == "limit"
+        {
+            out.push_str(
+                "<p>Local window limit reached. Use the original bands to check differences.</p>",
+            );
+        }
+        if windows > 0 {
+            let _ = write!(
+                out,
+                "<p>Differences with a possible local source window: {windows}.</p>"
             );
         }
         if alignment.spelling_limited {
@@ -1522,6 +1571,61 @@ mod tests {
         let failed = render(&[], &report, "");
         report["cloud"]["alignment"] = Value::Null;
         assert_eq!(failed, render(&[], &report, ""));
+    }
+
+    #[test]
+    fn cloud_differences_show_only_valid_local_source_windows() {
+        let mut report = json!({"width": 30, "height": 30, "items": [
+            {"id": 1, "role": "band", "bounds": [2, 3, 20, 20],
+             "attempts": [{"text": "local\nsame\nloose"}]},
+            {"id": 2, "role": "writing", "status": "candidate", "bounds": [4, 5, 6, 7]},
+            {"id": 3, "role": "text", "status": "candidate", "bounds": [20, 5, 3, 7]},
+            {"id": 4, "role": "text", "status": "candidate", "bounds": [4, 5, 0, 7]},
+            {"id": 5, "role": "text", "status": "unread", "bounds": [4, 5, 6, 7]},
+            {"id": 6, "role": "label", "status": "candidate", "bounds": [4, 5, 6, 7]}
+        ], "cloud": {"status": "candidate", "text": "cloud\nsame", "alignment": {
+            "policy": "band-lines-v2", "status": "ready", "source_policy": "local-window-v1", "source_status":"checked",
+            "bands": [{"item_id": 1, "lines": [
+                {"local_line": 1, "cloud_line": 1, "status": "different"},
+                {"local_line": 2, "cloud_line": 2, "status": "same", "source_item_id": 2},
+                {"local_line": 3, "status": "unplaced", "source_item_id": 2}
+            ]}]
+        }}});
+        let baseline = render(&[], &report, "");
+        assert!(!baseline.contains("class=\"crop\""));
+        assert!(!baseline.contains("possible local source window"));
+        for id in [1, 3, 4, 5, 6, 99] {
+            report["cloud"]["alignment"]["bands"][0]["lines"][0]["source_item_id"] = json!(id);
+            assert_eq!(render(&[], &report, ""), baseline, "item {id}");
+        }
+        report["cloud"]["alignment"]["bands"][0]["lines"][0]["source_item_id"] = json!(2);
+        let html = render(&[], &report, "");
+        let (before, difference) = html.split_once("id=\"cloud-diff-1\"").unwrap();
+        let row = difference.split_once("</li>").unwrap().0;
+        assert!(row.contains("class=\"crop\" viewBox=\"4 5 6 7\""));
+        assert!(row.contains("Enlarge 2×"));
+        assert!(row.contains("<use href=\"#source-pixels\"/>"));
+        assert!(row.contains("Possible local source window, not cloud coordinates."));
+        assert!(row.contains("href=\"#item-2\">Local evidence: item 2</a>"));
+        assert!(row.contains("href=\"#box-1\">Locate on source</a>"));
+        assert!(before.contains("href=\"#box-1\">Locate band 1 on source</a>"));
+        assert!(html.contains("href=\"#cloud-band-1\">Band 1 (1 different)</a>"));
+        assert_eq!(html.matches("class=\"crop\"").count(), 1);
+        assert!(html.contains("Differences with a possible local source window: 1."));
+
+        report["cloud"]["alignment"]["source_status"] = json!("limit");
+        let limited = render(&[], &report, "");
+        assert!(limited.contains("Local window limit reached"));
+        assert!(!limited.contains("class=\"crop\""));
+        report["cloud"]["alignment"]["source_status"] = json!("checked");
+        report["cloud"]["alignment"]["policy"] = json!("band-lines-v1");
+        assert_eq!(render(&[], &report, ""), baseline);
+        report["cloud"]["alignment"]["policy"] = json!("band-lines-v2");
+        report["cloud"]["alignment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("source_policy");
+        assert_eq!(render(&[], &report, ""), baseline);
     }
 
     #[test]

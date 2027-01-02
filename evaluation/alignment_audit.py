@@ -69,7 +69,7 @@ def audit(items, reading, before, after, reference):
     result = {kind: Counter() for kind in ("word", "spelling")}
     for key, row in revised.items():
         kind = "word"
-        if row != baseline[key]:
+        if {k: v for k, v in row.items() if k != "source_item_id"} != baseline[key]:
             if (baseline[key]["cloud_line"] is not None or row["status"] != "different"
                     or row.get("basis") != "spelling" or after["spelling"] != "checked"):
                 raise ValueError("displaced word pair or unexplained change")
