@@ -507,7 +507,8 @@ class TranscribeTests(unittest.TestCase):
                 self.assertNotEqual(self.invoke(**config).returncode, 0)
                 self.assertFalse(self.bundle.exists())
 
-    def cloud_probe(self, page, mode="simulation", *, bad_source=False, bad_pin=False):
+    def cloud_probe(self, page, mode="simulation", *, bad_source=False, bad_pin=False,
+                    reading="Another <script> reading"):
         page.save(self.png)
         broker = self.root / "broker"
         marker = self.root / "dispatch"
@@ -537,7 +538,7 @@ if mode == 'broken':
     sys.exit(0)
 print(json.dumps(dict(version=1,model=r['model'],provider=r['provider'],
     request_sha256=hashlib.sha256(data).hexdigest(),mode=mode,cost_nanousd=0,
-    text='' if mode=='declined' else 'Another <script> reading')))
+    text='' if mode=='declined' else {reading!r})))
 """
         python = shlex.quote(str(Path(sys.executable).absolute()))
         broker.write_text(f"#!/bin/sh\nexec {python} -IB -c {shlex.quote(script)} \"$@\"\n")
@@ -583,7 +584,7 @@ print(json.dumps(dict(version=1,model=r['model'],provider=r['provider'],
         report = json.loads(self.read("extraction.json"))
         band, = [item for item in report["items"] if item["role"] == "band"]
         alignment = report["cloud"]["alignment"]
-        self.assertEqual(alignment, dict(policy="band-lines-v1", status="ready",
+        self.assertEqual(alignment, dict(policy="band-lines-v2", status="ready", spelling="checked",
             bands=[dict(item_id=band["id"], lines=[
                 dict(local_line=1, cloud_line=1, status="different"),
                 dict(local_line=2, cloud_line=None, status="unplaced")])], unplaced_cloud_lines=[]))
@@ -593,6 +594,24 @@ print(json.dumps(dict(version=1,model=r['model'],provider=r['provider'],
         self.assertIn(f'Locate band {band["id"]} on source', review)
         self.assertIn("&lt;<mark>script</mark>&gt;", review)
         self.assertNotIn("<unsafe>", review)
+        self.assertEqual((self.root / "dispatch").read_text(), "1")
+
+    def test_cloud_spelling_pairs_are_weaker_and_never_rewrite_the_draft(self):
+        local = "Archive room\nHist0rical manuscrlpt collectlon\nNora Valc"
+        cloud = "Archive room\nHistorical manuscript collection\nNora Vale"
+        (self.root / "vision.py").write_text(f"TEXT={local!r}\nMODE='standard'\n{WORKER}")
+        result = self.cloud_probe(Image.new("L", (480, 150), 255), reading=cloud)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        info = json.loads(self.read("extraction.json"))["cloud"]
+        self.assertEqual((info["text"], info["attempts"]), (cloud, 1))
+        self.assertEqual(self.read("transcription.txt"), local + "\n")
+        self.assertEqual(info["alignment"]["bands"][0]["lines"], [
+            dict(local_line=1, cloud_line=1, status="same"),
+            dict(local_line=2, cloud_line=2, status="different", basis="spelling"),
+            dict(local_line=3, cloud_line=None, status="unplaced"),
+        ])
+        self.assertEqual(info["alignment"]["unplaced_cloud_lines"], [3])
+        self.assertIn("Weaker spelling-based suggestions: 1", self.read("review.html"))
         self.assertEqual((self.root / "dispatch").read_text(), "1")
 
     def test_cloud_requires_both_pins_and_rechecks_launcher(self):
