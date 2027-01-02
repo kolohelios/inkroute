@@ -100,6 +100,49 @@ before submission. If uncertain, return no receipt and exit nonzero. A broker
 receipt is a trusted statement, not a signed attestation. The request digest
 binds the exact bytes, not freshness across identical invocations.
 
+## Operator-side validation
+
+The [offline protocol helpers](../adapters/cloud/protocol.py) and
+[ledger transitions](../adapters/cloud/accounting.py) are reference code for
+an operator building a standalone broker. **Neither module is an executable
+broker**. They do not authorize processing, read a key, send HTTP requests,
+open an account, lock files, or persist data. Do not dynamically import a
+mutable checkout into a privileged worker. Pin and review the complete
+operator installation, including its interpreter and dependencies.
+
+1. `read_frame` validates the exact header and body, including the fixed
+   prompt, and returns the request binding and image. Independently check
+   authorization for the exact pixels, dimensions and route. `payload`
+   re-encodes only the pixel array. The request requires data collection
+   denied and uses price ceilings of USD 1.50 input and 4.50 output per
+   million, with no separate image/request charge. `check_catalog` rejects
+   unreviewed prices, ambiguous endpoints and unavailable capabilities.
+2. `available` checks a separate non-management, non-resetting key with a
+   positive limit no higher than USD 0.10 including BYOK usage. Operator
+   policy must also verify sufficient remaining funds. The trial installation
+   required USD 0.079872 (32,768 planned input tokens with 1.25× cache-write
+   allowance plus 4,096 output tokens). This is not a hard token bound or
+   a guarantee of provider enforcement. Neither the presence of a key nor
+   these checks grant permission to export a document.
+3. Under an exclusive lock, replay the complete private journal with
+   `Ledger.apply`, account for all other historical commitments, then
+   **durably append** the record from `Ledger.reserve` before any submission.
+   That reserves the full USD 0.10 against the USD 10 experiment limit.
+   Reject duplicate bindings, unreadable or partial records and any pending
+   reservation. A new binding is not proof that a page was never sent.
+4. Call `generation` on the response **before** parsing the reading. Persist
+   the identifier privately for reconciliation only, and append `observed`
+   with the charge. Check the separate generation metadata via `check_charge`
+   before appending `billed` and releasing the unused balance. A metadata
+   lookup is not permission to repeat inference. Missing, mismatched or
+   unrepresentable costs leave the full reservation pending. There is no
+   automatic expiry or release event. A crash without a recoverable identifier
+   requires manual investigation.
+5. Only after settlement, use `reading` and `receipt` for the live result.
+   Invalid JSON, refusal, truncation or a missing reading must not erase a
+   charge. Even a reconciled bill can correspond to an `unconfirmed` CLI
+   result. Do not return provider errors as transcription candidates.
+
 ## Network-free test
 
 From the repository root, run synthetic CLI comparisons with a disposable
@@ -107,5 +150,6 @@ stub, no personal files, provider access or account required:
 
 ```sh
 INKROUTE_DRAFT_BIN="$(nix build --no-link --print-out-paths .#draft)/bin/inkroute" \
-  nix develop .#document --command python3 -B -m unittest -k cloud evaluation.test_transcribe
+  nix develop .#document --command python3 -B -m unittest -k cloud \
+    evaluation.test_transcribe adapters.cloud.test_protocol
 ```
