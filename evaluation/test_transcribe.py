@@ -639,6 +639,33 @@ print(json.dumps(dict(version=1,model=r['model'],provider=r['provider'],
         self.assertEqual(json.loads(self.read("extraction.json"))["cloud"]["text"], cloud)
         self.assertEqual((self.root / "dispatch").read_text(), "1")
 
+    def test_cloud_review_surfaces_unplaced_lines_without_pairing_them(self):
+        local = "Opening words\n\nLocal only\nClosing words\nLast"
+        cloud = "First\nOpening words\nExtra <script> 1842\n\nClosing words"
+        (self.root / "vision.py").write_text(f"TEXT={local!r}\nMODE='standard'\n{WORKER}")
+        result = self.cloud_probe(Image.new("L", (480, 150), 255), reading=cloud)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        info = json.loads(self.read("extraction.json"))["cloud"]
+        self.assertEqual(self.read("transcription.txt"), local + "\n")
+        self.assertEqual(info["text"], cloud)
+        self.assertEqual(info["alignment"]["unplaced_cloud_lines"], [1, 3])
+        review = self.read("review.html")
+        self.assertNotIn("<script>", review)
+        self.assertIn("Review unpaired passages (3)", review)
+        first, middle, last = [section.split("</article>")[0] for section in
+                               review.split('id="cloud-gap-')[1:]]
+        self.assertIn("Before the first proposed pair", first)
+        self.assertIn("No unplaced local lines here.", first)
+        self.assertIn('href="#cloud-gap-2">Next passage', first)
+        self.assertIn("Local only", middle)
+        self.assertIn("Extra &lt;script&gt; 1842", middle)
+        self.assertIn("These lines are not paired.", middle)
+        self.assertIn('href="#cloud-gap-2">Passage 2', review)
+        self.assertIn('href="#cloud-gap-2">Previous passage', last)
+        self.assertIn("No unplaced cloud lines here.", last)
+        self.assertIn("After the last proposed pair", last)
+        self.assertEqual((self.root / "dispatch").read_text(), "1")
+
     def test_cloud_difference_links_an_existing_local_window(self):
         page = self.tinted_sheet()
         page.putpixel((86, 171), (0, 0, 0))

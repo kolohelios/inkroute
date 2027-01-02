@@ -110,3 +110,25 @@ the packaged CLI with fresh Vision and an exact RGB-bound simulation; check
 the draft and review, distinguishing optional historical-reader differences.
 These checks do not measure human effort. Less marked text can also mean more
 individual highlights to inspect.
+
+## Unpaired passages (E53)
+
+Use the E52 inputs and paired-line results, not reference text. Compare the
+new review to #105. Independently reconstruct expected groups by counting
+the preceding paired positions for each nonblank line on its own side.
+Use `(band item ID, local line)` for local order and cloud line number for
+cloud order. Count each omitted band at its position in the draft, separate
+from lines. Pool entries with the same preceding-pair count and omit empty
+intervals. Verify every position once, order within each side, both boundaries,
+previous/next navigation and numeric cues based only on unplaced text. Check
+that original difference readings, highlights, crops and numbers are unchanged.
+
+The [network-free checks](../consumer/CLOUD.md#network-free-test) include
+all 20 monotonic partial pairings of two three-line sequences. Also check
+blank lines, omissions, hostile markup, spelling-based context, no pairs and
+no gaps. Separately replay the packaged E52 rows 37 and 41 with fresh Vision
+and simulations bound to each saved request digest. Compare the two drafts,
+items and alignments; expect the new simulation executable to have a different
+broker pin. No real broker or network is needed. In WebKit, follow the passage
+links and inspect the source navigation and omitted-band notices. These are
+presentation checks, not proof of correct line order or reviewer benefit.

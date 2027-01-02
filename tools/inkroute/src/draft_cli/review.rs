@@ -1,5 +1,6 @@
 //! Offline, read-only rendering. Report strings are only ever written as text.
 
+mod gaps;
 mod highlights;
 
 use serde_json::Value;
@@ -701,6 +702,7 @@ struct CloudAlignment<'a> {
     numeric_differences: Vec<usize>,
     bands: HashMap<u32, Vec<BandLine<'a>>>,
     unplaced: Vec<NumberedLine<'a>>,
+    gaps: Vec<gaps::Gap<'a>>,
 }
 
 fn numbered_line<'a>(lines: &[&'a str], value: &Value) -> Option<NumberedLine<'a>> {
@@ -803,6 +805,7 @@ fn cloud_alignment<'a>(cloud: Option<&'a Value>, items: &[Item<'a>]) -> CloudAli
         .iter()
         .filter_map(|n| numbered_line(&lines, n))
         .collect();
+    result.gaps = gaps::collect(&result, items);
     result
 }
 
@@ -857,6 +860,8 @@ fn band_comparison(
                     " · <a href=\"#cloud-diff-{}\">Next difference</a>",
                     k + 1
                 );
+            } else if !alignment.gaps.is_empty() {
+                out.push_str(" · <a href=\"#cloud-gap-1\">Review unpaired passages</a>");
             }
             out.push_str(" · <a href=\"#cloud\">Summary</a></p>");
         } else {
@@ -869,7 +874,7 @@ fn band_comparison(
         };
         let _ = write!(
             out,
-            "<p><strong>{}</strong>{suggestion} · Local line {n}</p>",
+            "<p id=\"band-{id}-line-{n}\" tabindex=\"-1\"><strong>{}</strong>{suggestion} · Local line {n}</p>",
             row.status
         );
         if let Some((n, cloud)) = row.cloud {
@@ -1121,6 +1126,7 @@ fn cloud_comparison(out: &mut String, cloud: &Value, alignment: &CloudAlignment<
             }
             out.push_str("</p>");
         }
+        gaps::summary(out, &alignment.gaps);
         if !alignment.bands.is_empty() {
             let mut ids: Vec<_> = alignment.bands.keys().copied().collect();
             ids.sort_unstable();
@@ -1138,11 +1144,12 @@ fn cloud_comparison(out: &mut String, cloud: &Value, alignment: &CloudAlignment<
             out.push_str("</p>");
         }
         if !alignment.unplaced.is_empty() {
-            out.push_str("<h3>Unplaced cloud lines</h3>");
+            out.push_str("<details><summary>Unplaced cloud lines</summary>");
             for &(n, line) in &alignment.unplaced {
                 let _ = write!(out, "<p>Cloud line {n}</p>");
                 excerpt(out, line);
             }
+            out.push_str("</details>");
         }
         out.push_str("<h3>Raw cloud text</h3>");
     }
@@ -1210,6 +1217,9 @@ pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
         <a href=\"#items\">Review items</a><a href=\"#paths\">Paths</a><a href=\"#draft\">Draft text</a>");
     if cloud.is_some() {
         out.push_str("<a href=\"#cloud\">Cloud comparison</a>");
+        if !alignment.gaps.is_empty() {
+            out.push_str("<a href=\"#cloud-gap-1\">Unpaired passages</a>");
+        }
     }
     let _ = write!(
         out,
@@ -1256,6 +1266,7 @@ pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
         }
         out.push_str("</ul>");
     }
+    gaps::render(&mut out, &alignment);
     out.push_str("</section></div><div class=\"columns\"><section class=\"panel\" id=\"paths\"><h2>Reported paths</h2>");
     if paths.is_empty() {
         out.push_str("<p>No paths reported.</p>");
