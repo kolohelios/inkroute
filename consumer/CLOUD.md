@@ -60,12 +60,28 @@ deployment qualification. For a network-free exercise use the test below.
 
 In **Cloud comparison**, use **Review differences** and **Next difference**
 to step through proposed pairs that disagree. Follow a band link to see all
-local lines in that band and **Locate band** to see the original pixels. Highlights span everything
-between the common character prefix and suffix, not individual errors. The
-**Same** label means exact text, not independent verification. **Unplaced**
+local lines in that band and **Locate band** to see the original pixels.
+**Same** means exact text, not independent verification. **Unplaced**
 means no proposed pairing, not that either reader necessarily omitted text.
 Check unplaced cloud lines and the raw reading in the cloud panel. Check
 unplaced local lines and failed or unread bands in the review items.
+
+Highlights show textual differences, not individual errors. Within each
+pair the review finds exact, case-sensitive alphanumeric runs that occupy
+the same positions in every longest ordered word match. Between those
+anchors it highlights what remains after removing a common character prefix
+and suffix. This can separate two changed digits without highlighting all
+the intervening words. Added text is marked only where it appears; spacing-only
+changes have a dotted outline. Repeated words may leave a broad highlight.
+Above 128 runs on either side, the review labels its fallback to a single
+broad comparison. Neither the underlying text nor the pairing changes.
+
+**Check numbers** links to paired differences whose ordered runs of Unicode
+numeric characters differ. It preserves repetitions and leading zeroes and
+includes adjacent `$`, `£`, `€`, `¥`, `₹` and `, . / : -` between numeric
+characters. This is a reading aid, not a number parser: a currency sign
+separated by a space, a changed month name, a negative sign or a difference
+on an unpaired line can go unnoticed. Check both originals even without a cue.
 
 `cloud.alignment.policy: band-lines-v2` runs offline only for `candidate`
 receipts, including simulations. It takes the first attempt of each candidate
@@ -233,7 +249,7 @@ stub, no personal files, provider access or account required:
 ```sh
 nix develop --command cargo test --locked --all-features \
   --manifest-path tools/inkroute/Cargo.toml --lib --bin inkroute -- \
-  alignment::tests alignment::spelling::tests alignment::windows draft_cli::review::tests
+  alignment::tests alignment::spelling::tests alignment::windows draft_cli::review::
 python3 -B -m unittest evaluation.test_alignment_audit evaluation.test_window_audit
 INKROUTE_DRAFT_BIN="$(nix build --no-link --print-out-paths .#draft)/bin/inkroute" \
   nix develop .#document --command python3 -B -m unittest -k cloud \

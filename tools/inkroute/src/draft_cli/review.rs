@@ -1,5 +1,7 @@
 //! Offline, read-only rendering. Report strings are only ever written as text.
 
+mod highlights;
+
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -365,22 +367,28 @@ fn alternatives(out: &mut String, value: &Value) {
 }
 
 fn excerpt(out: &mut String, input: &str) {
-    marked_excerpt(out, input, None);
+    marked_excerpt(out, input, &[]);
 }
 
-fn marked_excerpt(out: &mut String, input: &str, edges: Option<(usize, usize)>) {
+fn marked_excerpt(out: &mut String, input: &str, marks: &[std::ops::Range<usize>]) {
     out.push_str("<div class=\"excerpt\" dir=\"auto\">");
     if input.is_empty() {
         out.push_str("<span class=\"muted\">(empty)</span>");
-    } else if let Some((prefix, suffix)) = edges.filter(|&(a, b)| a < input.len() - b) {
-        let end = input.len() - suffix;
-        text(out, &input[..prefix]);
-        out.push_str("<mark>");
-        text(out, &input[prefix..end]);
-        out.push_str("</mark>");
-        text(out, &input[end..]);
     } else {
-        text(out, input);
+        let mut start = 0;
+        for range in marks {
+            text(out, &input[start..range.start]);
+            let change = &input[range.clone()];
+            if change.trim().is_empty() {
+                out.push_str("<mark class=\"spacing\" title=\"Spacing difference\">");
+            } else {
+                out.push_str("<mark>");
+            }
+            text(out, change);
+            out.push_str("</mark>");
+            start = range.end;
+        }
+        text(out, &input[start..]);
     }
     out.push_str("</div>");
 }
@@ -690,6 +698,7 @@ struct CloudAlignment<'a> {
     spelling_limited: bool,
     simulated: bool,
     differences: usize,
+    numeric_differences: Vec<usize>,
     bands: HashMap<u32, Vec<BandLine<'a>>>,
     unplaced: Vec<NumberedLine<'a>>,
 }
@@ -764,6 +773,11 @@ fn cloud_alignment<'a>(cloud: Option<&'a Value>, items: &[Item<'a>]) -> CloudAli
                     result.differences += 1;
                     result.differences
                 });
+                if let (Some(index), Some((_, other))) = (difference, cloud) {
+                    if highlights::numbers_differ(local.1, other) {
+                        result.numeric_differences.push(index);
+                    }
+                }
                 let source_window = difference.and_then(|_| {
                     let [bx, by, bw, bh] = item.bounds?;
                     let id = number(&row["source_item_id"])?;
@@ -831,6 +845,9 @@ fn band_comparison(
         let (n, local) = row.local;
         if let Some(k) = row.difference {
             let _ = write!(out, "<li id=\"cloud-diff-{k}\" tabindex=\"-1\"><p>Difference {k} of {} · Band {id}{mode}", alignment.differences);
+            if alignment.numeric_differences.binary_search(&k).is_ok() {
+                out.push_str(" · <strong>Check numbers</strong>");
+            }
             if item.bounds.is_some() {
                 let _ = write!(out, " · <a href=\"#box-{id}\">Locate on source</a>");
             }
@@ -856,8 +873,16 @@ fn band_comparison(
             row.status
         );
         if let Some((n, cloud)) = row.cloud {
-            let edges = row.difference.map(|_| shared_edges(local, cloud));
-            marked_excerpt(out, local, edges);
+            let marks = row
+                .difference
+                .map(|_| highlights::compare(local, cloud))
+                .unwrap_or_default();
+            if marks.coarse {
+                out.push_str(
+                    "<p class=\"muted\">Long line: highlighting one broad difference.</p>",
+                );
+            }
+            marked_excerpt(out, local, &marks.local);
             if let Some((id, [x, y, w, h])) = row.source_window {
                 let _ = write!(out, "<figure class=\"line-window\"><div class=\"window-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Scrollable crop for item {id}\">\
                     <svg class=\"crop\" viewBox=\"{x} {y} {w} {h}\" role=\"img\" \
@@ -867,7 +892,7 @@ fn band_comparison(
                     Possible local source window, not cloud coordinates.</figcaption></figure>");
             }
             let _ = write!(out, "<p>Cloud line {n}</p>");
-            marked_excerpt(out, cloud, edges);
+            marked_excerpt(out, cloud, &marks.cloud);
         } else {
             excerpt(out, local);
         }
@@ -1088,6 +1113,13 @@ fn cloud_comparison(out: &mut String, cloud: &Value, alignment: &CloudAlignment<
         }
         if alignment.differences > 0 {
             out.push_str("<p><a href=\"#cloud-diff-1\">Review differences</a></p>");
+        }
+        if !alignment.numeric_differences.is_empty() {
+            out.push_str("<p class=\"recovery-links\">Check numbers in paired lines:");
+            for n in &alignment.numeric_differences {
+                let _ = write!(out, " <a href=\"#cloud-diff-{n}\">Difference {n}</a>");
+            }
+            out.push_str("</p>");
         }
         if !alignment.bands.is_empty() {
             let mut ids: Vec<_> = alignment.bands.keys().copied().collect();
