@@ -348,6 +348,29 @@ fn grid_bands(grid: &dense_grid::Grid) -> Vec<Box4> {
         .collect()
 }
 
+pub(super) fn hints(text: &str) -> impl Iterator<Item = &'static str> {
+    let text = text.to_ascii_lowercase();
+    [
+        (
+            "identifier",
+            &["social security", "ssn", "identity number"][..],
+        ),
+        (
+            "health",
+            &[
+                "health",
+                "blood",
+                "allerg",
+                "pregnan",
+                "medical",
+                "physician",
+            ][..],
+        ),
+    ]
+    .into_iter()
+    .filter_map(move |(tag, words)| words.iter().any(|word| text.contains(word)).then_some(tag))
+}
+
 // Hints only: a miss is never permission to export or a claim of redaction.
 pub(super) fn annotate(items: &mut [Item]) {
     for i in 0..items.len() {
@@ -357,28 +380,8 @@ pub(super) fn annotate(items: &mut [Item]) {
             .iter()
             .chain(std::iter::once(&items[i].id))
         {
-            let text = items[id - 1]
-                .text()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            for (tag, keywords) in [
-                (
-                    "identifier",
-                    &["social security", "ssn", "identity number"][..],
-                ),
-                (
-                    "health",
-                    &[
-                        "health",
-                        "blood",
-                        "allerg",
-                        "pregnan",
-                        "medical",
-                        "physician",
-                    ][..],
-                ),
-            ] {
-                if keywords.iter().any(|k| text.contains(k)) && !hints.contains(&tag) {
+            for tag in self::hints(items[id - 1].text().unwrap_or_default()) {
+                if !hints.contains(&tag) {
                     hints.push(tag);
                 }
             }

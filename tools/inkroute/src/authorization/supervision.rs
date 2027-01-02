@@ -15,6 +15,15 @@ use std::process::Command;
 use transport::{invoke, Target};
 
 #[cfg(feature = "draft-cli")]
+pub(super) fn cloud_broker(
+    command: Command,
+    request: &[u8],
+    dispatch: &Dispatch<'_>,
+) -> Result<Vec<u8>, ()> {
+    invoke(command, request, Target::CloudBroker, dispatch)
+}
+
+#[cfg(feature = "draft-cli")]
 pub(super) fn handwriting(
     command: Command,
     frame: Option<&Frame>,

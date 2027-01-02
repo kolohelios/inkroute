@@ -23,6 +23,11 @@ route, paid model, failed-worker retry, corrections or approval. This is
 not [supported private deployment qualification](PRIVATE-OCR-READINESS.md).
 It does not expand the existing synthetic or public-layout grants.
 
+A [separate cloud comparison](CLOUD.md) requires an explicit per-invocation
+flag, independently verified page and broker digests, and a trusted external
+broker. Neither an environment variable nor local recognition failure can
+enable it. It never supplies text to the local readers or plain draft.
+
 Input is one upright, regular, non-symlink PNG: 8-bit grayscale or RGB,
 noninterlaced, no metadata or alpha; at most 8 MiB, 4,194,304 pixels and
 10,000 on either axis. No PDF, JPEG or automatic rotation. Use an authorized

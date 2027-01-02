@@ -31,8 +31,10 @@ readings or fill gaps in the plain text. An optional [local handwriting reader](
 can compare disputed cursive lines. A separate [historical English reader](adapters/trocr/APS.md)
 can compare already readable manuscript lines even without disagreement.
 Both can invent words. The review highlights differing words and
-characters without picking a winner. No cloud routing. The review embeds
-the entire source image; keep it as private as the input.
+characters without picking a winner. The default stays local. A separate
+[opt-in broker comparison](consumer/CLOUD.md) can add one independent
+whole-page reading to the review. No live broker or credentials are bundled.
+The review embeds the entire source image; keep it as private as the input.
 
 **Stable planner:** the standalone `inkroute` planner takes labeled rectangles
 and returns an explicit plan for each one. It does **not** run recognizers,

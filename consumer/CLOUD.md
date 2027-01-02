@@ -1,0 +1,111 @@
+# Independent whole-page comparison (experimental)
+
+`inkroute transcribe document.png` is still local. With a separately
+provisioned broker, the experimental `.#draft` package also supports:
+
+```sh
+inkroute transcribe --cloud-qwen4-max "$approved_png_sha256" \
+  /absolute/physical/path/to/broker "$approved_broker_sha256" document.png
+```
+
+**This command authorizes disclosure of every pixel**, not just disputed
+regions, to a trusted operator broker for one OpenRouter `qwen/qwen4-max`
+comparison through `alibaba/us-east-1` (no zero-retention guarantee). It
+also authorizes up to USD 0.10 for that comparison. Obtain permission to
+process and store the full page this way first. Screen it independently.
+Do not rely on automatic detection, a review overlay, or a model instruction
+to conceal sensitive content. Do not pass an API key on the command line.
+
+There is **no paid client in the package**. A provider account or key alone
+will not enable this. The operator supplies and controls the broker and
+billing ledger. This is an integration interface, not supported private
+deployment qualification. For a network-free exercise use the test below.
+
+## What changes
+
+- Supply lowercase SHA-256 of the approved PNG file and of the approved
+  executable. A mismatch withholds the bundle; investigate, never auto-repin.
+  Trust and secure the installation including parent directories, interpreter
+  and dependencies. Executable digest checks before local work and around
+  broker use are samples, not authentication or atomic pinning through spawn.
+- Run the normal local pass first. Do not displace local attempts. Skip if
+  no primary band is readable, all 96 attempts were used, 105 seconds have
+  elapsed since starting the grant, or any detected mask or sensitivity hint
+  exists. Also check primary and recovery text for the same English keywords.
+  This can block legitimate pages **and miss sensitive ones**. There is no
+  override. The broker gets up to 65 seconds within the original cooperative
+  CLI deadline. No retry, alternate model, provider fallback or second crop.
+- The same three files are published. `transcription.txt` remains the local
+  band draft. In `review.html` follow **Cloud comparison** beside Draft text.
+  `extraction.json` keeps the local policy, items and recovery; an explicit
+  grant sets `cloud_allowed: true` and adds `cloud.policy: cloud-page-v1`.
+  This records permission for this execution only, **not** future consent.
+  The result has no coordinates, automatic alignment or acceptance. Keep the
+  entire bundle private, including unverified or apparently invented text.
+- `skipped` means zero dispatches (`protected_context`, `no_readable_band`,
+  `attempt_budget`, `time_budget`). Otherwise `attempts: 1` counts one
+  transport attempt, not proof of billing. `candidate` and `unread` record
+  the broker's text, mode and declared charge. `failed` / `broker_declined`
+  means the broker reports no submission. `unconfirmed` discards any apparent
+  text or charge on transport error, missing or invalid receipt. Local work
+  can still be published. Do not interpret exit success as cloud success.
+- **Do not retry an uncertain charge.** Check the private broker ledger even
+  if no bundle was published. Cancellation, installation drift, uncertain
+  process cleanup or publication failure can withhold a bundle after dispatch;
+  they cannot undo disclosure or billing. Two invocations are two grants;
+  hashes and output-directory checks are not durable deduplication.
+
+## Broker contract
+
+The trusted executable must enforce the route, single submission, billing
+and privacy policy itself. Its environment is cleared, working directory `/`,
+only argument `--inkroute-cloud-page-v1`, stderr discarded. It runs as the
+operator, **not sandboxed**. No inherited key, filename, original PNG stream,
+local readings or reference text are in this protocol. A broker able to read
+the operator's files is privileged even if the wire input is limited.
+
+Read stdin to exact EOF. One compact UTF-8 JSON object, LF, then exactly
+`width * height * 3` bytes of original, interleaved, top-to-bottom RGB8
+(grayscale replicated), at most 4,194,304 pixels. Header fields:
+
+- `version: 1`, `model: qwen/qwen4-max`, `provider: alibaba/us-east-1`;
+- `width`, `height`, `rgb_sha256` (lowercase digest of just the pixel bytes);
+- `prompt` (fixed literal whole-page transcription instructions),
+  `max_tokens: 4096`, `max_cost_nanousd: 100000000`.
+
+The broker must check the complete request and its own operator authorization
+before sending. Encode metadata-free pixels, use the exact prompt, temperature
+zero, reasoning disabled, JSON object with exactly one `text` string, and
+reject truncated/refused responses. Pin the route, deny training/data
+collection, disable fallback and retries. Recheck provider prices and terms,
+reserve conservatively and durably against the per-request and cumulative
+limits **before** sending, serialize concurrent reservations, and reconcile
+charged amounts including failures. Leave unknowns reserved. Decline if not
+able to enforce the limits. Provider unit prices and reply validation cannot
+by themselves cap spend. Never include prompts, pixels, provider IDs, raw
+logs or credentials in a receipt.
+
+Write exactly one UTF-8 JSON object starting with `{`, at most 128 KiB,
+then exit zero. No duplicate or extra fields. Example shape:
+
+```json
+{"version":1,"model":"qwen/qwen4-max","provider":"alibaba/us-east-1","request_sha256":"<lowercase SHA-256 of exact stdin bytes including header and LF>","mode":"simulation","cost_nanousd":0,"text":"Invented example"}
+```
+
+`text` is at most 64 KiB UTF-8, no control characters except tab, CR, LF.
+`live` requires a confirmed positive integer cost in billionths of a US dollar
+within the grant. `simulation` means no external submission or charge.
+`declined` requires zero cost and empty text and is only for a known refusal
+before submission. If uncertain, return no receipt and exit nonzero. A broker
+receipt is a trusted statement, not a signed attestation. The request digest
+binds the exact bytes, not freshness across identical invocations.
+
+## Network-free test
+
+From the repository root, run synthetic CLI comparisons with a disposable
+stub, no personal files, provider access or account required:
+
+```sh
+INKROUTE_DRAFT_BIN="$(nix build --no-link --print-out-paths .#draft)/bin/inkroute" \
+  nix develop .#document --command python3 -B -m unittest -k cloud evaluation.test_transcribe
+```

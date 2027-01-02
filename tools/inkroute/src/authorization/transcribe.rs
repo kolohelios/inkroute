@@ -1,5 +1,7 @@
 //! One local page grant for independent transcription and structured evidence.
 //! The host authorizes the entire page, including sensitive material, before use.
+mod cloud;
+pub use cloud::CloudPermit;
 mod handwriting;
 mod historical;
 mod paper;
@@ -141,10 +143,22 @@ impl<'a> LocalGrant<'a> {
     /// Consume the grant once. An ordinary failed attempt leaves a review gap;
     /// revocation or changed installations discard the entire result.
     pub fn execute(self) -> Result<(String, Value), Abort> {
+        self.run(None)
+    }
+
+    /// Separately authorize a single whole-page comparison after local work.
+    pub fn execute_with_cloud(self, permit: CloudPermit) -> Result<(String, Value), Abort> {
+        self.run(Some(permit))
+    }
+
+    fn run(self, cloud: Option<CloudPermit>) -> Result<(String, Value), Abort> {
         let started = std::time::Instant::now();
         let check = || (!self.state.revoked()).then_some(()).ok_or(Abort::Stale);
         check()?;
         let (mut page, rgb) = decode_color_png(self.png).map_err(|_| Abort::InvalidCrop)?;
+        if let Some(permit) = &cloud {
+            permit.verify(self.png)?;
+        }
         let (mut items, mut report) = regions::analyze(&mut page, &rgb)?;
         check()?;
         for runtime in self.handwriting.iter().chain(&self.historical) {
@@ -229,6 +243,12 @@ impl<'a> LocalGrant<'a> {
             json!(report["truncated"] == true || items.iter().any(|item| item.status == "limit"));
         report["items"] = json!(items);
         check()?;
+        if let Some(permit) = cloud {
+            let dispatch = super::Dispatch(&self.state);
+            report["cloud"] = permit.compare(&report, &rgb, started, &dispatch)?;
+            report["cloud_allowed"] = json!(true);
+            check()?;
+        }
         Ok((text, report))
     }
 }

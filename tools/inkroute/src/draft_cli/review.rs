@@ -774,7 +774,63 @@ fn item_card(
     out.push_str("</article></li>");
 }
 
+fn cloud_comparison(out: &mut String, cloud: &Value) {
+    let status = plain(&cloud["status"]);
+    let reason = plain(&cloud["reason"]);
+    let mode = plain(&cloud["mode"]);
+    out.push_str("<section class=\"panel\" id=\"cloud\"><h2>Cloud comparison</h2>\
+                  <p>Qwen4 Max / Alibaba US East via the operator broker. Zero retention is not guaranteed.</p>\
+                  <p class=\"muted\">Independent of the local draft and review items. No reading is approved.</p><p>Status: ");
+    out.push_str(match status {
+        "candidate" => "Candidate only",
+        "unread" => "Unread",
+        "skipped" => "Skipped",
+        "failed" => "Failed",
+        "unconfirmed" => "Unconfirmed",
+        _ => "Unknown",
+    });
+    out.push_str("</p><p>Mode: ");
+    out.push_str(match mode {
+        "live" => "Live",
+        "simulation" => "Simulation (not sent)",
+        _ => "Not reported",
+    });
+    out.push_str("</p>");
+    if status == "skipped" {
+        out.push_str("<p>No dispatch.</p>");
+    } else if mode != "simulation" && (status == "unconfirmed" || reason == "unconfirmed") {
+        out.push_str("<p class=\"notice\">Attempted but unconfirmed. It may incur a charge. Do not retry.</p>");
+    }
+    let reason = match reason {
+        "protected_context" => "Protected context prevented dispatch.",
+        "time_budget" => "Not enough time remained.",
+        "attempt_budget" => "The local pass used every attempt.",
+        "no_readable_band" => "No readable band was available.",
+        "broker_declined" => "The operator broker declined the request.",
+        "unconfirmed" => "No confirmation was received.",
+        _ => "",
+    };
+    if !reason.is_empty() {
+        let _ = write!(out, "<p>Reason: {reason}</p>");
+    }
+    if let Some(cost) = cloud["cost_nanousd"].as_u64() {
+        let _ = write!(
+            out,
+            "<p>Reported cost: USD {}.{:09}</p>",
+            cost / 1_000_000_000,
+            cost % 1_000_000_000
+        );
+    }
+    if status == "candidate" {
+        if let Some(reading) = cloud["text"].as_str() {
+            excerpt(out, reading);
+        }
+    }
+    out.push_str("</section>");
+}
+
 pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
+    let cloud = report.get("cloud").filter(|value| value.is_object());
     let width = number(&report["width"]).unwrap_or(1).max(1);
     let height = number(&report["height"]).unwrap_or(1).max(1);
     let mut ids = HashSet::new();
@@ -825,9 +881,18 @@ pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
         <header class=\"mast\" id=\"top\"><div class=\"shell\"><p class=\"eyebrow\">Inkroute / Offline review</p>\
         <h1>Review required</h1><p>Compare the draft with the source. No reading or path has been approved.</p>\
         <nav aria-label=\"On this page\"><a href=\"#summary\">Summary</a><a href=\"#source\">Source</a>\
-        <a href=\"#items\">Review items</a><a href=\"#paths\">Paths</a><a href=\"#draft\">Draft text</a></nav></div></header>\
+        <a href=\"#items\">Review items</a><a href=\"#paths\">Paths</a><a href=\"#draft\">Draft text</a>");
+    if cloud.is_some() {
+        out.push_str("<a href=\"#cloud\">Cloud comparison</a>");
+    }
+    let _ = write!(
+        out,
+        "</nav></div></header>\
         <main class=\"shell\"><section class=\"panel\" id=\"summary\"><h2>Review summary</h2>\
-        <p>{} items · {} paths · Layout: ", items.len(), paths.len());
+        <p>{} items · {} paths · Layout: ",
+        items.len(),
+        paths.len()
+    );
     if plain(&report["layout"]).is_empty() {
         out.push_str("Not reported");
     } else {
@@ -891,11 +956,22 @@ pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
         }
         out.push_str("</ol>");
     }
-    out.push_str("</section><section class=\"panel\" id=\"draft\"><h2>Draft text</h2>\
+    out.push_str("</section>");
+    if cloud.is_some() {
+        out.push_str("<div>");
+    }
+    out.push_str("<section class=\"panel\" id=\"draft\"><h2>Draft text</h2>\
                   <p class=\"muted\">Unverified. Check against the image and review items before use.</p>");
     excerpt(&mut out, transcript);
-    out.push_str("</section></div><footer class=\"muted\">Read-only snapshot · <a href=\"#top\">Back to top</a>\
-                  </footer></main></body></html>");
+    out.push_str("</section>");
+    if let Some(cloud) = cloud {
+        cloud_comparison(&mut out, cloud);
+        out.push_str("</div>");
+    }
+    out.push_str(
+        "</div><footer class=\"muted\">Read-only snapshot · <a href=\"#top\">Back to top</a>\
+                  </footer></main></body></html>",
+    );
     out
 }
 
@@ -963,6 +1039,140 @@ mod tests {
         assert!(html.contains("Word alternatives (1)"));
         assert!(html.contains("Character alternatives (1)"));
         assert!(html.find("id=\"item-2\"").unwrap() < html.find("id=\"item-1\"").unwrap());
+    }
+
+    #[test]
+    fn cloud_object_adds_only_a_nav_link_and_a_panel_beside_the_draft() {
+        let draft = "local draft";
+        let local = render(&[], &json!({}), draft);
+        for non_object in [
+            json!(null),
+            json!(false),
+            json!(1),
+            json!("live"),
+            json!([]),
+        ] {
+            assert_eq!(render(&[], &json!({"cloud": non_object}), draft), local);
+        }
+        assert!(!local.contains("id=\"cloud\""));
+        let html = render(
+            &[],
+            &json!({"cloud": {
+                "status": "candidate", "reason": null, "mode": "live",
+                "cost_nanousd": 12345678_u64, "text": "<img src=x>&\u{202e}\nreading",
+                "provider": "untrusted provider", "region": "untrusted region"
+            }}),
+            draft,
+        );
+        let link = "<a href=\"#cloud\">Cloud comparison</a>";
+        assert!(html.contains(&format!("{link}</nav>")));
+        let (before, tail) = html
+            .split_once("<section class=\"panel\" id=\"cloud\">")
+            .unwrap();
+        let (panel, after) = tail.split_once("</section>").unwrap();
+        assert!(before.ends_with("</section>"));
+        assert!(panel.contains("Qwen4 Max / Alibaba US East via the operator broker"));
+        assert!(panel.contains("Zero retention is not guaranteed"));
+        assert!(panel
+            .contains("Independent of the local draft and review items. No reading is approved."));
+        assert!(panel.contains("Status: Candidate only"));
+        assert!(panel.contains("Mode: Live"));
+        assert!(panel.contains("Reported cost: USD 0.012345678"));
+        assert!(panel.contains("&lt;img src=x&gt;&amp;⟦U+202E⟧<br>reading"));
+        assert!(!html.contains("<img src=x>"));
+        assert!(!html.contains('\u{202e}'));
+        assert!(!html.contains("untrusted"));
+        let without_cloud = before.replacen(link, "", 1).replacen(
+            "<div><section class=\"panel\" id=\"draft\">",
+            "<section class=\"panel\" id=\"draft\">",
+            1,
+        ) + after.strip_prefix("</div>").unwrap();
+        assert_eq!(without_cloud, local);
+    }
+
+    #[test]
+    fn cloud_outcomes_distinguish_dispatch_and_hide_non_candidate_text() {
+        for (status, reason, mode, expected, absent) in [
+            (
+                "skipped",
+                "protected_context",
+                "live",
+                "No dispatch.",
+                "may incur a charge",
+            ),
+            (
+                "unread",
+                "no_readable_band",
+                "live",
+                "No readable band was available.",
+                "No dispatch.",
+            ),
+            (
+                "skipped",
+                "time_budget",
+                "live",
+                "Not enough time remained.",
+                "may incur a charge",
+            ),
+            (
+                "failed",
+                "broker_declined",
+                "live",
+                "The operator broker declined the request.",
+                "No dispatch.",
+            ),
+            (
+                "unconfirmed",
+                "unconfirmed",
+                "live",
+                "Attempted but unconfirmed. It may incur a charge. Do not retry.",
+                "No dispatch.",
+            ),
+            (
+                "unconfirmed",
+                "unconfirmed",
+                "simulation",
+                "Simulation (not sent)",
+                "may incur a charge",
+            ),
+            (
+                "<status>",
+                "<reason>",
+                "<mode>",
+                "Status: Unknown",
+                "<reason>",
+            ),
+        ] {
+            let html = render(
+                &[],
+                &json!({"cloud": {
+                    "status": status, "reason": reason, "mode": mode,
+                    "text": "hidden cloud text", "cost_nanousd": "not an integer"
+                }}),
+                "",
+            );
+            assert!(
+                html.contains(expected),
+                "{status}/{mode}: missing {expected}"
+            );
+            assert!(
+                !html.contains(absent),
+                "{status}/{mode}: unexpected {absent}"
+            );
+            for hidden in ["hidden cloud text", "Reported cost:", "<status>", "<mode>"] {
+                assert!(!html.contains(hidden));
+            }
+        }
+        let html = render(
+            &[],
+            &json!({"cloud": {
+                "status": "candidate", "reason": null, "mode": null, "text": null, "cost_nanousd": null
+            }}),
+            "",
+        );
+        assert!(html.contains("Mode: Not reported"));
+        assert!(!html.contains("Reported cost:"));
+        assert!(!html.contains("Reason:"));
     }
 
     #[test]

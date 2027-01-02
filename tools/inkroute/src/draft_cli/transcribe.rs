@@ -1,7 +1,10 @@
 //! Naming a file here authorizes one whole-page local pass and private output.
 use super::{bundle, monitor, review, Error};
 use inkroute::{
-    authorization::{transcribe::LocalGrant, RevCity},
+    authorization::{
+        transcribe::{CloudPermit, LocalGrant},
+        RevCity,
+    },
     execution::Abort,
 };
 use rustix::{
@@ -17,9 +20,9 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE:&str="inkroute transcribe document.png\nAuthorize one local read of the entire PNG and creation of document.inkroute/ beside it. The review includes the source image. No network or automatic acceptance. Configure an absolute INKROUTE_VISION worker path first. INKROUTE_TROCR or INKROUTE_APS and their respective _PIN settings authorize offline handwriting comparisons.";
+const USAGE:&str="inkroute transcribe document.png\nAuthorize one local read of the entire PNG and creation of document.inkroute/ beside it. The review includes the source image. No network or automatic acceptance by default. Configure an absolute INKROUTE_VISION worker path first. INKROUTE_TROCR or INKROUTE_APS and their respective _PIN settings authorize offline handwriting comparisons.\n\nOptional: inkroute transcribe --cloud-qwen4-max PNG_SHA256 /absolute/broker BROKER_SHA256 document.png\nAuthorize one external broker comparison of ALL page pixels via OpenRouter, Alibaba US East (no zero-retention guarantee), up to USD 0.10. Requires a separately provisioned trusted broker. Never retry an uncertain charge.";
 
-fn launch(path: &Path) -> Result<(), Error> {
+fn launch(path: &Path, cloud: Option<CloudPermit>) -> Result<(), Error> {
     let watch = monitor(getppid())?;
     let dest = path.with_extension("inkroute");
     if dest.symlink_metadata().is_ok() {
@@ -99,11 +102,28 @@ fn launch(path: &Path) -> Result<(), Error> {
         _ => return Err(Error::Configuration),
     };
     let (text, report) = watch.supervise(grant.revoker(), || {
-        grant.execute().map_err(|e| match e {
+        let result = match cloud {
+            Some(permit) => grant.execute_with_cloud(permit),
+            None => grant.execute(),
+        };
+        result.map_err(|e| match e {
             Abort::InvalidCrop => Error::InvalidImage,
             _ => Error::Failed,
         })
     })?;
+    if let Some(cloud) = report.get("cloud") {
+        match (cloud["status"].as_str(), cloud["mode"].as_str()) {
+            (Some("skipped"), _) => eprintln!("Cloud comparison skipped; see review."),
+            (Some("failed"), _) => eprintln!("Broker declined; see review."),
+            (Some("unconfirmed"), _) => {
+                eprintln!("Cloud charge unconfirmed; check the broker ledger. Do not retry.")
+            }
+            (_, Some("simulation")) => {
+                eprintln!("Simulated comparison only; broker reports no submission.")
+            }
+            _ => eprintln!("Cloud comparison returned; see review and broker ledger."),
+        }
+    }
     let json = serde_json::to_vec(&report).map_err(|_| Error::Failed)?;
     if json.len() > 16 * 1024 * 1024 {
         return Err(Error::Failed);
@@ -115,15 +135,30 @@ fn launch(path: &Path) -> Result<(), Error> {
     })
 }
 
-pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
-    let result = match (args.next(), args.next()) {
-        (Some(arg), None) if arg == "--help" => {
+pub(crate) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
+    let args: Vec<_> = args.take(6).collect();
+    let result = match args.as_slice() {
+        [arg] if arg == "--help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
         }
-        (Some(arg), None) if !arg.as_encoded_bytes().starts_with(b"-") => launch(Path::new(&arg)),
+        [arg] if !arg.as_encoded_bytes().starts_with(b"-") => launch(Path::new(arg), None),
+        [flag, source, broker, pin, arg]
+            if flag == "--cloud-qwen4-max" && !arg.as_encoded_bytes().starts_with(b"-") =>
+        {
+            CloudPermit::qwen4_max(
+                source.to_string_lossy().into_owned(),
+                broker.into(),
+                pin.to_string_lossy().into_owned(),
+            )
+            .map_err(|_| Error::Usage)
+            .and_then(|permit| launch(Path::new(arg), Some(permit)))
+        }
         _ => Err(Error::Usage),
     };
+    if args.len() == 5 && matches!(result, Err(Error::Cancelled | Error::Failed)) {
+        eprintln!("Verify page and broker pins. A charge may be pending; check the broker ledger before any new run.");
+    }
     let message = match result {
         Ok(()) => {
             eprintln!("Review required. Open review.html in the adjacent .inkroute directory.");

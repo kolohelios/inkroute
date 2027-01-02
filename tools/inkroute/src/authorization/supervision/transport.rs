@@ -17,6 +17,8 @@ pub(super) enum Target {
     Evidence,
     #[cfg(feature = "draft-cli")]
     Handwriting,
+    #[cfg(feature = "draft-cli")]
+    CloudBroker,
     #[cfg(all(feature = "draft-cli", target_os = "macos"))]
     Historical,
 }
@@ -35,6 +37,8 @@ pub(super) fn invoke(
         Target::Evidence => (90, 64 * 1024),
         #[cfg(feature = "draft-cli")]
         Target::Handwriting => (20, 8192),
+        #[cfg(feature = "draft-cli")]
+        Target::CloudBroker => (65, 128 * 1024),
         #[cfg(all(feature = "draft-cli", target_os = "macos"))]
         Target::Historical => (55, 64 * 1024),
     };
