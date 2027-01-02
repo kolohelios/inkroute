@@ -365,9 +365,20 @@ fn alternatives(out: &mut String, value: &Value) {
 }
 
 fn excerpt(out: &mut String, input: &str) {
+    marked_excerpt(out, input, None);
+}
+
+fn marked_excerpt(out: &mut String, input: &str, edges: Option<(usize, usize)>) {
     out.push_str("<div class=\"excerpt\" dir=\"auto\">");
     if input.is_empty() {
         out.push_str("<span class=\"muted\">(empty)</span>");
+    } else if let Some((prefix, suffix)) = edges.filter(|&(a, b)| a < input.len() - b) {
+        let end = input.len() - suffix;
+        text(out, &input[..prefix]);
+        out.push_str("<mark>");
+        text(out, &input[prefix..end]);
+        out.push_str("</mark>");
+        text(out, &input[end..]);
     } else {
         text(out, input);
     }
@@ -661,6 +672,167 @@ fn recovery_card(
     out.push_str("</section>");
 }
 
+type NumberedLine<'a> = (u32, &'a str);
+
+struct BandLine<'a> {
+    local: NumberedLine<'a>,
+    cloud: Option<NumberedLine<'a>>,
+    status: &'static str,
+    difference: Option<usize>,
+}
+
+#[derive(Default)]
+struct CloudAlignment<'a> {
+    ready: bool,
+    limited: bool,
+    simulated: bool,
+    differences: usize,
+    bands: HashMap<u32, Vec<BandLine<'a>>>,
+    unplaced: Vec<NumberedLine<'a>>,
+}
+
+fn numbered_line<'a>(lines: &[&'a str], value: &Value) -> Option<NumberedLine<'a>> {
+    let n = number(value)?;
+    Some((n, *lines.get(usize::try_from(n.checked_sub(1)?).ok()?)?))
+}
+
+fn cloud_alignment<'a>(cloud: Option<&'a Value>, items: &[Item<'a>]) -> CloudAlignment<'a> {
+    let mut result = CloudAlignment::default();
+    let Some(cloud) = cloud.filter(|c| plain(&c["status"]) == "candidate") else {
+        return result;
+    };
+    let alignment = &cloud["alignment"];
+    if plain(&alignment["policy"]) != "band-lines-v1" {
+        return result;
+    }
+    result.limited = plain(&alignment["status"]) == "limit";
+    result.ready = plain(&alignment["status"]) == "ready";
+    result.simulated = plain(&cloud["mode"]) == "simulation";
+    if !result.ready {
+        return result;
+    }
+    let lines: Vec<_> = plain(&cloud["text"]).lines().collect();
+    let bands: HashMap<_, _> = list(&alignment["bands"])
+        .iter()
+        .filter_map(|band| Some((number(&band["item_id"])?, list(&band["lines"]))))
+        .collect();
+    for item in items
+        .iter()
+        .filter(|item| plain(&item.value["role"]) == "band")
+    {
+        let (Some(rows), Some(first)) =
+            (bands.get(&item.id), list(&item.value["attempts"]).first())
+        else {
+            continue;
+        };
+        let local: Vec<_> = plain(&first["text"]).lines().collect();
+        let compared: Vec<_> = rows
+            .iter()
+            .filter_map(|row| {
+                let local = numbered_line(&local, &row["local_line"])?;
+                let (status, cloud) = match plain(&row["status"]) {
+                    "same" => ("Same", Some(numbered_line(&lines, &row["cloud_line"])?)),
+                    "different" => (
+                        "Different",
+                        Some(numbered_line(&lines, &row["cloud_line"])?),
+                    ),
+                    "unplaced" if row["cloud_line"].is_null() => ("Unplaced local line", None),
+                    _ => return None,
+                };
+                let difference = (status == "Different").then(|| {
+                    result.differences += 1;
+                    result.differences
+                });
+                Some(BandLine {
+                    local,
+                    cloud,
+                    status,
+                    difference,
+                })
+            })
+            .collect();
+        if !compared.is_empty() {
+            result.bands.insert(item.id, compared);
+        }
+    }
+    result.unplaced = list(&alignment["unplaced_cloud_lines"])
+        .iter()
+        .filter_map(|n| numbered_line(&lines, n))
+        .collect();
+    result
+}
+
+fn shared_edges(a: &str, b: &str) -> (usize, usize) {
+    fn common(a: impl Iterator<Item = char>, b: impl Iterator<Item = char>) -> usize {
+        a.zip(b)
+            .take_while(|(a, b)| a == b)
+            .map(|(c, _)| c.len_utf8())
+            .sum()
+    }
+    let prefix = common(a.chars(), b.chars());
+    (
+        prefix,
+        common(a[prefix..].chars().rev(), b[prefix..].chars().rev()),
+    )
+}
+
+fn band_comparison(
+    out: &mut String,
+    item: &Item<'_>,
+    lines: &[BandLine<'_>],
+    alignment: &CloudAlignment<'_>,
+) {
+    let id = item.id;
+    let mode = if alignment.simulated {
+        " · Simulation (not sent)"
+    } else {
+        ""
+    };
+    let _ = write!(out, "<section id=\"cloud-band-{id}\" tabindex=\"-1\"><h4>Cloud line comparison{mode}</h4>\
+        <p class=\"muted\">Approximate band alignment only. No winner. <a href=\"#cloud\">Back to cloud summary</a></p>\
+        <ul class=\"readings\" role=\"list\">");
+    if item.bounds.is_some() {
+        let _ = write!(
+            out,
+            "<li><a href=\"#box-{id}\">Locate band {id} on source</a></li>"
+        );
+    }
+    for row in lines {
+        let (n, local) = row.local;
+        if let Some(k) = row.difference {
+            let _ = write!(out, "<li id=\"cloud-diff-{k}\" tabindex=\"-1\"><p>Difference {k} of {} · Band {id}{mode}", alignment.differences);
+            if item.bounds.is_some() {
+                let _ = write!(out, " · <a href=\"#box-{id}\">Locate on source</a>");
+            }
+            if k < alignment.differences {
+                let _ = write!(
+                    out,
+                    " · <a href=\"#cloud-diff-{}\">Next difference</a>",
+                    k + 1
+                );
+            }
+            out.push_str(" · <a href=\"#cloud\">Summary</a></p>");
+        } else {
+            out.push_str("<li>");
+        }
+        let _ = write!(
+            out,
+            "<p><strong>{}</strong> · Local line {n}</p>",
+            row.status
+        );
+        if let Some((n, cloud)) = row.cloud {
+            let edges = row.difference.map(|_| shared_edges(local, cloud));
+            marked_excerpt(out, local, edges);
+            let _ = write!(out, "<p>Cloud line {n}</p>");
+            marked_excerpt(out, cloud, edges);
+        } else {
+            excerpt(out, local);
+        }
+        out.push_str("</li>");
+    }
+    out.push_str("</ul></section>");
+}
+
 fn item_card(
     out: &mut String,
     item: &Item<'_>,
@@ -668,6 +840,7 @@ fn item_card(
     paths: &[usize],
     width: u32,
     height: u32,
+    alignment: &CloudAlignment<'_>,
 ) {
     let id = item.id;
     let value = item.value;
@@ -771,16 +944,23 @@ fn item_card(
         }
         out.push_str("</ul></details>");
     }
+    if let Some(lines) = alignment.bands.get(&id) {
+        band_comparison(out, item, lines, alignment);
+    }
     out.push_str("</article></li>");
 }
 
-fn cloud_comparison(out: &mut String, cloud: &Value) {
+fn cloud_comparison(out: &mut String, cloud: &Value, alignment: &CloudAlignment<'_>) {
     let status = plain(&cloud["status"]);
     let reason = plain(&cloud["reason"]);
     let mode = plain(&cloud["mode"]);
     out.push_str("<section class=\"panel\" id=\"cloud\"><h2>Cloud comparison</h2>\
-                  <p>Qwen4 Max / Alibaba US East via the operator broker. Zero retention is not guaranteed.</p>\
-                  <p class=\"muted\">Independent of the local draft and review items. No reading is approved.</p><p>Status: ");
+                  <p>Qwen4 Max / Alibaba US East via the operator broker. Zero retention is not guaranteed.</p>");
+    out.push_str(if alignment.ready {
+        "<p class=\"muted\">Cloud text is separate from the local draft. No reading is approved.</p><p>Status: "
+    } else {
+        "<p class=\"muted\">Independent of the local draft and review items. No reading is approved.</p><p>Status: "
+    });
     out.push_str(match status {
         "candidate" => "Candidate only",
         "unread" => "Unread",
@@ -821,6 +1001,47 @@ fn cloud_comparison(out: &mut String, cloud: &Value) {
             cost % 1_000_000_000
         );
     }
+    if alignment.limited {
+        out.push_str("<p>Band alignment limit reached. Only raw cloud text is shown.</p>");
+    } else if alignment.ready {
+        let different = alignment.differences;
+        let rows = alignment.bands.values().flatten();
+        let local = rows.clone().filter(|row| row.cloud.is_none()).count();
+        let same = rows.count() - local - different;
+        let _ = write!(
+            out,
+            "<h3>Band alignment summary</h3><p>Approximate band alignment only. No winner. \
+            {same} same · {different} different · {local} unplaced local · {} unplaced cloud</p>",
+            alignment.unplaced.len()
+        );
+        if alignment.differences > 0 {
+            out.push_str("<p><a href=\"#cloud-diff-1\">Review differences</a></p>");
+        }
+        if !alignment.bands.is_empty() {
+            let mut ids: Vec<_> = alignment.bands.keys().copied().collect();
+            ids.sort_unstable();
+            out.push_str("<p class=\"recovery-links\">Jump to band:");
+            for id in ids {
+                let differences = alignment.bands[&id]
+                    .iter()
+                    .filter(|row| row.difference.is_some())
+                    .count();
+                let _ = write!(
+                    out,
+                    " <a href=\"#cloud-band-{id}\">Band {id} ({differences} different)</a>"
+                );
+            }
+            out.push_str("</p>");
+        }
+        if !alignment.unplaced.is_empty() {
+            out.push_str("<h3>Unplaced cloud lines</h3>");
+            for &(n, line) in &alignment.unplaced {
+                let _ = write!(out, "<p>Cloud line {n}</p>");
+                excerpt(out, line);
+            }
+        }
+        out.push_str("<h3>Raw cloud text</h3>");
+    }
     if status == "candidate" {
         if let Some(reading) = cloud["text"].as_str() {
             excerpt(out, reading);
@@ -846,6 +1067,7 @@ pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
             })
         })
         .collect();
+    let alignment = cloud_alignment(cloud, &items);
     let paths = paths(&report["links"], &ids, width, height);
     let roles: HashMap<_, _> = items
         .iter()
@@ -926,7 +1148,7 @@ pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
                       <ul class=\"cards\" role=\"list\">");
         for item in groups.into_iter().flatten() {
             let refs = path_refs.get(&item.id).map_or(&[][..], Vec::as_slice);
-            item_card(&mut out, item, &roles, refs, width, height);
+            item_card(&mut out, item, &roles, refs, width, height, &alignment);
         }
         out.push_str("</ul>");
     }
@@ -965,7 +1187,7 @@ pub(super) fn render(png: &[u8], report: &Value, transcript: &str) -> String {
     excerpt(&mut out, transcript);
     out.push_str("</section>");
     if let Some(cloud) = cloud {
-        cloud_comparison(&mut out, cloud);
+        cloud_comparison(&mut out, cloud, &alignment);
         out.push_str("</div>");
     }
     out.push_str(
@@ -1173,6 +1395,79 @@ mod tests {
         assert!(html.contains("Mode: Not reported"));
         assert!(!html.contains("Reported cost:"));
         assert!(!html.contains("Reason:"));
+    }
+
+    #[test]
+    fn cloud_band_lines_stay_in_their_card_and_preserve_blank_positions() {
+        let report = json!({"items": [
+            {"id": 1, "role": "band", "attempts": [{"text": "É<界\r\n\r\nlocal"}, {"text": "wrong"}]},
+            {"id": 2, "role": "label", "attempts": [{"text": "label"}]}
+        ], "cloud": {"status": "candidate", "mode": "simulation", "text": "loose<&\nÉ&界\n\nlast",
+            "alignment": {"policy": "band-lines-v1", "status": "ready", "unplaced_cloud_lines": [1, 4, 0, 9],
+                "bands": [{"item_id": 1, "lines": [
+                    {"local_line": 1, "cloud_line": 2, "status": "different"},
+                    {"local_line": 2, "cloud_line": 3, "status": "same"},
+                    {"local_line": 3, "cloud_line": null, "status": "unplaced"}
+                ]}, {"item_id": 2, "lines": [{"local_line": 1, "cloud_line": 1, "status": "different"}]}]}
+        }});
+        let html = render(&[], &report, "draft");
+        let card = html
+            .split_once("id=\"item-1\"")
+            .unwrap()
+            .1
+            .split_once("</article>")
+            .unwrap()
+            .0;
+        let comparison = card.split_once("id=\"cloud-band-1\"").unwrap().1;
+        assert!(comparison.contains("Simulation (not sent)") && comparison.contains("No winner"));
+        assert!(
+            comparison.contains("É<mark>&lt;</mark>界")
+                && comparison.contains("É<mark>&amp;</mark>界")
+        );
+        assert!(
+            comparison.contains("Same</strong> · Local line 2")
+                && comparison.contains("Cloud line 3")
+        );
+        assert_eq!(comparison.matches("(empty)").count(), 2);
+        assert!(comparison.contains("Unplaced local line</strong> · Local line 3"));
+        assert!(!html.contains("cloud-band-2"));
+        let panel = html.split_once("id=\"cloud\"").unwrap().1;
+        assert!(panel.contains("1 same · 1 different · 1 unplaced local · 2 unplaced cloud"));
+        assert!(panel.contains("href=\"#cloud-band-1\"") && panel.contains("Unplaced cloud lines"));
+        assert!(panel.contains("loose&lt;&amp;") && panel.contains("Cloud line 4"));
+        assert_eq!(shared_edges("é", "éé"), (2, 0));
+    }
+
+    #[test]
+    fn difference_navigation_crosses_bands_without_linking_past_the_last_pair() {
+        let items = [1, 2].map(|id| json!({"id":id,"role":"band","attempts":[{"text":"one"}]}));
+        let bands = [1, 2].map(|id| json!({"item_id":id,"lines":[{"local_line":1,"cloud_line":id,"status":"different"}]}));
+        let report = json!({"items":items,"cloud":{"status":"candidate","text":"two\nthree",
+            "alignment":{"policy":"band-lines-v1","status":"ready","bands":bands}}});
+        let html = render(&[], &report, "");
+        for id in [1, 2] {
+            assert_eq!(html.matches(&format!("id=\"cloud-diff-{id}\"")).count(), 1);
+            assert_eq!(
+                html.matches(&format!("href=\"#cloud-diff-{id}\"")).count(),
+                1
+            );
+        }
+        assert!(!html.contains("#cloud-diff-3"));
+    }
+
+    #[test]
+    fn cloud_alignment_limit_is_raw_only_and_non_candidates_ignore_alignment() {
+        let mut report = json!({"cloud": {"status": "candidate", "text": "raw<&",
+            "alignment": {"policy": "band-lines-v1", "status": "limit", "unplaced_cloud_lines": [1]}
+        }});
+        let html = render(&[], &report, "");
+        assert!(html.contains("Band alignment limit reached") && html.contains("raw&lt;&amp;"));
+        assert!(!html.contains("cloud-band-") && !html.contains("Unplaced cloud lines"));
+        report["cloud"]["status"] = json!("failed");
+        report["cloud"]["alignment"]["status"] = json!("ready");
+        let failed = render(&[], &report, "");
+        report["cloud"]["alignment"] = Value::Null;
+        assert_eq!(failed, render(&[], &report, ""));
     }
 
     #[test]

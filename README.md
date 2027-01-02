@@ -33,7 +33,9 @@ can compare already readable manuscript lines even without disagreement.
 Both can invent words. The review highlights differing words and
 characters without picking a winner. The default stays local. A separate
 [opt-in broker comparison](consumer/CLOUD.md) can add one independent
-whole-page reading to the review. No live broker or credentials are bundled.
+whole-page reading to the review. Suggested line pairs link differences to
+local source bands; unmatched text stays visible. No live broker or
+credentials are bundled.
 The review embeds the entire source image; keep it as private as the input.
 
 **Stable planner:** the standalone `inkroute` planner takes labeled rectangles
