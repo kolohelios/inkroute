@@ -34,7 +34,8 @@ Both can invent words. The review highlights differing words and
 characters without picking a winner. The default stays local. A separate
 [opt-in broker comparison](consumer/CLOUD.md) can add one independent
 whole-page reading to the review. Suggested line pairs link differences to
-local source bands; unmatched text stays visible. Where local evidence
+local source bands. **Unpaired passages** group the remaining lines and
+omitted bands in reading order without guessing matches. Where local evidence
 supports a narrower match, an [enlargeable crop](consumer/CLOUD.md#possible-local-source-windows)
 shows the original pixels between the readings. No live broker or credentials
 are bundled.

@@ -63,8 +63,25 @@ to step through proposed pairs that disagree. Follow a band link to see all
 local lines in that band and **Locate band** to see the original pixels.
 **Same** means exact text, not independent verification. **Unplaced**
 means no proposed pairing, not that either reader necessarily omitted text.
-Check unplaced cloud lines and the raw reading in the cloud panel. Check
-unplaced local lines and failed or unread bands in the review items.
+Follow **Unpaired passages** in the page navigation or cloud summary to
+review what remains. The last paired difference also links to these passages.
+The cloud panel retains the full reading and an expandable list of unplaced
+cloud lines; the original local attempts stay in the item cards.
+
+Each passage groups unplaced lines between consecutive proposed pairs,
+including the material before the first pair and after the last. If no lines
+pair, there is one passage for the whole page. Previous and next pair links
+provide context; the quoted text is from the cloud reading. Local band links
+lead to the original evidence and source. A failed or unread band appears in
+draft order as an omission, not an extra line. The summary links to passages
+where any unplaced line contains a numeric character, separately from the
+paired **Check numbers** links.
+
+**A passage is not a match.** The two sides can differ in length, refer to
+different regions or be empty on one side. A neighboring pair can be wrong,
+especially where reading order changes. No cloud coordinates, text edits or
+new pairings are inferred. This is an offline presentation of the existing
+alignment and item statuses; the extraction format is unchanged.
 
 Highlights show textual differences, not individual errors. Within each
 pair the review finds exact, case-sensitive alphanumeric runs that occupy
