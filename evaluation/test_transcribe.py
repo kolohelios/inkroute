@@ -506,6 +506,103 @@ class TranscribeTests(unittest.TestCase):
                 self.assertNotEqual(self.invoke(**config).returncode, 0)
                 self.assertFalse(self.bundle.exists())
 
+    def cloud_probe(self, page, mode="simulation", *, bad_source=False, bad_pin=False):
+        page.save(self.png)
+        broker = self.root / "broker"
+        marker = self.root / "dispatch"
+        expected = sha256(page.convert("RGB").tobytes()).hexdigest()
+        script = f"""import hashlib, json, os, sys
+from pathlib import Path
+with Path({str(marker)!r}).open('a') as log:
+    log.write('1')
+assert sys.argv[1:] == ['--inkroute-cloud-page-v1'] and os.getcwd() == '/'
+assert 'INKROUTE_VISION' not in os.environ and 'OPENROUTER_API_KEY' not in os.environ
+data = sys.stdin.buffer.read()
+header, rgb = data.split(b'\\n', 1)
+r = json.loads(header)
+assert sorted(r) == ['height','max_cost_nanousd','max_tokens','model','prompt','provider','rgb_sha256','version','width']
+assert [r['version'],r['width'],r['height']] == [1,{page.width},{page.height}]
+assert r['rgb_sha256'] == hashlib.sha256(rgb).hexdigest() == {expected!r}
+assert r['model'] == 'qwen/qwen4-max' and r['provider'] == 'alibaba/us-east-1'
+assert r['max_cost_nanousd'] == 100000000 and r['max_tokens'] == 4096
+assert 'document.png' not in r['prompt'] and 'ocr.invalid' not in r['prompt']
+mode = {mode!r}
+if mode == 'mutate':
+    with Path({str(broker)!r}).open('a') as f:
+        f.write('# drift')
+if mode == 'broken':
+    print('not JSON')
+    sys.exit(0)
+print(json.dumps(dict(version=1,model=r['model'],provider=r['provider'],
+    request_sha256=hashlib.sha256(data).hexdigest(),mode=mode,cost_nanousd=0,
+    text='' if mode=='declined' else 'Another <script> reading')))
+"""
+        python = shlex.quote(str(Path(sys.executable).absolute()))
+        broker.write_text(f"#!/bin/sh\nexec {python} -IB -c {shlex.quote(script)} \"$@\"\n")
+        broker.chmod(0o700)
+        pin = "0" * 64 if bad_pin else sha256(broker.read_bytes()).hexdigest()
+        source = "0" * 64 if bad_source else sha256(self.png.read_bytes()).hexdigest()
+        return subprocess.run(
+            [self.binary, "transcribe", "--cloud-qwen4-max", source, broker, pin, self.png.name],
+            cwd=self.root, capture_output=True, timeout=30, stdin=subprocess.DEVNULL,
+            env={"INKROUTE_VISION": str(self.worker), "OPENROUTER_API_KEY": "synthetic"},
+        )
+
+    def test_cloud_comparison_is_explicit_and_keeps_local_evidence(self):
+        page = Image.new("RGB", (480, 150), "white")
+        ImageDraw.Draw(page).text((40, 40), "Blue road", fill=(0, 20, 90))
+        local = self.transcribe(page)
+        draft = self.read("transcription.txt")
+        self.assertNotIn("cloud", local)
+        self.assertNotEqual(self.cloud_probe(page).returncode, 0)
+        self.assertFalse((self.root / "dispatch").exists())
+        self.bundle.rename(self.root / "original")
+        result = self.cloud_probe(page)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "dispatch").read_text(), "1")
+        report = json.loads(self.read("extraction.json"))
+        cloud = report.pop("cloud")
+        self.assertIs(report["cloud_allowed"], True)
+        report["cloud_allowed"] = False
+        self.assertEqual(report, local)
+        self.assertEqual(self.read("transcription.txt"), draft)
+        self.assertEqual((cloud["status"], cloud["mode"], cloud["attempts"]),
+                         ("candidate", "simulation", 1))
+        self.assertEqual(cloud["text"], "Another <script> reading")
+        self.assertIn("Another &lt;script&gt; reading", self.read("review.html"))
+        self.assertIn("Simulation (not sent)", self.read("review.html"))
+
+    def test_cloud_requires_both_pins_and_rechecks_launcher(self):
+        page = Image.new("L", (300, 120), 255)
+        for config in ({"bad_source": True}, {"bad_pin": True}):
+            self.assertNotEqual(self.cloud_probe(page, **config).returncode, 0)
+            self.assertFalse((self.root / "dispatch").exists())
+        self.assertNotEqual(self.cloud_probe(page, "mutate").returncode, 0)
+        self.assertEqual((self.root / "dispatch").read_text(), "1")
+        self.assertFalse(self.bundle.exists())
+
+    def test_cloud_screening_before_dispatch(self):
+        page = Image.new("L", (300, 120), 255)
+        for label, reason in [("", "no_readable_band"), ("Medical", "protected_context")]:
+            (self.root / "vision.py").write_text(f"TEXT={label!r}\nMODE='standard'\n{WORKER}")
+            result = self.cloud_probe(page)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            info = json.loads(self.read("extraction.json"))["cloud"]
+            self.assertEqual((info["reason"], info["attempts"]), (reason, 0))
+            self.bundle.rename(self.root / reason)
+        self.assertFalse((self.root / "dispatch").exists())
+
+    def test_cloud_transport_failure_does_not_discard_draft_or_retry(self):
+        page = Image.new("L", (300, 120), 255)
+        for i, (mode, status) in enumerate([("broken", "unconfirmed"), ("declined", "failed")], 1):
+            result = self.cloud_probe(page, mode)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.root / "dispatch").read_text(), "1" * i)
+            info = json.loads(self.read("extraction.json"))["cloud"]
+            self.assertEqual((info["status"], info["text"]), (status, None))
+            self.assertIn(TEXT, self.read("transcription.txt"))
+            self.bundle.rename(self.root / status)
+
     def test_invalid_input_publishes_nothing(self):
         for data in (None, b"not a PNG"):
             with self.subTest(data=data):
