@@ -633,3 +633,76 @@ names  37/15:2–3  38/11:0–5  38/12:0–1,3–4  38/14:2–3  38/17:4–5
 places 39/26:1,3–4
 dates  28/48:3
 ```
+
+## Cloud handwriting and independent drafts (E45)
+
+Separate, explicitly authorized public-only experiment under #19. No live
+client, credentials, downloaded data, transcripts or inference in tests.
+Reproduce the **offline scoring checks** from the root:
+
+```sh
+nix develop .#document --command python3 -B -m unittest \
+  evaluation.test_reader_comparison evaluation.test_page_comparison
+```
+
+- Use the E44 reports and input digests, rows 28, 33, 30, 37–42 in that
+  order. All are familiar. Load **only** the image column before generation.
+  For each page take `reader_comparison.frames(gray, report, limit=2)` in
+  original APS dispatch order. Each reader sees the same padded grayscale
+  line and, separately, its three-height context. Send the metadata-free RGB
+  preview independently even when no APS slots were available (row 42).
+  Do not upload references, identifiers, other readings or the offline review.
+  Four E36 controls first, isolated only. Explicit authorization and new
+  provider/price checks required for any replication; no product route.
+- OpenRouter Chat Completions. Fixed routes below, no fallback, require
+  parameters, zero request/image surcharge caps. Price ceilings in USD per
+  million prompt / completion tokens, not total price guarantees. Check
+  `evaluation.cloud_routes.check` with these study-specific tuples; do not
+  alter the synthetic plan. 35B Alibaba was unavailable (status −2), so
+  select CoreWeave before inference; this is not a same-provider rerun of
+  older experiments. Google and OpenAI candidates did not match the same
+  price schema or parameter checks. Only DeepInfra required ZDR here.
+
+  | Model | Endpoint | Rate ceilings |
+  |---|---|---:|
+  | `qwen/qwen3-vl-235b-a22b-instruct` | `deepinfra/fp8` | 0.20 / 0.88 |
+  | `qwen/qwen4-35b-a3b` | `coreweave/bf16` | 0.06 / 0.36 |
+  | `qwen/qwen4-max` | `alibaba/us-east-1` | 1.50 / 4.50 |
+
+- One user message: inline PNG first, then plain instructions. Temperature
+  zero, reasoning disabled for Qwen4, JSON object, 192 output tokens for
+  crops or 2,048 for pages. Initial white/rule controls used E44 isolated
+  prompt. Max rejected both; the rule response required the literal word
+  JSON. No retries. For X, box and all historical calls on **all** routes:
+
+  ```text
+  Transcribe the single line of this image exactly. Preserve spelling, case and punctuation. Never complete missing words. Return only JSON with one string field "text", empty if no text is legible.
+  ```
+
+  Context: same substitution as E44. Independent page:
+
+  ```text
+  Transcribe all visible text on this page in reading order. Preserve spelling, case, punctuation and line breaks. Never complete missing words. Return only JSON with one string field "text", empty if no text is legible.
+  ```
+
+- Stop completion, one choice, no refusal and exactly one string `text`
+  field required. No salvaging partial or malformed outputs. Keep empty
+  strings and failures distinct. Match all proposals before selecting the
+  two items. Use E44 `compare(..., limit=2)` for each crop arm. Separately
+  call `page_comparison.paired_lines` on ordered (ID, string) lists for
+  reference, isolated and context; use `None` for unmatched reference or
+  failed attempt. Whole page: `page_comparison.page(report, row['text'],
+  reading)` against emitted independent Vision bands only. Use `None` for
+  failed output, count all expected words as deletions. Add returned counts
+  across pages. No line matching or oracle rearrangement for page outputs.
+  Post-hoc digit check uses normalized word positions containing at least
+  one digit, not verified dates, amounts or names. Preserve all received
+  text when scoring, even plausible marginalia absent from the reference.
+- Reserve before sending (8,192 input tokens for crops / 16,384 for pages,
+  1.25× input rate and full output allowance); count in-flight reservations
+  toward the $1.50 study limit and $10 cumulative plan. These are planning
+  allowances, not tokenizer bounds. Initial sequential controls, then up to
+  three inference calls in flight with separate metadata reconciliation,
+  at most 24 unsettled calls. No repeated inference. Median elapsed times
+  exclude metadata lookups and are not sequential throughput. Preserve
+  missing charges at full reservation. See E45 for control exceptions.
