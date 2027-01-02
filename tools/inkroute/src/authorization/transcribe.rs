@@ -1,5 +1,6 @@
 //! One local page grant for independent transcription and structured evidence.
 //! The host authorizes the entire page, including sensitive material, before use.
+mod alignment;
 mod cloud;
 pub use cloud::CloudPermit;
 mod handwriting;
@@ -245,7 +246,12 @@ impl<'a> LocalGrant<'a> {
         check()?;
         if let Some(permit) = cloud {
             let dispatch = super::Dispatch(&self.state);
-            report["cloud"] = permit.compare(&report, &rgb, started, &dispatch)?;
+            let mut comparison = permit.compare(&report, &rgb, started, &dispatch)?;
+            if comparison["status"] == "candidate" {
+                let reading = comparison["text"].as_str().ok_or(Abort::InvalidReport)?;
+                comparison["alignment"] = alignment::align(&report["items"], reading);
+            }
+            report["cloud"] = comparison;
             report["cloud_allowed"] = json!(true);
             check()?;
         }

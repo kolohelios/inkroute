@@ -574,6 +574,27 @@ print(json.dumps(dict(version=1,model=r['model'],provider=r['provider'],
         self.assertIn("Another &lt;script&gt; reading", self.read("review.html"))
         self.assertIn("Simulation (not sent)", self.read("review.html"))
 
+    def test_cloud_alignment_links_only_proposed_lines_to_a_source_band(self):
+        page = Image.new("L", (480, 150), 255)
+        local = "Another <unsafe> reading\nExtra local line"
+        (self.root / "vision.py").write_text(f"TEXT={local!r}\nMODE='standard'\n{WORKER}")
+        result = self.cloud_probe(page)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(self.read("extraction.json"))
+        band, = [item for item in report["items"] if item["role"] == "band"]
+        alignment = report["cloud"]["alignment"]
+        self.assertEqual(alignment, dict(policy="band-lines-v1", status="ready",
+            bands=[dict(item_id=band["id"], lines=[
+                dict(local_line=1, cloud_line=1, status="different"),
+                dict(local_line=2, cloud_line=None, status="unplaced")])], unplaced_cloud_lines=[]))
+        self.assertEqual(self.read("transcription.txt"), local + "\n")
+        review = self.read("review.html")
+        self.assertIn(f'href="#cloud-band-{band["id"]}"', review)
+        self.assertIn(f'Locate band {band["id"]} on source', review)
+        self.assertIn("&lt;<mark>script</mark>&gt;", review)
+        self.assertNotIn("<unsafe>", review)
+        self.assertEqual((self.root / "dispatch").read_text(), "1")
+
     def test_cloud_requires_both_pins_and_rechecks_launcher(self):
         page = Image.new("L", (300, 120), 255)
         for config in ({"bad_source": True}, {"bad_pin": True}):
@@ -602,6 +623,7 @@ print(json.dumps(dict(version=1,model=r['model'],provider=r['provider'],
             self.assertEqual((self.root / "dispatch").read_text(), "1" * i)
             info = json.loads(self.read("extraction.json"))["cloud"]
             self.assertEqual((info["status"], info["text"]), (status, None))
+            self.assertNotIn("alignment", info)
             self.assertIn(TEXT, self.read("transcription.txt"))
             self.bundle.rename(self.root / status)
 

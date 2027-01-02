@@ -40,8 +40,9 @@ deployment qualification. For a network-free exercise use the test below.
   `extraction.json` keeps the local policy, items and recovery; an explicit
   grant sets `cloud_allowed: true` and adds `cloud.policy: cloud-page-v1`.
   This records permission for this execution only, **not** future consent.
-  The result has no coordinates, automatic alignment or acceptance. Keep the
-  entire bundle private, including unverified or apparently invented text.
+  A candidate includes [suggested line pairs](#reviewing-line-pairs), not
+  cloud coordinates or accepted text. Keep the entire bundle private,
+  including unverified or apparently invented text.
 - `skipped` means zero dispatches (`protected_context`, `no_readable_band`,
   `attempt_budget`, `time_budget`). Otherwise `attempts: 1` counts one
   transport attempt, not proof of billing. `candidate` and `unread` record
@@ -54,6 +55,39 @@ deployment qualification. For a network-free exercise use the test below.
   process cleanup or publication failure can withhold a bundle after dispatch;
   they cannot undo disclosure or billing. Two invocations are two grants;
   hashes and output-directory checks are not durable deduplication.
+
+## Reviewing line pairs
+
+In **Cloud comparison**, use **Review differences** and **Next difference**
+to step through proposed pairs that disagree. Follow a band link to see all
+local lines in that band and **Locate band** to see the original pixels. Highlights span everything
+between the common character prefix and suffix, not individual errors. The
+**Same** label means exact text, not independent verification. **Unplaced**
+means no proposed pairing, not that either reader necessarily omitted text.
+Check unplaced cloud lines and the raw reading in the cloud panel. Check
+unplaced local lines and failed or unread bands in the review items.
+
+`cloud.alignment.policy: band-lines-v1` runs offline only for `candidate`
+receipts, including simulations. It takes the first attempt of each candidate
+`band` in draft order, not omission notices, recovery attempts or overlapping
+regions. For `status: ready`, `bands[].item_id` points to the existing item
+and its approximate source rectangle. Each `lines[]` entry contains a
+`local_line` in that attempt, a `cloud_line` in `cloud.text` (or null) and
+`status: same | different | unplaced`. `unplaced_cloud_lines` lists remaining
+cloud line numbers in order. Numbers start at one. Split on LF or CRLF;
+blank lines count towards numbering but produce no entries. Raw text stays
+unchanged. No assignment to a row, field, individual word or person is implied.
+
+For matching only, lowercase Unicode text, remove `[unclear]` and `[obscured]`,
+and tokenize alphanumeric runs. For each line pair count ordered shared words
+(longest common subsequence, including multiplicity). Require at least two
+shared words and twice the shared count divided by the combined word count
+at least 2/3. Keep only unique mutual best scores; discard both sides of any
+reading-order inversion. A short or rewrapped line can remain unplaced even
+when correct, and common phrases can still link the wrong lines. Above 512
+nonblank lines, 2,048 words or 65,536 UTF-8 bytes on either side, `status:
+limit` omits all pairings, not the original readings. No extra recognition,
+replacement, confidence score or cloud request is involved.
 
 ## Broker contract
 
@@ -149,6 +183,9 @@ From the repository root, run synthetic CLI comparisons with a disposable
 stub, no personal files, provider access or account required:
 
 ```sh
+nix develop --command cargo test --locked --all-features \
+  --manifest-path tools/inkroute/Cargo.toml --lib --bin inkroute -- \
+  alignment::tests draft_cli::review::tests
 INKROUTE_DRAFT_BIN="$(nix build --no-link --print-out-paths .#draft)/bin/inkroute" \
   nix develop .#document --command python3 -B -m unittest -k cloud \
     evaluation.test_transcribe adapters.cloud.test_protocol
