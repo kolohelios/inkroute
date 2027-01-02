@@ -14,6 +14,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
+from adapters.cloud import protocol
 from evaluation.mixed_fixtures import fixtures
 
 TEXT = '<script src="https://ocr.invalid/payload.js"></script>&'
@@ -525,6 +526,7 @@ assert [r['version'],r['width'],r['height']] == [1,{page.width},{page.height}]
 assert r['rgb_sha256'] == hashlib.sha256(rgb).hexdigest() == {expected!r}
 assert r['model'] == 'qwen/qwen4-max' and r['provider'] == 'alibaba/us-east-1'
 assert r['max_cost_nanousd'] == 100000000 and r['max_tokens'] == 4096
+assert r['prompt'] == {protocol.PROMPT!r}
 assert 'document.png' not in r['prompt'] and 'ocr.invalid' not in r['prompt']
 mode = {mode!r}
 if mode == 'mutate':
