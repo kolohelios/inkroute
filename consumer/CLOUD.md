@@ -67,7 +67,7 @@ means no proposed pairing, not that either reader necessarily omitted text.
 Check unplaced cloud lines and the raw reading in the cloud panel. Check
 unplaced local lines and failed or unread bands in the review items.
 
-`cloud.alignment.policy: band-lines-v1` runs offline only for `candidate`
+`cloud.alignment.policy: band-lines-v2` runs offline only for `candidate`
 receipts, including simulations. It takes the first attempt of each candidate
 `band` in draft order, not omission notices, recovery attempts or overlapping
 regions. For `status: ready`, `bands[].item_id` points to the existing item
@@ -83,8 +83,27 @@ and tokenize alphanumeric runs. For each line pair count ordered shared words
 (longest common subsequence, including multiplicity). Require at least two
 shared words and twice the shared count divided by the combined word count
 at least 2/3. Keep only unique mutual best scores; discard both sides of any
-reading-order inversion. A short or rewrapped line can remain unplaced even
-when correct, and common phrases can still link the wrong lines. Above 512
+reading-order inversion. This first pass preserves the original `band-lines-v1`
+pairs. The review still supports that earlier policy.
+
+**Weaker spelling-based suggestions** (`basis: spelling`) are a subset of
+**Different**. They can connect lines with broken word boundaries or several
+OCR substitutions. The second pass never revisits a line with *any* qualifying
+word match, even if tied, rejected or out of order. Both lines must have at
+least two tokens and 18 alphabetic characters each. Concatenate the tokens
+and count single-character insertions, deletions and substitutions (Unicode
+scalars). Divide the minimum count by the longer length. A pair must be each
+other's nearest match across the whole page, at most 30% apart and at least
+ten percentage points better than any alternative on both sides. Even short
+or previously placed lines can veto a proposal. Discard proposals crossing a
+retained word pair, then both sides of remaining crossings. These thresholds
+are heuristics, not confidence estimates. Near-identical entries with distinct
+years can be linked incorrectly. Verify the pixels before accepting any text.
+
+`alignment.spelling` is `checked` or `limit`. Exceeding 33,554,432 edit-distance
+cells discards the entire spelling pass, keeping word pairs. The implementation
+skips pairs whose length difference already implies at least 40% distance.
+A short or rewrapped line can remain unplaced even when correct. Above 512
 nonblank lines, 2,048 words or 65,536 UTF-8 bytes on either side, `status:
 limit` omits all pairings, not the original readings. No extra recognition,
 replacement, confidence score or cloud request is involved.
@@ -185,7 +204,8 @@ stub, no personal files, provider access or account required:
 ```sh
 nix develop --command cargo test --locked --all-features \
   --manifest-path tools/inkroute/Cargo.toml --lib --bin inkroute -- \
-  alignment::tests draft_cli::review::tests
+  alignment::tests alignment::spelling::tests draft_cli::review::tests
+python3 -B -m unittest evaluation.test_alignment_audit
 INKROUTE_DRAFT_BIN="$(nix build --no-link --print-out-paths .#draft)/bin/inkroute" \
   nix develop .#document --command python3 -B -m unittest -k cloud \
     evaluation.test_transcribe adapters.cloud.test_protocol

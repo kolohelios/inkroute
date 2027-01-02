@@ -679,12 +679,14 @@ struct BandLine<'a> {
     cloud: Option<NumberedLine<'a>>,
     status: &'static str,
     difference: Option<usize>,
+    spelling: bool,
 }
 
 #[derive(Default)]
 struct CloudAlignment<'a> {
     ready: bool,
     limited: bool,
+    spelling_limited: bool,
     simulated: bool,
     differences: usize,
     bands: HashMap<u32, Vec<BandLine<'a>>>,
@@ -702,9 +704,12 @@ fn cloud_alignment<'a>(cloud: Option<&'a Value>, items: &[Item<'a>]) -> CloudAli
         return result;
     };
     let alignment = &cloud["alignment"];
-    if plain(&alignment["policy"]) != "band-lines-v1" {
-        return result;
-    }
+    let v2 = match plain(&alignment["policy"]) {
+        "band-lines-v1" => false,
+        "band-lines-v2" => true,
+        _ => return result,
+    };
+    result.spelling_limited = v2 && plain(&alignment["spelling"]) == "limit";
     result.limited = plain(&alignment["status"]) == "limit";
     result.ready = plain(&alignment["status"]) == "ready";
     result.simulated = plain(&cloud["mode"]) == "simulation";
@@ -748,6 +753,7 @@ fn cloud_alignment<'a>(cloud: Option<&'a Value>, items: &[Item<'a>]) -> CloudAli
                     cloud,
                     status,
                     difference,
+                    spelling: v2 && difference.is_some() && plain(&row["basis"]) == "spelling",
                 })
             })
             .collect();
@@ -815,9 +821,14 @@ fn band_comparison(
         } else {
             out.push_str("<li>");
         }
+        let suggestion = if row.spelling {
+            " · Weaker spelling-based suggestion"
+        } else {
+            ""
+        };
         let _ = write!(
             out,
-            "<p><strong>{}</strong> · Local line {n}</p>",
+            "<p><strong>{}</strong>{suggestion} · Local line {n}</p>",
             row.status
         );
         if let Some((n, cloud)) = row.cloud {
@@ -1007,6 +1018,7 @@ fn cloud_comparison(out: &mut String, cloud: &Value, alignment: &CloudAlignment<
         let different = alignment.differences;
         let rows = alignment.bands.values().flatten();
         let local = rows.clone().filter(|row| row.cloud.is_none()).count();
+        let spelling = rows.clone().filter(|row| row.spelling).count();
         let same = rows.count() - local - different;
         let _ = write!(
             out,
@@ -1014,6 +1026,17 @@ fn cloud_comparison(out: &mut String, cloud: &Value, alignment: &CloudAlignment<
             {same} same · {different} different · {local} unplaced local · {} unplaced cloud</p>",
             alignment.unplaced.len()
         );
+        if spelling > 0 {
+            let _ = write!(
+                out,
+                "<p>Weaker spelling-based suggestions: {spelling} (included in the difference count).</p>"
+            );
+        }
+        if alignment.spelling_limited {
+            out.push_str(
+                "<p>Spelling pass reached its limit; only word-based matching was used.</p>",
+            );
+        }
         if alignment.differences > 0 {
             out.push_str("<p><a href=\"#cloud-diff-1\">Review differences</a></p>");
         }
@@ -1453,6 +1476,52 @@ mod tests {
             );
         }
         assert!(!html.contains("#cloud-diff-3"));
+    }
+
+    #[test]
+    fn cloud_spelling_pairs_are_a_weaker_subset_of_differences() {
+        let mut report = json!({"items": [
+            {"id": 1, "role": "band", "attempts": [{"text": "one word\ncolur"}]}
+        ], "cloud": {"status": "candidate", "text": "one world\ncolour",
+            "alignment": {"policy": "band-lines-v1", "status": "ready",
+                "bands": [{"item_id": 1, "lines": [
+                    {"local_line": 1, "cloud_line": 1, "status": "different"},
+                    {"local_line": 2, "cloud_line": 2, "status": "different"}
+                ]}]}
+        }});
+        let v1 = render(&[], &report, "");
+        report["cloud"]["alignment"]["spelling"] = json!("limit");
+        report["cloud"]["alignment"]["bands"][0]["lines"][1]["basis"] = json!("spelling");
+        assert_eq!(render(&[], &report, ""), v1);
+
+        report["cloud"]["alignment"]["policy"] = json!("band-lines-v2");
+        report["cloud"]["alignment"]["spelling"] = json!("checked");
+        let html = render(&[], &report, "");
+        let (first, second) = html.split_once("id=\"cloud-diff-2\"").unwrap();
+        assert!(!first.contains("Weaker spelling-based suggestion"));
+        assert!(
+            second.contains("Different</strong> · Weaker spelling-based suggestion · Local line 2")
+        );
+        assert!(html.contains("0 same · 2 different · 0 unplaced local · 0 unplaced cloud"));
+        assert!(html
+            .contains("Weaker spelling-based suggestions: 1 (included in the difference count)."));
+        assert!(!html.contains("Spelling pass reached its limit"));
+
+        report["cloud"]["alignment"]["spelling"] = json!("limit");
+        report["cloud"]["alignment"]["bands"][0]["lines"][1] =
+            json!({"local_line": 2, "cloud_line": null, "status": "unplaced"});
+        let html = render(&[], &report, "");
+        assert!(
+            html.contains("Spelling pass reached its limit; only word-based matching was used.")
+        );
+        assert!(html.contains("0 same · 1 different · 1 unplaced local"));
+        assert!(html.contains("id=\"cloud-diff-1\""));
+        assert!(!html.contains("Weaker spelling-based suggestion"));
+
+        report["cloud"]["status"] = json!("failed");
+        let failed = render(&[], &report, "");
+        report["cloud"]["alignment"] = Value::Null;
+        assert_eq!(failed, render(&[], &report, ""));
     }
 
     #[test]
