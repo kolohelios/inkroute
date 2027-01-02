@@ -619,6 +619,26 @@ print(json.dumps(dict(version=1,model=r['model'],provider=r['provider'],
         self.assertIn("Weaker spelling-based suggestions: 1", self.read("review.html"))
         self.assertEqual((self.root / "dispatch").read_text(), "1")
 
+    def test_cloud_highlights_separate_edits_and_indexes_only_paired_number_changes(self):
+        local = "Filed 1863 at River Road on 7 March\nNorth  gate 12\nPaid $18 in full\nOnly 98"
+        cloud = "Filed 1868 at River Road on 9 March\nNorth gate 12\nPaid £18 in full\nOther 41"
+        (self.root / "vision.py").write_text(f"TEXT={local!r}\nMODE='standard'\n{WORKER}")
+        result = self.cloud_probe(Image.new("L", (480, 150), 255), reading=cloud)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        review = self.read("review.html")
+        self.assertIn("186<mark>3</mark> at River Road on <mark>7</mark> March", review)
+        self.assertIn("186<mark>8</mark> at River Road on <mark>9</mark> March", review)
+        self.assertIn('<mark class="spacing" title="Spacing difference"> </mark>', review)
+        links = review.split("Check numbers in paired lines:")[1].split("</p>")[0]
+        self.assertIn('href="#cloud-diff-1"', links)
+        self.assertNotIn('href="#cloud-diff-2"', links)
+        self.assertIn('href="#cloud-diff-3"', links)
+        self.assertEqual(review.count("<strong>Check numbers</strong>"), 2)
+        self.assertIn("Paid <mark>£</mark>18 in full", review)
+        self.assertEqual(self.read("transcription.txt"), local + "\n")
+        self.assertEqual(json.loads(self.read("extraction.json"))["cloud"]["text"], cloud)
+        self.assertEqual((self.root / "dispatch").read_text(), "1")
+
     def test_cloud_difference_links_an_existing_local_window(self):
         page = self.tinted_sheet()
         page.putpixel((86, 171), (0, 0, 0))

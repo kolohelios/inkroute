@@ -87,3 +87,26 @@ rectangle with the removed one, without treating overlapping alternatives
 as known correct. Separately run the packaged CLI on row 37 with fresh Vision
 and a simulation requiring the E50 request digest. Do not infer live dispatch
 eligibility from the nine-page direct replay.
+
+## Highlight comparison (E52)
+
+Use the same stored E51 inputs and compare the #104 review renderer with the
+[new one](../consumer/CLOUD.md#reviewing-line-pairs). Do not feed reference
+text back into either. For every `cloud-diff-N` list item check the two
+`excerpt` elements, the original crop's `viewBox` if present, and the
+navigation targets. Decode HTML entities after removing markup. Require
+identical paired strings before and after. Removing marked text on both sides
+of a new pair must leave identical strings. Count marked Unicode characters
+on both sides, not UTF-8 bytes, and count separate mark elements as well.
+Compare the combined highlighted length per pair, retaining ties, increases,
+long-line fallbacks and spacing-only changes. Check numeric links separately;
+exclude unpaired text from that denominator, not from the review.
+
+Run the [synthetic tests](../consumer/CLOUD.md#network-free-test), including
+all 961 pairs of word lists of length zero through four over a two-word
+alphabet. Enumerate matching index subsets independently to check which pairs
+occur in every maximum alignment. Separately replay rows 37 and 41 through
+the packaged CLI with fresh Vision and an exact RGB-bound simulation; check
+the draft and review, distinguishing optional historical-reader differences.
+These checks do not measure human effort. Less marked text can also mean more
+individual highlights to inspect.
